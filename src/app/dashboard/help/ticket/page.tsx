@@ -46,7 +46,7 @@ export default async function CreateTicketPage({
             href="/dashboard/help"
             className="text-xs text-link hover:text-foreground"
           >
-            ← Back to Get help
+            ← Back to home
           </Link>
           <h1 className="mt-2 text-title text-foreground">Create a ticket</h1>
           <p className="mt-1.5 text-sm leading-relaxed text-muted-foreground">

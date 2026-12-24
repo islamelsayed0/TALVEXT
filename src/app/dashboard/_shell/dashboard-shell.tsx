@@ -7,7 +7,7 @@ import { useState } from 'react'
 
 import { Wordmark } from '@/components/brand/wordmark'
 
-import { isNavItemActive, type NavItem } from '../nav-items'
+import { navItemOwns, type NavItem } from '../nav-items'
 import type { ProviderOption } from '../chat/ui'
 import type { ChatEntryMode } from '@/lib/billing/managed-ai'
 
@@ -43,7 +43,7 @@ function NavRow({
   onNavigate?: () => void
 }) {
   const pathname = usePathname()
-  const active = isNavItemActive(item.href, pathname, item.exact)
+  const active = navItemOwns(item, pathname)
   const Icon = NAV_ICON[item.href]
   return (
     <Link

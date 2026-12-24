@@ -6,6 +6,7 @@ import { getOrgTimezone } from '@/lib/db/usage'
 
 import { StatusText } from '@/components/status-mark'
 
+import { ComputersNav } from '../computers-nav'
 import { MiniSpark, StatusDot, UptimeStrip } from '../_overview/ui'
 import { shortAge } from '../_overview/lib'
 import {
@@ -79,6 +80,8 @@ export default async function MonitorsPage() {
           </Link>
         ) : null}
       </div>
+
+      <ComputersNav />
 
       {monitors.length === 0 ? (
         <div className="flex max-w-xl flex-col items-start gap-4 rounded-card border border-card-border bg-card p-8 shadow-card">

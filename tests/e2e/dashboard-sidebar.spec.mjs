@@ -92,8 +92,8 @@ async function navLabels(page) {
 
   const labels = await navLabels(page)
   check(
-    'admin nav has Overview/Monitors/Incidents/Tickets/Documents/Inventory/Help',
-    ['Overview', 'Monitors', 'Incidents', 'Tickets', 'Documents', 'Inventory', 'Help'].every((l) => labels.some((x) => x.includes(l))),
+    'admin nav has Today/Computers/Library',
+    ['Today', 'Computers', 'Library'].every((l) => labels.some((x) => x.includes(l))),
     JSON.stringify(labels),
   )
   check('admin sees Settings entry', (await page.locator('a[href="/dashboard/settings/api-keys"]').count()) > 0)
@@ -125,12 +125,14 @@ async function navLabels(page) {
   // Navigate the way the app does: a client-side Link click, which keeps the
   // Next layout (and its collapse state) mounted. A full page load would reset
   // it, which is expected and not what "persists within the session" means.
-  await page.locator('aside nav[aria-label="Primary"] a[href="/dashboard/incidents"]').click()
-  await page.waitForURL('**/dashboard/incidents')
+  // Incidents has no menu item of its own since the redesign, so the click
+  // goes through Computers, which is one.
+  await page.locator('aside nav[aria-label="Primary"] a[href="/dashboard/monitors"]').click()
+  await page.waitForURL('**/dashboard/monitors')
   await page.waitForTimeout(300)
   const stillCollapsed = await page.locator('aside').evaluate((el) => el.getBoundingClientRect().width)
   check('collapse persists across navigation', stillCollapsed <= 80, `w=${Math.round(stillCollapsed)}`)
-  await shot(page, 'admin-14-collapsed-persisted-incidents')
+  await shot(page, 'admin-14-collapsed-persisted-monitors')
 
   await page.goto(`${BASE}/dashboard`, { waitUntil: 'domcontentloaded' })
   await page.waitForTimeout(300)

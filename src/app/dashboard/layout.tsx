@@ -53,9 +53,9 @@ export default async function DashboardLayout({
   const keyProviders = await listKeyProviders();
   const chatEntry = await chatEntryMode(orgId, keyProviders.length > 0);
 
-  // The stale sweep banner lives in the layout, not on the Overview page, and
+  // The stale sweep banner lives in the layout, not on the home page, and
   // that placement is the point: when monitoring dies, a Monitors table full of
-  // green "Up" rows is exactly as misleading as the Overview claiming all is
+  // green "Up" rows is exactly as misleading as the home page claiming all is
   // well. Whichever page an admin is on should say the data is stale.
   //
   // Admins only. A member cannot enable a scheduler or check an environment

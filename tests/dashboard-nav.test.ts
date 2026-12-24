@@ -5,6 +5,7 @@ import {
   MEMBER_NAV,
   isNavItemActive,
   navFor,
+  navItemOwns,
 } from '../src/app/dashboard/nav-items'
 
 // The redesign makes the header nav role aware: admins get the operations nav,
@@ -14,24 +15,27 @@ import {
 // that can silently rot. It mirrors the tests/auth-routes.test.ts approach.
 
 describe('role aware nav', () => {
-  it('gives admins the full operations nav in order', () => {
+  it('gives admins three doors here, with Settings as the fourth', () => {
+    // The redesign: Today, Computers, Library, and the shell's own Settings
+    // row. Every page that lost its menu item is still reachable behind one
+    // of them (docs/DECISIONS.md).
     expect(navFor(true)).toBe(ADMIN_NAV)
     expect(ADMIN_NAV.map((i) => i.label)).toEqual([
-      'Overview',
-      'Monitors',
-      'Incidents',
-      'Tickets',
-      'Documents',
-      'Inventory',
-      'Billing',
-      'Help',
+      'Today',
+      'Computers',
+      'Library',
     ])
-    // Billing is the settings rule's one exception: same page as the
-    // settings tab, surfaced in the nav because money deserves a first
-    // class door.
-    expect(ADMIN_NAV.find((i) => i.label === 'Billing')!.href).toBe(
-      '/dashboard/settings/billing',
-    )
+    expect(ADMIN_NAV.map((i) => i.href)).toEqual([
+      '/dashboard',
+      '/dashboard/monitors',
+      '/dashboard/articles',
+    ])
+  })
+
+  it('no longer gives Billing its own menu item', () => {
+    // Reverses the F13 follow up ruling. Billing is still a Settings tab,
+    // which the settings tabs suite below pins.
+    expect(ADMIN_NAV.some((i) => i.href.includes('billing'))).toBe(false)
   })
 
   it('gives members Home, My requests, and Documents', () => {
@@ -43,11 +47,11 @@ describe('role aware nav', () => {
     ])
   })
 
-  it('sends each role to its own Documents surface', () => {
-    // The F15 rider: one label, two destinations. Admins manage at
-    // /dashboard/articles; members read at /dashboard/help/articles, the
-    // same screen the Get Help door opens.
-    expect(ADMIN_NAV.find((i) => i.label === 'Documents')!.href).toBe(
+  it('sends each role to its own documents surface', () => {
+    // The F15 rider, relabeled for admins: they manage at /dashboard/articles
+    // under Library; members read at /dashboard/help/articles under
+    // Documents, the same screen the Get Help door opens.
+    expect(ADMIN_NAV.find((i) => i.label === 'Library')!.href).toBe(
       '/dashboard/articles',
     )
     expect(MEMBER_NAV.find((i) => i.label === 'Documents')!.href).toBe(
@@ -71,7 +75,7 @@ describe('role aware nav', () => {
 })
 
 describe('active nav item', () => {
-  it('matches Overview only on the exact dashboard root', () => {
+  it('matches Today only on the exact dashboard root', () => {
     expect(isNavItemActive('/dashboard', '/dashboard', true)).toBe(true)
     expect(isNavItemActive('/dashboard', '/dashboard/monitors', true)).toBe(false)
   })
@@ -89,6 +93,68 @@ describe('active nav item', () => {
     expect(
       isNavItemActive('/dashboard/monitors', '/dashboard/monitors-archive'),
     ).toBe(false)
+  })
+})
+
+describe('a menu item stands for the pages behind it', () => {
+  const today = ADMIN_NAV.find((i) => i.label === 'Today')!
+  const computers = ADMIN_NAV.find((i) => i.label === 'Computers')!
+  const library = ADMIN_NAV.find((i) => i.label === 'Library')!
+
+  it('keeps Today lit on incidents and tickets, which Today lists', () => {
+    expect(navItemOwns(today, '/dashboard')).toBe(true)
+    expect(navItemOwns(today, '/dashboard/incidents')).toBe(true)
+    expect(navItemOwns(today, '/dashboard/incidents/abc123')).toBe(true)
+    expect(navItemOwns(today, '/dashboard/tickets/abc123')).toBe(true)
+  })
+
+  it('keeps Computers lit on monitors and inventory', () => {
+    expect(navItemOwns(computers, '/dashboard/monitors/abc123')).toBe(true)
+    expect(navItemOwns(computers, '/dashboard/inventory')).toBe(true)
+    expect(navItemOwns(computers, '/dashboard/inventory/new')).toBe(true)
+  })
+
+  it('lights exactly one item on every admin page', () => {
+    for (const path of [
+      '/dashboard',
+      '/dashboard/incidents',
+      '/dashboard/tickets',
+      '/dashboard/monitors',
+      '/dashboard/inventory',
+      '/dashboard/articles',
+      '/dashboard/articles/abc123',
+    ]) {
+      const lit = ADMIN_NAV.filter((i) => navItemOwns(i, path))
+      expect(lit, path).toHaveLength(1)
+    }
+    // Settings is the shell's own row, so no menu item claims it.
+    expect(
+      ADMIN_NAV.filter((i) => navItemOwns(i, '/dashboard/settings/billing')),
+    ).toHaveLength(0)
+    expect(navItemOwns(library, '/dashboard/help/articles')).toBe(false)
+  })
+
+  it('leaves the member menu to its own routes', () => {
+    for (const item of MEMBER_NAV) {
+      expect(item.also).toBeUndefined()
+    }
+  })
+})
+
+describe('computers tabs', () => {
+  it('pins the two pages behind Computers, in order', async () => {
+    const { COMPUTERS_TABS } = await import(
+      '../src/app/dashboard/computers-tabs'
+    )
+    expect(COMPUTERS_TABS).toEqual([
+      { href: '/dashboard/monitors', label: 'Monitors' },
+      { href: '/dashboard/inventory', label: 'Inventory' },
+    ])
+    // Every tab is a page the Computers item stays lit on.
+    const computers = ADMIN_NAV.find((i) => i.label === 'Computers')!
+    for (const tab of COMPUTERS_TABS) {
+      expect(navItemOwns(computers, tab.href)).toBe(true)
+    }
   })
 })
 

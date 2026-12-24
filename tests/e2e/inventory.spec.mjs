@@ -81,10 +81,16 @@ function itemRow(page) {
   const page = await ctx.newPage()
   await signIn(page, ADMIN)
 
-  await page.goto(`${BASE}/dashboard`, { waitUntil: 'domcontentloaded' })
+  // Inventory sits behind Computers since the redesign: the sidebar carries
+  // Computers, and the Computers tabs carry Inventory.
+  await page.goto(`${BASE}/dashboard/monitors`, { waitUntil: 'domcontentloaded' })
   check(
-    'admin sees Inventory in the sidebar',
-    (await page.locator('nav[aria-label="Primary"] a[href="/dashboard/inventory"]').count()) === 1,
+    'admin sees Computers in the sidebar',
+    (await page.locator('nav[aria-label="Primary"] a[href="/dashboard/monitors"]').count()) === 1,
+  )
+  check(
+    'admin reaches Inventory from the Computers tabs',
+    (await page.locator('nav[aria-label="Computers sections"] a[href="/dashboard/inventory"]').count()) === 1,
   )
 
   await page.goto(`${BASE}/dashboard/inventory/new`, { waitUntil: 'domcontentloaded' })

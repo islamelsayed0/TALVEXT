@@ -6,6 +6,125 @@ future work; do not log routine implementation details.
 
 ---
 
+## 2026-12-24 — The redesign starts: Today replaces the Overview, and the admin menu becomes four doors
+
+**Decided: the feature era reopens, on its own branch.** CLAUDE.md's current
+phase says the feature era is behind us. The owner reopened it on 2026-12-23
+with a redesign whose one idea is that Talvext should be the technician that
+already handled it, not a dashboard somebody has to check. All of it is built
+on the `v2` branch. Nothing from it is merged or deployed without the owner's
+review, and the Phase 0 and Phase 1 rules stand unchanged.
+
+**Decided: Today replaces the Overview at `/dashboard`.** The admin home now
+answers one question, whether anything needs the IT person, in its headline,
+then gives each thing that does a pane of its own with one button: open
+incidents first, then tickets nobody has picked up. A ticket raised for
+an outage that is still open folds into that outage's pane. Tickets in
+progress are one quiet line, because they are already somebody's. Under that
+sits what recovered today with nobody acting, on the organization's own
+clock. The KPI strip, the monitor panel, the ticket queue and the activity
+feed are gone from the home page; the pages they summarized are unchanged.
+
+**Decided: Today wears the landing page's look, not the admin list look.**
+The first build laid Today out like the other admin pages: a small title and
+flat rows of equal weight. The owner rejected it on sight as generic. Today
+now follows the prototype the owner approved: the landing page's cable video
+behind the content column, a display size headline that is the answer, and
+glass panes (`.glass-pane`, a deeper and more blurred sibling of `.glass`, in
+globals.css). Counts and durations are written as sentences, not joined
+fragments. The video is pinned inside the content column, never over the
+sidebar, plays only when motion is allowed, and shows its poster otherwise.
+The other dashboard pages keep the flat card look until each is redesigned in
+turn, so for a while Today and its neighbors will not match. That is known.
+
+Three things came from looking at the products this one competes with
+(Zendesk, Jira Service Management, incident.io, the AWS health page). A
+request names who asked, resolved through the same lookup the ticket queue
+uses. The headline carries how long ago monitoring last ran, and says nothing
+when that cannot be claimed. And only the first four things that need a
+person get a pane; past that the rest are rows in one pane, because a wall of
+panes hides the page on a bad day.
+
+**Decided: the admin menu is Today, Computers, Library, Settings.** Down from
+eight items. Incidents and Tickets sit behind Today. Monitors and Inventory
+sit behind Computers, joined by a two tab strip written the way the Settings
+tabs are. Documents is relabeled Library for admins. No route moved, so every
+link and Stripe return URL is untouched. Two hand run browser scripts that
+looked for the old menu items were updated to the new doors
+(tests/e2e/dashboard-sidebar.spec.mjs, tests/e2e/inventory.spec.mjs). The
+member menu is unchanged.
+
+**Reversed: Billing leaves the menu.** The 2026-08-07 entry below gave Billing
+a menu item of its own as the one exception to the settings rule. That
+exception is withdrawn. Billing is a Settings tab again and nothing else; the
+page, its route and its tests did not change.
+
+**Kept: the stale sweep rule.** When monitoring has not run, the headline says
+system health is unknown and never "All calm", whatever the lists say. This is
+the Overview's regression guard carried over, and tests/today.test.ts pins it.
+A monitor that failed one check with no incident open yet also blocks "All
+calm": the headline says nothing needs you yet and that Talvext is checking
+again, and it drops that promise when monitoring has stopped. An organization
+with no monitors is told there is nothing to watch yet, not that all is calm.
+
+**Not built yet, on purpose.** Fixes, fix levels and a helper on the computer
+are later steps of the redesign and BRD section 6.4 still rules endpoint
+agents out, so that ruling has to be revisited before the helper step. Today
+shows nothing that would need them. The staff screen and three landing page
+fixes follow as their own slices.
+
+**Affects.** A new admin page needs a home behind one of the four doors: add
+its route to that item's `also` list in nav-items.ts, or the menu shows
+nothing lit while an admin is on it. tests/dashboard-nav.test.ts pins this
+for the seven admin sections that exist today; a new one has to be added to
+that list by hand. The staff view an admin can open (`/dashboard/help`) and
+the chat page light nothing, on purpose: they are the staff side, not one of
+the four doors.
+
+**Decided: the staff home is one screen with one action.** The Help home
+offered seven choices before help arrived: an ask box, two buttons, a
+documents link and four topic tiles. It is replaced at the same address
+(`/dashboard/help`) by a greeting, one text box titled "What is wrong?" with
+one button, and a pane called Lately that shows what became of the person's
+own latest four requests. Documents, the full request list and the assistant
+are quiet doors at the foot. The page wears the same glass look as Today, and
+the two now share one kit (`src/app/dashboard/_shell/glass.tsx`) so they
+cannot drift apart.
+
+Three choices inside that are worth knowing:
+
+- **One text box, no subject line.** A request still needs a summary and a
+  description in the database. The summary is made from the first sentence
+  of what the person typed (`titleFromMessage`), and the whole message is
+  kept as the description. The two question form at `/dashboard/help/ticket`
+  stays for requests that start from an incident or a chat, which arrive
+  with both already filled in.
+- **The page never says the person's computer works.** The plan's sketch had
+  the line "Your computer is working normally." Talvext does not watch staff
+  computers (BRD 6.4 still rules out an agent on the machine), so that
+  sentence would have no source. The headline says at most that nothing is
+  known to be down, and only while monitoring is fresh. When an incident is
+  open it says IT already knows, in plain words, with no link, because a
+  member cannot open incident detail.
+- **The assistant moved from the top of the page to a door at the foot.**
+  The rules for when it appears are unchanged: only when asking is open, with
+  the same plain notes when the month's answers are spent or it is
+  unavailable, and the same pointer to settings for an admin with no key.
+
+**Decided: the cable video does not show on phones.** The owner's call after
+seeing Today on a phone, where the cables crowded the headline. Below the
+`md` width both Today and the staff home sit on the plain dark ground with
+their glass panes. The video is not downloaded there either: it does not
+preload, and playback starts only on a wide screen with motion allowed.
+`tests/staff-home.test.ts` holds that in place.
+
+**Open.** The page behind Library still titles itself Documents, and the two
+pages behind Computers title themselves Monitors and Inventory. README.md and
+docs/DEMO.md still walk the old Overview. Both wait for the owner's review of
+the redesign before they are rewritten.
+
+---
+
 ## 2026-08-07 — No single click moves money: the add on change confirms first, with Stripe's own numbers
 
 **Decided.** The add on button on the billing screen is a link, not a
