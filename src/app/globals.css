@@ -613,6 +613,22 @@
     background: linear-gradient(180deg, transparent, var(--background) 340px);
   }
 
+  /* The landing header. Clear over the hero so the video shows through, then
+   * solid once the page has moved under it or the phone menu is open
+   * (data-solid, set in landing-header.tsx), so section text never runs
+   * through the menu. Fully opaque on purpose: at 92% with a blur, bright
+   * text and status colors still ghosted through behind the links. */
+  .landing-header {
+    border-bottom: 1px solid transparent;
+    transition:
+      background-color 200ms ease,
+      border-color 200ms ease;
+  }
+  .landing-header[data-solid] {
+    background-color: var(--background);
+    border-bottom-color: var(--border);
+  }
+
   /* Scroll entrance for landing sections: the same fadeUp the app uses on
    * mount, driven by the element entering the viewport. Pure CSS progressive
    * enhancement: browsers without animation-timeline render everything static.
