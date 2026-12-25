@@ -189,6 +189,70 @@ jobs:
           MIGRATION_GUARD_BASE_REF: ${{ github.base_ref && format('origin/{0}', github.base_ref) || '' }}
         run: node scripts/check-migration-drift.mjs
 
+  # ===========================================================
+  # JOB 4: terraform
+  # Is the infrastructure code (infra/) well formed, valid, and
+  # still least privilege?
+  #
+  # infra/azure-cost-reader is what a customer applies in THEIR
+  # Azure tenant so Talvext can read costs with no password. A
+  # mistake there is a mistake in someone else's cloud, so it gets
+  # the same treatment as application code: checked on every PR.
+  #
+  # No cloud credentials are used anywhere in this job. Nothing is
+  # planned against a real tenant and nothing is applied:
+  #   - fmt and validate only read the files
+  #   - init -backend=false downloads the providers and stops
+  #   - test runs against MOCKED providers
+  # ===========================================================
+  terraform:
+    runs-on: ubuntu-latest
+
+    # Read the code, nothing else. This job never writes to the repo
+    # or to the pull request.
+    permissions:
+      contents: read
+
+    # Every "run" below happens inside this folder.
+    defaults:
+      run:
+        working-directory: infra/azure-cost-reader
+
+    steps:
+      - name: Get the code
+        uses: actions/checkout@v4
+
+      # Pinned to an exact version so CI and a laptop agree. The
+      # wrapper is off because it rewrites command output, and plain
+      # output is easier to read in a failed run.
+      - name: Install Terraform
+        uses: hashicorp/setup-terraform@v4
+        with:
+          terraform_version: "1.9.8"
+          terraform_wrapper: false
+
+      # Chore 1: is every file formatted the standard way?
+      # -diff prints what would change, so the fix is one command away.
+      - name: Check formatting
+        run: terraform fmt -check -recursive -diff
+
+      # Chore 2: download the providers, with no state backend.
+      # -lockfile=readonly means: use EXACTLY the provider versions in
+      # the committed lock file, and fail if they would change. Same
+      # idea as "npm ci" in the quality job.
+      - name: Download providers
+        run: terraform init -backend=false -input=false -lockfile=readonly
+
+      # Chore 3: do the resources and arguments exist and fit together?
+      - name: Validate
+        run: terraform validate -no-color
+
+      # Chore 4: the least privilege tests. They fail the build if the
+      # role is ever widened past read only, if the scope grows past
+      # one subscription, or if a shared audience is accepted.
+      - name: Run Terraform tests
+        run: terraform test -no-color
+
 # =============================================================
 # WHAT WE WILL ADD LATER (not yet, on purpose):
 #

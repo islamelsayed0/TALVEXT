@@ -6,6 +6,43 @@ future work; do not log routine implementation details.
 
 ---
 
+## 2026-12-25 — The Azure setup as Terraform, and a CI job that holds no cloud credential
+
+**Decided.** `infra/azure-cost-reader` is a Terraform module that creates
+the Azure side of a secretless cost connection: an app registration, its
+service principal, a federated credential and one role assignment. It is
+the first infrastructure code in this repository. The commands on the
+connect page stay; the module is the reviewable, versioned, removable form
+of the same four objects.
+
+**Decided: the module enforces the audience rule itself.** Its `audience`
+variable only accepts `api://talvext/org/<id>`. The shared default that
+Microsoft suggests and a wildcard are refused at plan time. The tenant
+boundary from the entry below therefore does not depend on the customer
+copying a value correctly.
+
+**Decided: CI checks it with no cloud credential.** A fourth CI job,
+`terraform`, runs `fmt -check`, `init -backend=false -lockfile=readonly`,
+`validate` and `test`. The tests use mocked providers. The job's token can
+read the repository and nothing else, and it never plans or applies. A job
+that could reach a tenant from a pull request would be a larger risk than
+the module it protects.
+
+**Decided: the lock file is committed, state is not.** Provider versions
+and checksums for Linux and Mac are in `.terraform.lock.hcl`. State files,
+the provider cache and any filled in variables file are gitignored.
+
+**Decided: the promises are asserted twice.** Terraform's own tests pin the
+role, the scope and the refusals. tests/infra-terraform.test.ts pins, from
+the app's suite, that the module has no password resource and that the CI
+job has no secret, plan or apply. The second runs wherever `npm test` runs,
+including where Terraform is not installed.
+
+**Open.** The job has not run on GitHub yet and the module has not been
+applied to a live tenant. The report is docs/reports/infra-as-code/README.md.
+
+---
+
 ## 2026-12-25 — A second way to connect Azure: workload identity federation, no stored secret
 
 **Decided.** An Azure subscription can now be connected without a password.

@@ -247,7 +247,7 @@ Not verified: switching the choice in a running browser (the preview is a static
 | Confirm the identity token reaches the scheduled sweep | Verify | Not started. The platform's documents do not say either way. |
 | Confirm Azure accepts the custom audience | Verify | Not started. Covered by the first item. |
 | Apply migration 029 to the hosted database before merging | Prevent | Not started |
-| The same Azure setup as Terraform, validated in CI | Feature | Next |
+| The same Azure setup as Terraform, validated in CI | Feature | Built. See [The Azure setup as Terraform, checked in CI](../infra-as-code/README.md). |
 | Offer existing password connections a one step move to no password | Feature | Not planned yet. Today the admin switches the choice on the replace screen. |
 
 ## Skills shown

@@ -56,3 +56,12 @@ next-env.d.ts
 # nothing here is deleted, it is simply not the repository's business.
 /design_handoff_talvex_app/
 /Talvex Landing.dc.html
+
+# Terraform (infra/): local state, provider downloads and filled in
+# variable files never get committed. The lock file is committed.
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfvars
+!*.tfvars.example
+crash.log
