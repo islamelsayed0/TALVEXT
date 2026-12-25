@@ -1,11 +1,12 @@
-import Link from 'next/link'
 import { notFound } from 'next/navigation'
 
 import { requireAdmin } from '@/lib/auth/org-viewer'
 import { getArticle } from '@/lib/db/articles'
 
-import { ghostButton, primaryButton } from '../../../monitors/ui'
+import type { ArticleStatus } from '@/lib/db/types'
+
 import { deleteArticleAction } from '../../actions'
+import { DeleteArticleScreen } from '../../ui'
 
 export const metadata = { title: 'Delete document — Talvext' }
 
@@ -26,24 +27,13 @@ export default async function DeleteArticlePage({
   if (!article) notFound()
 
   return (
-    <main id="main-content" className="flex flex-1 flex-col gap-6 p-8">
-      <div className="flex max-w-md flex-col gap-4 rounded-button border border-border bg-card p-6">
-        <h1 className="text-title text-card-foreground">
-          Delete {article.title}?
-        </h1>
-        <p className="text-sm leading-relaxed text-muted-foreground">
-          This removes the document for every reader. There is no undo.
-        </p>
-        <form action={deleteArticleAction} className="flex items-center gap-3">
-          <input type="hidden" name="id" value={article.id} />
-          <button type="submit" className={primaryButton}>
-            Delete document
-          </button>
-          <Link href={`/dashboard/articles/${article.id}/edit`} className={ghostButton}>
-            Cancel
-          </Link>
-        </form>
-      </div>
-    </main>
+    <DeleteArticleScreen
+      article={{
+        id: article.id,
+        title: article.title,
+        status: article.status as ArticleStatus,
+      }}
+      action={deleteArticleAction}
+    />
   )
 }

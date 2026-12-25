@@ -245,3 +245,48 @@ export function Fact({ name, children }: { name: string; children: React.ReactNo
     </div>
   )
 }
+
+/**
+ * One choice in a row of choices (a tab, a filter): lit when it is the
+ * current one. The color is not the only signal: pair it with aria-current,
+ * and the lit pill also gains a border and a fill.
+ */
+export function choicePill(active: boolean): string {
+  return `rounded-full border px-3.5 py-1.5 text-[13px] font-medium transition-colors duration-150 ${
+    active
+      ? 'border-(--toggle-border) bg-(--ghost-hover-bg) text-foreground'
+      : 'border-transparent text-muted-foreground hover:bg-(--ghost-hover-bg) hover:text-foreground'
+  }`
+}
+
+/**
+ * A form field with its label and hint wired up: the label points at the
+ * control, and the hint is read with it. The control is passed as a function
+ * so it can take the id and the hint's id.
+ */
+export function LabelledField({
+  id,
+  label,
+  hint,
+  children,
+}: {
+  id: string
+  label: string
+  hint?: React.ReactNode
+  children: (ids: { id: string; describedBy: string | undefined }) => React.ReactNode
+}) {
+  const describedBy = hint ? `${id}-hint` : undefined
+  return (
+    <div className="flex min-w-0 flex-col gap-2">
+      <label htmlFor={id} className={FIELD_LABEL}>
+        {label}
+      </label>
+      {children({ id, describedBy })}
+      {hint ? (
+        <p id={describedBy} className={FIELD_HINT}>
+          {hint}
+        </p>
+      ) : null}
+    </div>
+  )
+}
