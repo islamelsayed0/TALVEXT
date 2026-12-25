@@ -1,9 +1,10 @@
 /**
  * Pure helpers the dashboard pages share, kept apart from the server
  * components so a test can exercise them without a database. They were written
- * for the Overview, which is now Today (see ../_today/lib.ts); what is left is
- * what other pages import. Nothing here invents a value: every function maps
- * data the calling page already fetched.
+ * for the first Overview; the dashboard home has its own logic in
+ * ../_home/lib.ts, and what is left here is what the other pages import.
+ * Nothing here invents a value: every function maps data the calling page
+ * already fetched.
  */
 
 /** Join names the way the sentence reads: "A", "A and B", "A, B and C". */

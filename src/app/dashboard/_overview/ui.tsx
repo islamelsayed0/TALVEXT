@@ -3,9 +3,9 @@ import { barKind, sparklineGeometry } from './lib'
 
 /**
  * Presentational pieces the dashboard pages share: the card frame, the small
- * monitor charts, the ticket count tile. They were written for the Overview,
- * which is now Today; what is left is what other pages import. All server
- * rendered, and every value comes from the calling page's real data.
+ * monitor charts, the ticket count tile. They were written for the first
+ * Overview; what is left is what other pages import. All server rendered,
+ * and every value comes from the calling page's real data.
  */
 
 const DOT: Record<StatusKind, string> = {

@@ -1,6 +1,6 @@
 import type { StatusTone } from '@/components/status-mark'
 
-import { clockLabel, dayOrClockLabel } from '../_today/lib'
+import { clockLabel, dayOrClockLabel } from '../_home/lib'
 
 export { titleFromMessage } from './title'
 

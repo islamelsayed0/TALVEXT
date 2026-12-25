@@ -23,7 +23,7 @@ import { requestLine, type StaffHeadline } from './lib'
  * problem, one text box that sends straight to IT, then what became of the
  * requests they already sent. Everything else is a quiet door at the foot.
  *
- * Built from the same glass kit as Today. Every status pairs a shape, a word
+ * Built from the glass kit (../_shell/glass). Every status pairs a shape, a word
  * and a color through StatusText, so no state is carried by color alone.
  */
 

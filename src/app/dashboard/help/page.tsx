@@ -16,7 +16,7 @@ export const metadata = { title: 'Home — Talvext' }
 
 /**
  * The staff home: one screen, one obvious action. Members land here, and an
- * admin reaches it from Today as the staff view.
+ * admin reaches it from Help in the menu, as the staff view.
  *
  * It replaces the Help home, which offered seven choices before help arrived.
  * What is left is a headline that says whether IT already knows about a
