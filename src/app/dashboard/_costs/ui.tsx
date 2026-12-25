@@ -428,8 +428,8 @@ export function CostsScreen({
         ) : null}
         {flash === 'disconnected' ? (
           <Notice tone="paused" label="Disconnected" role="status">
-            The Azure password is deleted and Talvext has stopped reading
-            costs. The numbers so far are kept.
+            Talvext has stopped reading costs. If it held a password, the
+            password is deleted. The numbers so far are kept.
           </Notice>
         ) : null}
         {flash === 'aws-connected' ? (
