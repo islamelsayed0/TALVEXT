@@ -6,6 +6,8 @@
  * through the screen's own lib.
  */
 
+import { CLOUD_NAME, type Cloud } from '@/lib/cloud/words'
+
 import type { CostAnomaly } from './alerts'
 
 export const SHORT_MONTHS = [
@@ -61,14 +63,18 @@ export function formatMoney(
 /**
  * An unusual day, in words: what it cost against a typical day, and the one
  * service behind the rise when there is one. The page's notice and the alert
- * email both say exactly this.
+ * email both say exactly this. `cloud` names whose day it was, Azure when
+ * left out.
  */
-export function describeAnomaly(anomaly: CostAnomaly): { lead: string; why: string | null } {
+export function describeAnomaly(
+  anomaly: CostAnomaly,
+  cloud: Cloud = 'azure',
+): { lead: string; why: string | null } {
   const day = dayLabel(anomaly.day)
   const cost = formatMoney(anomaly.cost, anomaly.currency)
   const typical = formatMoney(anomaly.typical, anomaly.currency)
   return {
-    lead: `Azure cost ${cost} on ${day}. A typical day in the two weeks before was ${typical}.`,
+    lead: `${CLOUD_NAME[cloud]} cost ${cost} on ${day}. A typical day in the two weeks before was ${typical}.`,
     why: anomaly.driver ? `Most of the rise came from ${anomaly.driver}.` : null,
   }
 }

@@ -5,6 +5,7 @@ import {
   formatMoney,
   subscriptionLabel,
 } from '@/lib/azure/format'
+import { CLOUD_NAME, SOURCE_NOUN, sourceLabel, type Cloud } from '@/lib/cloud/words'
 
 import {
   DISCORD_CERT_WARNING_COLOR,
@@ -23,6 +24,11 @@ import type { AlertEmail } from './email'
  * characters, the way the screen names it everywhere but the connection
  * pane: an email is forwarded more easily than a page is. And the screens
  * call the service principal's secret "the password", so the email does too.
+ *
+ * The budget and unusual day alerts serve both clouds. `cloud` names which
+ * one the words are about and is Azure when left out, so every Azure message
+ * reads exactly as it did before AWS existed. The password alert is Azure's
+ * alone: an AWS connection has no password to expire.
  */
 
 export type CostAlertMessage = { email: AlertEmail; embed: DiscordEmbed }
@@ -42,19 +48,23 @@ export function buildBudgetAlert(input: {
   budget: number
   currency: string
   costsUrl: string
+  /** Which cloud this is about. Azure when left out. */
+  cloud?: Cloud
 }): CostAlertMessage {
+  const cloud = input.cloud ?? 'azure'
   const spent = formatMoney(input.monthToDate, input.currency)
   const budget = formatMoney(input.budget, input.currency)
-  const name = subscriptionLabel(input.subscriptionId)
-  const title = `Azure spend passed the ${input.month} budget`
-  const lead = `Azure has cost ${spent} so far in ${input.month}. The budget you set is ${budget}.`
+  const name = sourceLabel(cloud, input.subscriptionId)
+  const noun = SOURCE_NOUN[cloud]
+  const title = `${CLOUD_NAME[cloud]} spend passed the ${input.month} budget`
+  const lead = `${CLOUD_NAME[cloud]} has cost ${spent} so far in ${input.month}. The budget you set is ${budget}.`
   return {
     email: {
       subject: `[Talvext] ${title}`,
       text: [
         lead,
         '',
-        `Subscription: ${name}`,
+        `${noun}: ${name}`,
         `Spent so far: ${spent}`,
         `Budget: ${budget}`,
         '',
@@ -67,7 +77,7 @@ export function buildBudgetAlert(input: {
       description: lead,
       color: DISCORD_CERT_WARNING_COLOR,
       fields: [
-        { name: 'Subscription', value: name, inline: false },
+        { name: noun, value: name, inline: false },
         { name: 'Spent so far', value: spent, inline: true },
         { name: 'Budget', value: budget, inline: true },
       ],
@@ -136,14 +146,18 @@ export function buildAnomalyAlert(input: {
   subscriptionId: string
   anomaly: CostAnomaly
   costsUrl: string
+  /** Which cloud this is about. Azure when left out. */
+  cloud?: Cloud
 }): CostAlertMessage {
   const { anomaly } = input
-  const name = subscriptionLabel(input.subscriptionId)
+  const cloud = input.cloud ?? 'azure'
+  const name = sourceLabel(cloud, input.subscriptionId)
+  const noun = SOURCE_NOUN[cloud]
   const day = dayLabel(anomaly.day)
   const cost = formatMoney(anomaly.cost, anomaly.currency)
   const typical = formatMoney(anomaly.typical, anomaly.currency)
-  const title = `An unusual day of Azure spend: ${day}`
-  const { lead, why } = describeAnomaly(anomaly)
+  const title = `An unusual day of ${CLOUD_NAME[cloud]} spend: ${day}`
+  const { lead, why } = describeAnomaly(anomaly, cloud)
   return {
     email: {
       subject: `[Talvext] ${title}`,
@@ -151,11 +165,11 @@ export function buildAnomalyAlert(input: {
         lead,
         ...(why ? [why] : []),
         '',
-        `Subscription: ${name}`,
+        `${noun}: ${name}`,
         `That day: ${cost}`,
         `A typical day: ${typical}`,
         '',
-        'Azure can restate a recent day as usage settles, so the final number may move a little.',
+        `${CLOUD_NAME[cloud]} can restate a recent day as usage settles, so the final number may move a little.`,
         `See the days and the services behind it: ${input.costsUrl}`,
       ].join('\n'),
     },
@@ -164,7 +178,7 @@ export function buildAnomalyAlert(input: {
       description: why ? `${lead} ${why}` : lead,
       color: DISCORD_CERT_WARNING_COLOR,
       fields: [
-        { name: 'Subscription', value: name, inline: false },
+        { name: noun, value: name, inline: false },
         { name: 'That day', value: cost, inline: true },
         { name: 'A typical day', value: typical, inline: true },
       ],

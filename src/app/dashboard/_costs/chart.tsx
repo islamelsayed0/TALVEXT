@@ -170,6 +170,9 @@ export function DailyChart({ summary }: { summary: CostSummary }) {
   )
 }
 
+/** A service name longer than this is cut short in the narrow name column. */
+const LONG_SERVICE_NAME = 22
+
 /**
  * This month's services as the rows of a pane: the name, a bar, and the one
  * number. Renders list items only; the pane (LinesPane) owns the list.
@@ -180,14 +183,26 @@ export function DailyChart({ summary }: { summary: CostSummary }) {
 export function ServiceRows({ summary }: { summary: CostSummary }) {
   const currency = summary.currency ?? 'USD'
   const largest = Math.max(0, ...summary.services.map((s) => s.cost))
+  // Some clouds name their services at length ("Amazon Relational Database
+  // Service"). When any name here is that long, the name column is given
+  // more room on a wide screen, so the name is read and not cut. Every row
+  // takes the same column, so the bars still start on one line.
+  const longNames = summary.services.some((s) => s.name.length > LONG_SERVICE_NAME)
+  const columns = longNames
+    ? 'grid-cols-[minmax(0,13rem)_minmax(0,1fr)_auto] lg:grid-cols-[minmax(0,21rem)_minmax(0,1fr)_auto]'
+    : 'grid-cols-[minmax(0,13rem)_minmax(0,1fr)_auto]'
   return (
     <>
       {summary.services.map((s) => (
         <li
           key={s.name}
-          className={`${LINE_EDGE} grid grid-cols-[minmax(0,13rem)_minmax(0,1fr)_auto] items-center gap-x-5 gap-y-2 max-sm:grid-cols-[minmax(0,1fr)_auto]`}
+          className={`${LINE_EDGE} grid ${columns} items-center gap-x-5 gap-y-2 max-sm:grid-cols-[minmax(0,1fr)_auto]`}
         >
-          <span className="truncate text-[17px] font-medium text-foreground">{s.name}</span>
+          {/* On a phone the bar sits on its own row, so a long name wraps
+              instead of being cut. */}
+          <span className="truncate text-[17px] font-medium text-foreground max-sm:whitespace-normal">
+            {s.name}
+          </span>
           <span aria-hidden className="block h-2.5 max-sm:order-last max-sm:col-span-2">
             {s.name === CREDITS || s.cost <= 0 ? null : (
               <span

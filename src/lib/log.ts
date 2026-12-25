@@ -81,6 +81,12 @@ export type LogEvent =
   | 'cron.azure.alerts_failed'
   // The savings tips step (Azure Advisor). The name only.
   | 'cron.azure.advice_failed'
+  // The daily AWS cost pull and the alerts that follow it. Names and
+  // statuses only; never an account id, a role, a token or a credential.
+  | 'cron.aws.list_failed'
+  | 'cron.aws.stamp_failed'
+  | 'aws.pull.failed'
+  | 'cron.aws.alerts_failed'
   // Document suggestions on the ticket form. The name only; never a draft,
   // a term, or a result.
   | 'help.suggestions.failed'

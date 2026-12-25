@@ -8,6 +8,8 @@ import {
   formatMoney,
   subscriptionLabel,
 } from '@/lib/azure/format'
+import { parseRoleArn } from '@/lib/aws/federation'
+import { CLOUD_NAME, sourceLabel, type Cloud } from '@/lib/cloud/words'
 
 // The emails say the same days and amounts as this screen, so the wording of
 // a day, an amount and a subscription lives in one place they both import.
@@ -135,6 +137,71 @@ export function pickSubscription(input: {
   for (const id of [...input.withHistory].sort()) add(id, false)
   const selected =
     choices.find((c) => c.key === input.wanted) ?? choices[0] ?? null
+  return { choices, selected }
+}
+
+/**
+ * One thing the page can show a month of costs for: an Azure subscription
+ * or an AWS account. The screen treats them alike and lets `cloud` choose
+ * the words.
+ */
+export type CostSource = {
+  cloud: Cloud
+  /** The subscription id, or the AWS account id. */
+  id: string
+  key: string
+  label: string
+  connected: boolean
+}
+
+/**
+ * A short handle for an AWS account in the address bar. Marked as AWS so it
+ * can never be mistaken for a subscription's handle, and the last eight
+ * digits only, so the whole account id never sits in a URL.
+ */
+export function awsAccountKey(accountId: string): string {
+  return `aws${accountId.slice(-8)}`
+}
+
+/**
+ * Every source the screen can show, across both clouds, and which one it is
+ * showing. Connected ones come first (Azure, then AWS, each in the order
+ * they were connected), then any that only have history left. Without a
+ * valid choice in the address, the first one is shown.
+ */
+export function pickSource(input: {
+  azure: { connected: string[]; withHistory: string[] }
+  aws: { connected: string[]; withHistory: string[] }
+  wanted: string
+}): { choices: CostSource[]; selected: CostSource | null } {
+  const azure: CostSource[] = pickSubscription({ ...input.azure, wanted: '' }).choices.map(
+    (c) => ({
+      cloud: 'azure',
+      id: c.subscriptionId,
+      key: c.key,
+      label: c.label,
+      connected: c.connected,
+    }),
+  )
+  const seen = new Set<string>()
+  const aws: CostSource[] = []
+  const add = (accountId: string, connected: boolean) => {
+    if (seen.has(accountId)) return
+    seen.add(accountId)
+    aws.push({
+      cloud: 'aws',
+      id: accountId,
+      key: awsAccountKey(accountId),
+      label: sourceLabel('aws', accountId),
+      connected,
+    })
+  }
+  for (const id of input.aws.connected) add(id, true)
+  for (const id of [...input.aws.withHistory].sort()) add(id, false)
+
+  const all = [...azure, ...aws]
+  const choices = [...all.filter((c) => c.connected), ...all.filter((c) => !c.connected)]
+  const selected = choices.find((c) => c.key === input.wanted) ?? choices[0] ?? null
   return { choices, selected }
 }
 
@@ -357,8 +424,16 @@ export function costsHero(input: {
   budgetSentence: string | null
   nowMs: number
   timeZone: string
+  /**
+   * Which cloud the page is showing. Null when nothing is selected yet, so
+   * the invitation names both. Left out, it is Azure, the only cloud there
+   * was.
+   */
+  cloud?: Cloud | null
 }): CostsHero {
   const { summary, pull, nowMs, timeZone } = input
+  const cloud = input.cloud === undefined ? 'azure' : input.cloud
+  const name = CLOUD_NAME[cloud ?? 'azure']
   const updated =
     pull?.kind === 'fresh' ? `Updated ${whenLabel(pull.at, nowMs, timeZone)}.` : null
 
@@ -371,7 +446,7 @@ export function costsHero(input: {
       subtitle:
         said.length > 0
           ? said.join(' ')
-          : `That is everything Azure has reported for ${summary.month} so far.`,
+          : `That is everything ${name} has reported for ${summary.month} so far.`,
       note: updated,
     }
   }
@@ -383,7 +458,7 @@ export function costsHero(input: {
       title: `Nothing for ${summary.month} yet`,
       accent: summary.month,
       subtitle:
-        `Azure has not reported a cost for ${summary.month} yet.` +
+        `${name} has not reported a cost for ${summary.month} yet.` +
         (summary.lastMonthTotal !== null
           ? ` ${summary.lastMonth} came to ${formatMoney(summary.lastMonthTotal, summary.currency)}.`
           : ''),
@@ -396,7 +471,29 @@ export function costsHero(input: {
       title: 'Cloud costs',
       accent: null,
       subtitle:
-        'See what your Azure subscription costs, day by day, next to everything else your office runs.',
+        cloud === null
+          ? 'See what Azure and AWS cost, day by day, next to everything else your office runs.'
+          : cloud === 'aws'
+            ? 'See what your AWS account costs, day by day, next to everything else your office runs.'
+            : 'See what your Azure subscription costs, day by day, next to everything else your office runs.',
+      note: null,
+    }
+  }
+  if (!input.connected && cloud === null) {
+    return {
+      title: 'See what your cloud costs',
+      accent: 'cloud',
+      subtitle:
+        'Connect Azure or AWS and Talvext reads the costs once a day. It can read costs and nothing else.',
+      note: null,
+    }
+  }
+  if (!input.connected && cloud === 'aws') {
+    return {
+      title: 'See what AWS costs',
+      accent: 'AWS',
+      subtitle:
+        'Connect an account and Talvext reads its costs once a day. It can read costs and nothing else.',
       note: null,
     }
   }
@@ -406,6 +503,15 @@ export function costsHero(input: {
       accent: 'Azure',
       subtitle:
         'Connect a subscription and Talvext reads its costs once a day. It can read costs and nothing else.',
+      note: null,
+    }
+  }
+  if (pull?.kind === 'failed-first' && cloud === 'aws') {
+    return {
+      title: 'AWS said no',
+      accent: 'no',
+      subtitle:
+        'The connection is saved, but the first try to read costs was refused. Cost Explorer has to be turned on once in the AWS console, and AWS takes about a day to prepare its numbers after that. Talvext tries again tomorrow.',
       note: null,
     }
   }
@@ -420,9 +526,9 @@ export function costsHero(input: {
   }
   if (pull?.kind === 'stale') {
     return {
-      title: 'Azure has gone quiet',
+      title: `${name} has gone quiet`,
       accent: 'quiet',
-      subtitle: `Azure last answered on ${dayLabel(localDay(Date.parse(pull.since), timeZone))} and reported no costs. It has not answered since. Talvext tries again once a day.`,
+      subtitle: `${name} last answered on ${dayLabel(localDay(Date.parse(pull.since), timeZone))} and reported no costs. It has not answered since. Talvext tries again once a day.`,
       note: null,
     }
   }
@@ -430,15 +536,14 @@ export function costsHero(input: {
     return {
       title: 'Nothing spent yet',
       accent: null,
-      subtitle: `Azure answered and reported no costs for ${summary?.lastMonth ?? 'last month'} or ${summary?.month ?? 'this month'}.`,
+      subtitle: `${name} answered and reported no costs for ${summary?.lastMonth ?? 'last month'} or ${summary?.month ?? 'this month'}.`,
       note: `Checked ${whenLabel(pull.at, nowMs, timeZone)}.`,
     }
   }
   return {
-    title: 'Waiting on Azure',
-    accent: 'Azure',
-    subtitle:
-      'The connection is saved. The first numbers arrive within a few minutes. A brand new subscription can take a day to have any.',
+    title: `Waiting on ${name}`,
+    accent: name,
+    subtitle: `The connection is saved. The first numbers arrive within a few minutes. A brand new ${cloud === 'aws' ? 'account' : 'subscription'} can take a day to have any.`,
     note: null,
   }
 }
@@ -589,6 +694,31 @@ export function parseConnectForm(
   }
 }
 
+/** What a role looks like, for the sentence that says a pasted one is wrong. */
+export const ROLE_EXAMPLE = 'arn:aws:iam::123456789012:role/talvext-cost-reader'
+
+/**
+ * Checks the one value the AWS form asks for, before anything leaves the
+ * server. The account id is read out of the role, never asked for on its
+ * own, so the two cannot disagree. There is no secret to check: an AWS
+ * connection has none.
+ */
+export function parseAwsConnectForm(raw: {
+  roleArn: string
+}): Parsed<{ accountId: string; roleArn: string }> {
+  if (raw.roleArn.trim() === '') {
+    return { ok: false, error: 'Paste the role the last command printed.' }
+  }
+  const parsed = parseRoleArn(raw.roleArn)
+  if (parsed === null) {
+    return {
+      ok: false,
+      error: `That role does not look right. It looks like ${ROLE_EXAMPLE}.`,
+    }
+  }
+  return { ok: true, value: parsed }
+}
+
 /** Whether a value is shaped like a row id, before it is sent to Postgres. */
 export function isRowId(value: string): boolean {
   return GUID.test(value)
@@ -681,14 +811,18 @@ export function budgetAlertSentence(canReach: boolean): string {
  * or null. The same rule and the same sentence as the alert email, so the
  * page never shows an unusual day the email would not have called one.
  */
-export function unusualDaySentence(rows: DailyCostRow[], nowMs: number): string | null {
+export function unusualDaySentence(
+  rows: DailyCostRow[],
+  nowMs: number,
+  cloud: Cloud = 'azure',
+): string | null {
   const anomaly = findCostAnomaly({
     rows,
     today: new Date(nowMs).toISOString().slice(0, 10),
     after: null,
   })
   if (!anomaly) return null
-  const { lead, why } = describeAnomaly(anomaly)
+  const { lead, why } = describeAnomaly(anomaly, cloud)
   return why ? `${lead} ${why}` : lead
 }
 

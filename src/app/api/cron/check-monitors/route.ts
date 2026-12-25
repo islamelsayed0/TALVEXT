@@ -47,6 +47,7 @@ import {
 } from '@/lib/notifications/dispatch'
 import { sendAlertEmailResult } from '@/lib/notifications/email'
 
+import { AWS_PULL_NETWORK, pullAwsCosts } from './aws-pull'
 import { syncAzureAdvice } from './azure-advice'
 import { evaluateAzureAlerts } from './azure-alerts'
 
@@ -815,41 +816,11 @@ async function runAzureCostPulls(
     (row) => resolveEntitlements(billingByOrg.get(row.org_id)).cloudCosts,
   )
 
-  // Where an alert would go and which month it is for each org, read once
-  // for the batch (the monitor sweep's construction). A failed read only
-  // silences this run's alerts: nothing is stamped, so they go out tomorrow.
-  const settingsByOrg = new Map<string, NotifyChannelSettings>()
-  const zoneByOrg = new Map<string, string>()
-  if (entitled.length > 0) {
-    const orgIds = [...new Set(entitled.map((row) => row.org_id))]
-    const [settingsRes, orgsRes] = await Promise.all([
-      db
-        .from('org_notification_settings')
-        .select(
-          'org_id, notification_email, discord_webhook, email_on_open, email_on_resolve, alert_cooldown_minutes',
-        )
-        .in('org_id', orgIds),
-      db.from('organizations').select('id, timezone').in('id', orgIds),
-    ])
-    if (settingsRes.error) {
-      logError('cron.azure.alerts_failed', 'failed', { error: settingsRes.error.message })
-    } else {
-      for (const row of settingsRes.data) {
-        settingsByOrg.set(row.org_id, {
-          notificationEmail: row.notification_email,
-          discordWebhook: row.discord_webhook,
-          emailOnOpen: row.email_on_open,
-          emailOnResolve: row.email_on_resolve,
-          alertCooldownMinutes: row.alert_cooldown_minutes,
-        })
-      }
-    }
-    if (orgsRes.error) {
-      logError('cron.azure.alerts_failed', 'failed', { error: orgsRes.error.message })
-    } else {
-      for (const org of orgsRes.data) zoneByOrg.set(org.id, org.timezone ?? DEFAULT_TIMEZONE)
-    }
-  }
+  const { settingsByOrg, zoneByOrg } = await loadAlertRouting(
+    db,
+    [...new Set(entitled.map((row) => row.org_id))],
+    'cron.azure.alerts_failed',
+  )
 
   const range = azurePullRange(nowMs)
   for (const connection of entitled) {
@@ -1000,6 +971,189 @@ async function stampAzurePull(
   if (error) {
     logError('cron.azure.stamp_failed', 'failed', { error: error.message })
   }
+}
+
+/**
+ * Where a cost alert would go and which timezone each org keeps, read once
+ * for a batch of connections (the monitor sweep's construction). A failed
+ * read only silences this run's alerts: nothing is stamped, so they go out
+ * tomorrow. Shared by the Azure and the AWS pulls; `failedEvent` is the name
+ * a failed read is logged under.
+ */
+async function loadAlertRouting(
+  db: Db,
+  orgIds: string[],
+  failedEvent: 'cron.azure.alerts_failed' | 'cron.aws.alerts_failed',
+): Promise<{
+  settingsByOrg: Map<string, NotifyChannelSettings>
+  zoneByOrg: Map<string, string>
+}> {
+  const settingsByOrg = new Map<string, NotifyChannelSettings>()
+  const zoneByOrg = new Map<string, string>()
+  if (orgIds.length === 0) return { settingsByOrg, zoneByOrg }
+
+  const [settingsRes, orgsRes] = await Promise.all([
+    db
+      .from('org_notification_settings')
+      .select(
+        'org_id, notification_email, discord_webhook, email_on_open, email_on_resolve, alert_cooldown_minutes',
+      )
+      .in('org_id', orgIds),
+    db.from('organizations').select('id, timezone').in('id', orgIds),
+  ])
+  if (settingsRes.error) {
+    logError(failedEvent, 'failed', { error: settingsRes.error.message })
+  } else {
+    for (const row of settingsRes.data) {
+      settingsByOrg.set(row.org_id, {
+        notificationEmail: row.notification_email,
+        discordWebhook: row.discord_webhook,
+        emailOnOpen: row.email_on_open,
+        emailOnResolve: row.email_on_resolve,
+        alertCooldownMinutes: row.alert_cooldown_minutes,
+      })
+    }
+  }
+  if (orgsRes.error) {
+    logError(failedEvent, 'failed', { error: orgsRes.error.message })
+  } else {
+    for (const org of orgsRes.data) zoneByOrg.set(org.id, org.timezone ?? DEFAULT_TIMEZONE)
+  }
+  return { settingsByOrg, zoneByOrg }
+}
+
+/**
+ * The daily AWS cost pull (migration 030), riding the sweep exactly as the
+ * Azure pull does: due once per UTC day measured from last_pull_at, which
+ * stamps on every ATTEMPT; the plan is checked BEFORE any call to AWS; one
+ * connection's refusal affects no other connection and never the sweep.
+ *
+ * The once a day rule carries more weight here than for Azure. AWS charges
+ * the customer about a cent for every request to its cost API, so a pull
+ * that retried on every five minute sweep would bill them hundreds of times
+ * a day for the same question.
+ *
+ * There is no stored credential to read: pullAwsCosts mints an identity
+ * token for the organization that owns the row, trades it for fifteen
+ * minute credentials, and makes the one cost request (./aws-pull.ts).
+ *
+ * Budget and unusual day alerts are the Azure ones, word for word apart
+ * from the cloud's name: evaluateAzureAlerts is handed the account as a
+ * connection with no password to expire.
+ */
+async function runAwsCostPulls(
+  db: Db,
+  nowMs: number,
+  baseUrl: string,
+): Promise<{ due: number; pulled: number; failed: number; alerts: number }> {
+  const counts = { due: 0, pulled: 0, failed: 0, alerts: 0 }
+
+  const { data: rows, error } = await db
+    .from('aws_connections')
+    .select(
+      'id, org_id, account_id, role_arn, last_pull_at, monthly_budget, budget_alerted_for_month, anomaly_alerted_for_day',
+    )
+  if (error) {
+    logError('cron.aws.list_failed', 'failed', { error: error.message })
+    return counts
+  }
+  const due = (rows ?? []).filter((row) => azurePullDue(row.last_pull_at, nowMs))
+  if (due.length === 0) return counts
+
+  const { data: billingRows, error: billingError } = await db
+    .from('org_billing')
+    .select('*')
+    .in('org_id', [...new Set(due.map((row) => row.org_id))])
+  if (billingError) {
+    logError('cron.aws.list_failed', 'failed', { error: billingError.message })
+    return counts
+  }
+  const billingByOrg = new Map((billingRows ?? []).map((b) => [b.org_id, b]))
+  const entitled = due.filter(
+    (row) => resolveEntitlements(billingByOrg.get(row.org_id)).cloudCosts,
+  )
+
+  const { settingsByOrg, zoneByOrg } = await loadAlertRouting(
+    db,
+    [...new Set(entitled.map((row) => row.org_id))],
+    'cron.aws.alerts_failed',
+  )
+
+  for (const connection of entitled) {
+    counts.due++
+    const pulled = await pullAwsCosts(
+      connection,
+      { nowMs, attemptedAt: new Date().toISOString() },
+      {
+        ...AWS_PULL_NETWORK,
+        upsert: async (rollups) => {
+          const { error: upsertError } = await db
+            .from('aws_daily_costs')
+            .upsert(rollups, { onConflict: 'org_id,account_id,day' })
+          if (upsertError) throw new Error(upsertError.message)
+        },
+        stamp: async (columns) => {
+          const { error: stampError } = await db
+            .from('aws_connections')
+            .update(columns)
+            .eq('id', connection.id)
+          if (stampError) throw new Error(stampError.message)
+        },
+      },
+    )
+    if (pulled) counts.pulled++
+    else counts.failed++
+
+    const settings = settingsByOrg.get(connection.org_id)
+    if (settings) {
+      const timeZone = zoneByOrg.get(connection.org_id) ?? DEFAULT_TIMEZONE
+      counts.alerts += await evaluateAzureAlerts(
+        {
+          subscription_id: connection.account_id,
+          // No password, so nothing to expire and no expiry ledger.
+          credential_expires_at: null,
+          credential_alerted_threshold: null,
+          monthly_budget: connection.monthly_budget,
+          budget_alerted_for_month: connection.budget_alerted_for_month,
+          anomaly_alerted_for_day: connection.anomaly_alerted_for_day,
+        },
+        { nowMs, pulled, timeZone, costsUrl: `${baseUrl}/dashboard/costs`, cloud: 'aws' },
+        {
+          readCostRows: async () => {
+            const { data, error: readError } = await db
+              .from('aws_daily_costs')
+              .select('day, total_cost, currency, by_service')
+              .eq('org_id', connection.org_id)
+              .eq('account_id', connection.account_id)
+              .gte('day', costsWindowStart(nowMs, timeZone))
+              .order('day', { ascending: true })
+            if (readError) throw new Error(readError.message)
+            return data
+          },
+          notify: (message, gate) => notifyCostAlert(settings, message, gate),
+          // Only the two ledgers an AWS row has. The expiry ledger is never
+          // in the stamp for a connection with no expiry.
+          stamp: async (columns) => {
+            const { error: stampError } = await db
+              .from('aws_connections')
+              .update({
+                ...(columns.budget_alerted_for_month !== undefined
+                  ? { budget_alerted_for_month: columns.budget_alerted_for_month }
+                  : {}),
+                ...(columns.anomaly_alerted_for_day !== undefined
+                  ? { anomaly_alerted_for_day: columns.anomaly_alerted_for_day }
+                  : {}),
+              })
+              .eq('id', connection.id)
+            if (stampError) {
+              logError('cron.aws.stamp_failed', 'failed', { error: stampError.message })
+            }
+          },
+        },
+      )
+    }
+  }
+  return counts
 }
 
 /**
@@ -1339,6 +1493,9 @@ async function runSweep(request: Request) {
   // org's staleness banner, never the operator's page.
   const azure = await runAzureCostPulls(db, now, requestBaseUrl(request))
 
+  // The daily AWS cost pull (migration 030). The same posture again.
+  const aws = await runAwsCostPulls(db, now, requestBaseUrl(request))
+
   if (failures.length > 0) {
     // Reported to the operator channel: this is the platform failing, not one
     // org's configuration, and it is the aggregate rather than the per org
@@ -1374,6 +1531,10 @@ async function runSweep(request: Request) {
     azure_failed: azure.failed,
     azure_alerts: azure.alerts,
     azure_tips: azure.tips,
+    aws_due: aws.due,
+    aws_pulled: aws.pulled,
+    aws_failed: aws.failed,
+    aws_alerts: aws.alerts,
   })
 
   return NextResponse.json({
@@ -1384,6 +1545,7 @@ async function runSweep(request: Request) {
     incidents: incidentCounts,
     digests,
     azure,
+    aws,
     failures: failures.length,
   })
 }

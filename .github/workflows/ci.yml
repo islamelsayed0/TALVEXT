@@ -194,13 +194,18 @@ jobs:
   # Is the infrastructure code (infra/) well formed, valid, and
   # still least privilege?
   #
-  # infra/azure-cost-reader is what a customer applies in THEIR
-  # Azure tenant so Talvext can read costs with no password. A
-  # mistake there is a mistake in someone else's cloud, so it gets
-  # the same treatment as application code: checked on every PR.
+  # infra/azure-cost-reader and infra/aws-cost-reader are what a
+  # customer applies in THEIR Azure tenant or AWS account so Talvext
+  # can read costs with no password. A mistake there is a mistake in
+  # someone else's cloud, so it gets the same treatment as
+  # application code: checked on every PR.
+  #
+  # The job runs once for each module, side by side (the "matrix"
+  # below). In the checks list on a pull request it shows up as
+  # "terraform (azure-cost-reader)" and "terraform (aws-cost-reader)".
   #
   # No cloud credentials are used anywhere in this job. Nothing is
-  # planned against a real tenant and nothing is applied:
+  # planned against a real tenant or account and nothing is applied:
   #   - fmt and validate only read the files
   #   - init -backend=false downloads the providers and stops
   #   - test runs against MOCKED providers
@@ -213,10 +218,19 @@ jobs:
     permissions:
       contents: read
 
-    # Every "run" below happens inside this folder.
+    # One run of this job for each module. fail-fast is off so a
+    # problem in one module does not hide the result for the other.
+    strategy:
+      fail-fast: false
+      matrix:
+        module:
+          - azure-cost-reader
+          - aws-cost-reader
+
+    # Every "run" below happens inside that module's folder.
     defaults:
       run:
-        working-directory: infra/azure-cost-reader
+        working-directory: infra/${{ matrix.module }}
 
     steps:
       - name: Get the code
@@ -249,7 +263,8 @@ jobs:
 
       # Chore 4: the least privilege tests. They fail the build if the
       # role is ever widened past read only, if the scope grows past
-      # one subscription, or if a shared audience is accepted.
+      # one subscription or one read action, or if a shared audience
+      # is accepted.
       - name: Run Terraform tests
         run: terraform test -no-color
 

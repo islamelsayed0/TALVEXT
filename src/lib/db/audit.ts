@@ -42,6 +42,9 @@ export const AUDIT_ACTIONS: readonly AuditAction[] = [
   'azure_connected',
   'azure_disconnected',
   'azure_budget_changed',
+  'aws_connected',
+  'aws_disconnected',
+  'aws_budget_changed',
 ]
 
 const ACTION_LABELS: Record<AuditAction, string> = {
@@ -70,6 +73,9 @@ const ACTION_LABELS: Record<AuditAction, string> = {
   azure_connected: 'Azure subscription connected',
   azure_disconnected: 'Azure subscription disconnected',
   azure_budget_changed: 'Azure budget changed',
+  aws_connected: 'AWS account connected',
+  aws_disconnected: 'AWS account disconnected',
+  aws_budget_changed: 'AWS budget changed',
 }
 
 /** Human label for an action. Unknown values (a newer vocabulary than this
@@ -186,6 +192,16 @@ export function auditDetailSummary(entry: {
       const changed = changedFieldsSummary(entry.detail)
       if (!subscription) return changed
       return changed ? `${subscription} (${changed})` : subscription
+    }
+    // The same for AWS, where the identifier is the account id.
+    case 'aws_connected':
+    case 'aws_disconnected':
+      return detailString(entry.detail, 'account_id') ?? ''
+    case 'aws_budget_changed': {
+      const account = detailString(entry.detail, 'account_id')
+      const changed = changedFieldsSummary(entry.detail)
+      if (!account) return changed
+      return changed ? `${account} (${changed})` : account
     }
     case 'member_tags_changed': {
       const tags = detailStrings(entry.detail, 'tags')

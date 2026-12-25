@@ -6,6 +6,93 @@ future work; do not log routine implementation details.
 
 ---
 
+## 2026-12-25 — AWS costs on the cloud costs page, connected with no stored secret
+
+**Decided.** Talvext now reads what an AWS account costs and shows it on
+the same cloud costs page as an Azure subscription: the month, the days,
+where it went, a budget and the two spend alerts. Migration 030 adds
+`aws_connections` and `aws_daily_costs` with the same row level security,
+column grants and audit trigger as the Azure tables. This goes past the
+BRD, which names Azure only (F23). It is here because the page was built
+around a day, a total and a list of services, and AWS reports the same
+three things.
+
+**Decided: there is no password way for AWS.** The only way to connect is
+the one Azure got second: the customer's account trusts the identity token
+the hosting platform issues to the running app. The customer makes an IAM
+identity provider for that issuer and a role, `talvext-cost-reader`, that
+only that identity may assume. Talvext trades the token for credentials
+that last fifteen minutes, uses them for one request, and drops them. An
+`aws_connections` row holds an account id and a role name. It has no
+column a secret could sit in, and a test reads the column list to keep it
+so. Where the deployment cannot issue a token, the connect page says AWS
+cannot be connected there and shows no form.
+
+**Decided: the same audience rule, checked together with the subject.**
+The audience is `api://talvext/org/<organization row id>`, built by the
+function the Azure path already uses, from the session's organization at
+connect time and from the connection row's organization in the sweep. The
+form supplies the role and nothing else. The role's trust policy uses
+`StringEquals` on both the audience and the subject of the token. An admin
+who pastes another company's role is shown to AWS with their own
+organization's audience, and that company's role refuses it.
+
+**Decided: one permission.** The role's inline policy allows
+`ce:GetCostAndUsage` and nothing else. No managed policy is attached.
+
+**Decided: one request per account per day, because AWS charges for it.**
+Cost Explorer bills the customer's account one cent for each API request.
+The sweep pulls each account once per UTC day, stamps the attempt whether
+it worked or not, and never retries inside a day. A long answer is followed
+for at most five pages, since every page is a billed request. The connect
+step proves the role with the token exchange alone, which costs nothing,
+and makes no cost request. The connect page states the charge in plain
+words: about one cent each time, about thirty cents a month for an account.
+
+**Decided: the newest day shown is yesterday.** Azure is asked for the
+month to date. AWS is asked for a range that ends at today, and the end of
+the range is not included. Whether AWS accepts an end date in the future
+could not be confirmed from its documents, so the request never contains
+one. The connection pane says so.
+
+**Decided: a hand written signer, no SDK.** Requests are signed with
+Signature Version 4 using `node:crypto`. The signer is proven against the
+worked example AWS publishes, down to the signature. The AWS SDK was not
+added: the need is two requests, and the Azure client is hand written too.
+
+**Decided: alerts are shared, not copied.** The budget and unusual day
+alerts run through the same pure functions and the same message builders as
+Azure, which now take a cloud name and default to Azure. No Azure sentence
+changed and no existing alert test was edited. AWS has no password, so it has
+no expiry alert. Azure Advisor has no counterpart here: savings tips are
+not shown for an AWS account.
+
+**Decided: an admin may point a connection at a different role in the same
+account.** It is one update of one column, it is written to the audit log
+as a connect, and the table refuses a role whose account differs from the
+row's. Azure replaces the row in that case. Here the budget and the pull
+history are worth keeping, and there is no secret whose handling a swap
+would have to prove.
+
+**Decided: the setup also exists as Terraform.** `infra/aws-cost-reader`
+makes the same three objects as the commands. The `terraform` CI job now
+runs once for each module, and still holds no cloud credential.
+
+**Open.** Nothing here has run against AWS. The signing name of the cost
+service, that the token exchange accepts a form post, how many rows one
+page holds and how the service answers before Cost Explorer is switched on
+are taken from memory or by analogy, not from a document read during this
+work. An account that already has an identity provider for the same issuer
+cannot run the first command twice, which matters when two Talvext
+organizations share one AWS account. A management account may report the
+costs of every account under it. Only the commercial AWS partition is
+accepted. Migration 030 must be applied to the hosted database before this
+merges. With the job now a matrix, its two checks have new names, which
+matters if branch protection names the old one. The report is
+docs/reports/aws-costs/README.md.
+
+---
+
 ## 2026-12-25 — The Azure setup as Terraform, and a CI job that holds no cloud credential
 
 **Decided.** `infra/azure-cost-reader` is a Terraform module that creates

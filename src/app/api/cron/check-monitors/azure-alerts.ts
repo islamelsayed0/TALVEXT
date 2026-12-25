@@ -8,6 +8,7 @@ import {
   type CostDay,
   type CredentialThreshold,
 } from '@/lib/azure/alerts'
+import type { Cloud } from '@/lib/cloud/words'
 import { errorName, logError } from '@/lib/log'
 import {
   buildAnomalyAlert,
@@ -38,6 +39,13 @@ import {
  *
  * Never throws: it can never fail the sweep. Returns how many alerts went
  * out.
+ *
+ * AWS uses this same function (migration 030). An AWS account arrives as a
+ * connection whose id is the account id and whose expiry and expiry ledger
+ * are null, so the password step decides nothing and stamps nothing, and
+ * the budget and unusual day steps run exactly as they do for Azure.
+ * `ctx.cloud` only chooses the words of the message and the name the
+ * failure is logged under. Left out, it is Azure.
  */
 
 export type AzureAlertConnection = {
@@ -75,11 +83,12 @@ export type AzureAlertDeps = {
 
 export async function evaluateAzureAlerts(
   connection: AzureAlertConnection,
-  ctx: { nowMs: number; pulled: boolean; timeZone: string; costsUrl: string },
+  ctx: { nowMs: number; pulled: boolean; timeZone: string; costsUrl: string; cloud?: Cloud },
   deps: AzureAlertDeps,
 ): Promise<number> {
   let sent = 0
   const stamp: AzureAlertStamp = {}
+  const cloud = ctx.cloud ?? 'azure'
 
   try {
     const credential = decideCredentialAlert({
@@ -139,6 +148,7 @@ export async function evaluateAzureAlerts(
             budget,
             currency: summary.currency,
             costsUrl: ctx.costsUrl,
+            cloud,
           }),
           'always',
         )
@@ -159,6 +169,7 @@ export async function evaluateAzureAlerts(
             subscriptionId: connection.subscription_id,
             anomaly,
             costsUrl: ctx.costsUrl,
+            cloud,
           }),
           'emailOnOpen',
         )
@@ -169,7 +180,9 @@ export async function evaluateAzureAlerts(
       }
     }
   } catch (err) {
-    logError('cron.azure.alerts_failed', 'failed', { error: errorName(err) })
+    logError(cloud === 'aws' ? 'cron.aws.alerts_failed' : 'cron.azure.alerts_failed', 'failed', {
+      error: errorName(err),
+    })
   }
 
   // Stamped even after a failure above: whatever was sent before it must not
@@ -178,7 +191,9 @@ export async function evaluateAzureAlerts(
     try {
       await deps.stamp(stamp)
     } catch (err) {
-      logError('cron.azure.stamp_failed', 'failed', { error: errorName(err) })
+      logError(cloud === 'aws' ? 'cron.aws.stamp_failed' : 'cron.azure.stamp_failed', 'failed', {
+        error: errorName(err),
+      })
     }
   }
   return sent

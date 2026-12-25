@@ -2,6 +2,7 @@ import Link from 'next/link'
 
 import { StatusText, type StatusTone } from '@/components/status-mark'
 import type { FederationTrust } from '@/lib/azure/federation'
+import { CLOUD_NAME, sourceLabel, type Cloud } from '@/lib/cloud/words'
 
 import { ComputersNav } from '../computers-nav'
 import {
@@ -22,6 +23,8 @@ import {
   STATUS,
 } from '../_shell/glass'
 import { disconnectAzureAction, saveAzureBudgetAction } from '../costs/actions'
+import { disconnectAwsAction, saveAwsBudgetAction } from '../costs/aws/actions'
+import { AwsConnectForm } from './aws-connect-form'
 import { DailyChart, ServiceRows } from './chart'
 import { ConnectForm } from './connect-form'
 import {
@@ -35,9 +38,9 @@ import {
   pullState,
   subscriptionLabel,
   whenLabel,
+  type CostSource,
   type CostSummary,
   type SavingsView,
-  type SubscriptionChoice,
 } from './lib'
 
 /**
@@ -46,19 +49,30 @@ import {
  * the budget, and the connection.
  *
  * What the page may claim follows what it knows. It shows a number only when
- * Azure reported one, says since when if Azure has stopped answering, and
+ * the cloud reported one, says since when if it has stopped answering, and
  * never shows a zero for a day it has no row for.
+ *
+ * One page serves two clouds. An Azure subscription and an AWS account are
+ * shown the same way, and `cloud` chooses the words: every sentence that
+ * names a cloud names the one the numbers came from.
  */
 
 const BILLING = '/dashboard/settings/billing'
 const CONNECT = '/dashboard/costs/connect'
+const CONNECT_AWS = '/dashboard/costs/aws/connect'
 const NOTIFICATIONS = '/dashboard/settings/notifications'
 
 export type CostsConnection = {
   id: string
-  subscriptionId: string
+  cloud: Cloud
+  /** The Azure subscription id, or the AWS account id. */
+  sourceId: string
+  /** The role Talvext assumes. AWS only; null for Azure. */
+  roleArn: string | null
+  /** Azure's password expiry. Always null for AWS, which has no password. */
   credentialExpiresAt: string | null
-  /** 'secret' (a stored password) or 'federated' (nothing stored). */
+  /** 'secret' (a stored password) or 'federated' (nothing stored). An AWS
+   * connection is always 'federated'. */
   authKind: string
   createdAt: string
   lastPullAt: string | null
@@ -67,7 +81,13 @@ export type CostsConnection = {
   monthlyBudget: number | null
 }
 
-export type CostsFlash = 'connected' | 'budget' | 'disconnected' | null
+export type CostsFlash =
+  | 'connected'
+  | 'budget'
+  | 'disconnected'
+  | 'aws-connected'
+  | 'aws-disconnected'
+  | null
 
 /** Azure Advisor's cost suggestions. The sentences are Azure's; the money
  * is right aligned in tabular figures so a column of estimates lines up. */
@@ -116,7 +136,8 @@ function BudgetPane({
   canReach: boolean
 }) {
   const currency = summary?.currency ?? null
-  // Compared only once Azure has reported a day of this month. Before that
+  const cloudName = CLOUD_NAME[connection.cloud]
+  // Compared only once the cloud has reported a day of this month. Before that
   // the month's total is not zero, it is unknown, and "0% of your budget"
   // would be a claim about a number nobody has.
   const state = summary?.latestDay
@@ -148,7 +169,7 @@ function BudgetPane({
           <p className={BODY}>
             {connection.monthlyBudget === null
               ? 'No budget is set. Set one and this page says where the month stands against it.'
-              : 'A budget is set. This page compares it once Azure has reported a cost for the month.'}
+              : `A budget is set. This page compares it once ${cloudName} has reported a cost for the month.`}
           </p>
         )}
         <p className={`${QUIET} mt-3`}>
@@ -164,7 +185,10 @@ function BudgetPane({
           )}
         </p>
       </div>
-      <form action={saveAzureBudgetAction} className="mt-6 flex flex-col gap-2">
+      <form
+        action={connection.cloud === 'aws' ? saveAwsBudgetAction : saveAzureBudgetAction}
+        className="mt-6 flex flex-col gap-2"
+      >
         <input type="hidden" name="id" value={connection.id} />
         <input type="hidden" name="sub" value={subKey} />
         <label htmlFor="costs-budget-field" className="text-[14.5px] font-medium text-foreground">
@@ -206,11 +230,13 @@ function ConnectionPane({
   timeZone: string
 }) {
   const connectedOn = dayLabel(localDay(Date.parse(connection.createdAt), timeZone))
+  const aws = connection.cloud === 'aws'
+  const cloudName = CLOUD_NAME[connection.cloud]
   const checked: { tone: StatusTone; label: string } =
     connection.lastPullStatus === 'ok'
-      ? { tone: 'up', label: 'Azure answered' }
+      ? { tone: 'up', label: `${cloudName} answered` }
       : connection.lastPullStatus === 'failed'
-        ? { tone: 'down', label: 'Azure refused' }
+        ? { tone: 'down', label: `${cloudName} refused` }
         : { tone: 'pending', label: 'Not checked yet' }
   const hasPassword = connection.authKind !== 'federated'
   return (
@@ -219,9 +245,14 @@ function ConnectionPane({
         Connection
       </h2>
       <dl className="mt-4">
-        <Fact name="Subscription">
-          <span className="font-mono text-[14px] break-all">{connection.subscriptionId}</span>
+        <Fact name={aws ? 'Account' : 'Subscription'}>
+          <span className="font-mono text-[14px] break-all">{connection.sourceId}</span>
         </Fact>
+        {connection.roleArn ? (
+          <Fact name="Role">
+            <span className="font-mono text-[14px] break-all">{connection.roleArn}</span>
+          </Fact>
+        ) : null}
         <Fact name="Connected">
           {connectedBy ? `${connectedOn}, by ${connectedBy}` : connectedOn}
         </Fact>
@@ -245,6 +276,11 @@ function ConnectionPane({
               : 'No date was given.'}
           </Fact>
         ) : null}
+        {aws ? (
+          <Fact name="Newest day">
+            Yesterday. Talvext leaves out the day still in progress.
+          </Fact>
+        ) : null}
       </dl>
       <div className="mt-6 flex flex-wrap gap-2.5">
         {canReconnect && hasPassword ? (
@@ -256,7 +292,7 @@ function ConnectionPane({
           </Link>
         ) : null}
         <Link
-          href={`/dashboard/costs/disconnect?${new URLSearchParams({ id: connection.id })}`}
+          href={`/dashboard/costs/${aws ? 'aws/' : ''}disconnect?${new URLSearchParams({ id: connection.id })}`}
           className={PILL_QUIET}
         >
           Disconnect
@@ -276,6 +312,7 @@ export function CostsScreen({
   unusualDay,
   savings,
   alertsCanReach,
+  connected,
   flash,
   error,
   nowMs,
@@ -283,9 +320,9 @@ export function CostsScreen({
 }: {
   /** Whether the org's plan includes cloud costs. */
   entitled: boolean
-  choices: SubscriptionChoice[]
-  selected: SubscriptionChoice | null
-  /** The selected subscription's connection, or null once disconnected. */
+  choices: CostSource[]
+  selected: CostSource | null
+  /** The selected source's connection, or null once disconnected. */
   connection: CostsConnection | null
   connectedBy: string | null
   /** The selected subscription's month, or null when nothing is selected. */
@@ -296,14 +333,21 @@ export function CostsScreen({
   savings: SavingsView | null
   /** Whether an alert has anywhere to go (an email or a Discord webhook). */
   alertsCanReach: boolean
+  /** Whether the org has anything connected in each cloud, for the links
+   * that offer one more. */
+  connected: { azure: boolean; aws: boolean }
   flash: CostsFlash
   error: string | null
   nowMs: number
   timeZone: string
 }) {
   const currency = summary?.currency ?? null
-  // Two different things: whether Azure has ever reported anything for this
-  // subscription inside the window, and whether it has reported a day of the
+  // Which cloud the page is about, or null while nothing is selected.
+  const cloud = selected?.cloud ?? null
+  const cloudName = cloud ? CLOUD_NAME[cloud] : null
+  const clouds = new Set(choices.map((c) => c.cloud))
+  // Two different things: whether the cloud has ever reported anything for
+  // this source inside the window, and whether it has reported a day of the
   // month the page is about. The chart and the breakdown need the second.
   const hasNumbers = summary !== null && currency !== null
   const hasMonth = hasNumbers && summary.latestDay !== null
@@ -325,6 +369,7 @@ export function CostsScreen({
     budgetSentence: budget?.sentence ?? null,
     nowMs,
     timeZone,
+    cloud,
   })
 
   return (
@@ -334,7 +379,16 @@ export function CostsScreen({
 
       <div className="flex flex-col gap-[18px]">
         {choices.length > 1 ? (
-          <nav aria-label="Subscriptions" className="flex flex-wrap justify-center gap-2">
+          <nav
+            aria-label={
+              clouds.size > 1
+                ? 'Subscriptions and accounts'
+                : clouds.has('aws')
+                  ? 'Accounts'
+                  : 'Subscriptions'
+            }
+            className="flex flex-wrap justify-center gap-2"
+          >
             {choices.map((c) => {
               const active = c.key === selected?.key
               return (
@@ -348,7 +402,9 @@ export function CostsScreen({
                       : 'border-transparent text-muted-foreground hover:bg-(--ghost-hover-bg) hover:text-foreground'
                   }`}
                 >
-                  {c.label}
+                  {/* With both clouds on the page a subscription says which
+                      one it belongs to, as an account always does. */}
+                  {clouds.size > 1 && c.cloud === 'azure' ? `Azure ${c.label.toLowerCase()}` : c.label}
                 </Link>
               )
             })}
@@ -376,10 +432,22 @@ export function CostsScreen({
             costs. The numbers so far are kept.
           </Notice>
         ) : null}
+        {flash === 'aws-connected' ? (
+          <Notice tone="up" label="Connected" role="status">
+            AWS accepted the role.
+          </Notice>
+        ) : null}
+        {flash === 'aws-disconnected' ? (
+          <Notice tone="paused" label="Disconnected" role="status">
+            Talvext has stopped reading costs from that AWS account. Nothing
+            secret was stored, so there was nothing to delete. The numbers so
+            far are kept.
+          </Notice>
+        ) : null}
 
         {entitled && hasNumbers && pull?.kind === 'stale' ? (
           <Notice tone="pending" label="Behind">
-            Azure has not answered since{' '}
+            {cloudName ?? 'Azure'} has not answered since{' '}
             {dayLabel(localDay(Date.parse(pull.since), timeZone))}. These
             numbers stop there. Talvext tries again once a day.
           </Notice>
@@ -416,8 +484,8 @@ export function CostsScreen({
             </h2>
             <p className={`${BODY} mx-auto mt-3 max-w-[34rem]`}>
               {connection
-                ? 'Talvext has stopped reading costs for this subscription. The connection and the numbers so far are kept, and reading starts again when the plan does. '
-                : 'On Business, an admin connects an Azure subscription and this page shows what it costs. '}
+                ? `Talvext has stopped reading costs for this ${cloud === 'aws' ? 'account' : 'subscription'}. The connection and the numbers so far are kept, and reading starts again when the plan does. `
+                : 'On Business, an admin connects an Azure subscription or an AWS account and this page shows what it costs. '}
               <Link href={BILLING} className={`text-foreground ${ROW_LINK}`}>
                 See plans in Billing
               </Link>
@@ -429,16 +497,22 @@ export function CostsScreen({
         {entitled && !connection && !hasNumbers ? (
           <section aria-labelledby="costs-start" className={`${PANE} text-center`}>
             <h2 id="costs-start" className={QUIET_TITLE}>
-              It takes one command
+              It takes a few commands
             </h2>
             <p className={`${BODY} mx-auto mt-3 max-w-[34rem]`}>
-              You run it in Azure and paste back three values. You need to be
-              an owner of the subscription. Talvext never gets more than read
+              You run them in your own cloud and paste back what they print.
+              You need to be an owner of the Azure subscription, or allowed to
+              manage IAM in the AWS account. Talvext never gets more than read
               access to costs.
             </p>
-            <Link href={CONNECT} className={`${PILL_GO} mt-7`}>
-              Connect Azure
-            </Link>
+            <div className="mt-7 flex flex-wrap justify-center gap-2.5">
+              <Link href={CONNECT} className={PILL_GO}>
+                Connect Azure
+              </Link>
+              <Link href={CONNECT_AWS} className={PILL_GO}>
+                Connect AWS
+              </Link>
+            </div>
           </section>
         ) : null}
 
@@ -487,7 +561,11 @@ export function CostsScreen({
           doors={[
             {
               href: CONNECT,
-              label: connection ? 'Connect another subscription' : 'Connect Azure',
+              label: connected.azure ? 'Connect another subscription' : 'Connect Azure',
+            },
+            {
+              href: CONNECT_AWS,
+              label: connected.aws ? 'Connect another AWS account' : 'Connect AWS',
             },
           ]}
         />
@@ -562,6 +640,86 @@ export function DisconnectScreen({
           Microsoft Entra ID.
         </p>
         <form action={disconnectAzureAction} className="mt-7 flex flex-wrap gap-2.5">
+          <input type="hidden" name="id" value={connectionId} />
+          <button type="submit" className={PILL_GO}>
+            Disconnect
+          </button>
+          <Link href="/dashboard/costs" className={PILL_QUIET}>
+            Keep it connected
+          </Link>
+        </form>
+      </section>
+    </GlassPage>
+  )
+}
+
+export function AwsConnectScreen({
+  trust,
+}: {
+  /** What the AWS role must trust, or null where this deployment cannot
+   * issue the identity token AWS checks. */
+  trust: FederationTrust | null
+}) {
+  return (
+    <GlassPage width="max-w-[760px]">
+      <Tabs />
+      <Hero
+        title="Connect AWS"
+        accent="AWS"
+        subtitle="Talvext reads what one AWS account costs, once a day. It can read costs and nothing else, and it stores no password or access key."
+      />
+      {trust ? (
+        <AwsConnectForm trust={trust} />
+      ) : (
+        <section aria-labelledby="aws-unavailable" className={PANE}>
+          <h2 id="aws-unavailable" className={QUIET_TITLE}>
+            AWS cannot be connected here
+          </h2>
+          <StatusText tone="paused" label="Not available" className={`${STATUS} mt-4`} />
+          <p className={`${BODY} mt-3 max-w-[38rem]`}>
+            Talvext connects to AWS without a password. Each day it proves to
+            AWS which Talvext organization is asking, and your account trusts
+            that proof. This Talvext is not running where it can make that
+            proof, so there is nothing to set up yet.
+          </p>
+          <p className={`${QUIET} mt-3 max-w-[38rem]`}>
+            Nothing is wrong with your AWS account, and nothing was changed.
+            There is no password way for AWS to fall back on.
+          </p>
+        </section>
+      )}
+      <Doors label="More" doors={[{ href: '/dashboard/costs', label: 'Back to cloud costs' }]} />
+    </GlassPage>
+  )
+}
+
+export function AwsDisconnectScreen({
+  connectionId,
+  accountId,
+}: {
+  connectionId: string
+  accountId: string
+}) {
+  return (
+    <GlassPage width="max-w-[760px]">
+      <Tabs />
+      <Hero
+        title="Disconnect AWS?"
+        accent={null}
+        subtitle={`Talvext stops reading costs for the ${sourceLabel('aws', accountId)}. There is no password to delete. The numbers so far are kept.`}
+      />
+      <section aria-labelledby="aws-disconnect-what" className={PANE}>
+        <h2 id="aws-disconnect-what" className={QUIET_TITLE}>
+          What this does not do
+        </h2>
+        <p className={`${BODY} mt-3 max-w-[38rem]`}>
+          The role and the identity provider you made still exist on the AWS
+          side. To remove them there too, open IAM in the AWS console, delete
+          the role named <span className="font-mono text-[14px]">talvext-cost-reader</span>,
+          and delete the identity provider for Talvext under Identity
+          providers.
+        </p>
+        <form action={disconnectAwsAction} className="mt-7 flex flex-wrap gap-2.5">
           <input type="hidden" name="id" value={connectionId} />
           <button type="submit" className={PILL_GO}>
             Disconnect

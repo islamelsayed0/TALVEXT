@@ -138,6 +138,97 @@ export type Database = {
           },
         ]
       }
+      aws_connections: {
+        Row: {
+          account_id: string
+          anomaly_alerted_for_day: string | null
+          budget_alerted_for_month: string | null
+          created_at: string
+          created_by: string
+          id: string
+          last_pull_at: string | null
+          last_pull_status: string | null
+          last_success_at: string | null
+          monthly_budget: number | null
+          org_id: string
+          role_arn: string
+          updated_at: string
+        }
+        Insert: {
+          account_id: string
+          anomaly_alerted_for_day?: string | null
+          budget_alerted_for_month?: string | null
+          created_at?: string
+          created_by: string
+          id?: string
+          last_pull_at?: string | null
+          last_pull_status?: string | null
+          last_success_at?: string | null
+          monthly_budget?: number | null
+          org_id: string
+          role_arn: string
+          updated_at?: string
+        }
+        Update: {
+          account_id?: string
+          anomaly_alerted_for_day?: string | null
+          budget_alerted_for_month?: string | null
+          created_at?: string
+          created_by?: string
+          id?: string
+          last_pull_at?: string | null
+          last_pull_status?: string | null
+          last_success_at?: string | null
+          monthly_budget?: number | null
+          org_id?: string
+          role_arn?: string
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "aws_connections_org_id_fkey"
+            columns: ["org_id"]
+            isOneToOne: false
+            referencedRelation: "organizations"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      aws_daily_costs: {
+        Row: {
+          account_id: string
+          by_service: Json
+          currency: string
+          day: string
+          org_id: string
+          total_cost: number
+        }
+        Insert: {
+          account_id: string
+          by_service?: Json
+          currency: string
+          day: string
+          org_id: string
+          total_cost: number
+        }
+        Update: {
+          account_id?: string
+          by_service?: Json
+          currency?: string
+          day?: string
+          org_id?: string
+          total_cost?: number
+        }
+        Relationships: [
+          {
+            foreignKeyName: "aws_daily_costs_org_id_fkey"
+            columns: ["org_id"]
+            isOneToOne: false
+            referencedRelation: "organizations"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       azure_connections: {
         Row: {
           advisor_checked_at: string | null
@@ -1366,6 +1457,9 @@ export type AuditAction =
   | "azure_connected"
   | "azure_disconnected"
   | "azure_budget_changed"
+  | "aws_connected"
+  | "aws_disconnected"
+  | "aws_budget_changed"
 // Knowledge base (F14).
 export type Article = Tables<"articles">
 export type ArticleStatus = "draft" | "published"
