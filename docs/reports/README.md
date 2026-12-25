@@ -1,0 +1,9 @@
+# Talvext project reports
+
+One report per piece of work: what was built and why, the architecture with diagrams, the wireframes, how it was verified, and what is still open. Decisions live in [DECISIONS.md](../DECISIONS.md); the whole system is drawn in [ARCHITECTURE.md](../ARCHITECTURE.md). A report is the readable story of one job.
+
+| Report | Period | Status |
+|---|---|---|
+| [Cloud cost monitoring for Azure](cloud-costs/README.md) | 2026-12-24 to 2026-12-25 | Built and tested locally. Not yet run against a live Azure subscription. |
+
+Each report follows the same order: summary, problem, what was built, architecture, wireframes, security, decisions and tradeoffs, verification, open items, skills shown.
