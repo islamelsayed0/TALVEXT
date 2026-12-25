@@ -77,10 +77,14 @@ function Strip({ cells }: { cells: StripCell[] }) {
               <span className="text-[20px] leading-[1.35] font-semibold tracking-[-0.01em] text-foreground tabular-nums">
                 {cell.value}
               </span>
+              {/* The space keeps the link's name readable: "2 of 9", not "2of 9". */}
               {cell.note ? (
-                <span className="ml-1.5 text-[13px] text-secondary-foreground">
-                  {cell.note}
-                </span>
+                <>
+                  {' '}
+                  <span className="ml-1 text-[13px] text-secondary-foreground">
+                    {cell.note}
+                  </span>
+                </>
               ) : null}
             </Link>
           </li>

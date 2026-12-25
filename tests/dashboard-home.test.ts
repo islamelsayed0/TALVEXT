@@ -903,6 +903,12 @@ describe('what the dashboard does not draw', () => {
     expect(page).not.toContain('_today')
   })
 
+  it('keeps a space between a count and its note, so a cell reads "2 of 9"', () => {
+    // Two spans side by side with nothing between them give the link the
+    // name "Systems down 2of 9".
+    expect(ui).toMatch(/\{' '\}\s*<span[^>]*>\s*\{cell\.note\}/)
+  })
+
   it('has one h1 and the main landmark the skip link targets', () => {
     expect(ui.match(/<h1\b/g)).toHaveLength(1)
     expect(ui).toContain('id="main-content"')
