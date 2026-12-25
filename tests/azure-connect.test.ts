@@ -46,6 +46,14 @@ vi.mock('@clerk/nextjs/server', () => ({
 vi.mock('@/lib/azure/cost-client', async (original) => ({
   ...(await original<typeof import('@/lib/azure/cost-client')>()),
   acquireAzureToken: vi.fn(async () => 'token'),
+  acquireAzureTokenWithAssertion: vi.fn(async () => 'token'),
+}))
+
+// The platform's identity token. The stand in records which organization it
+// was asked for: that argument is the whole confused deputy defense.
+vi.mock('@/lib/azure/workload-identity', async (original) => ({
+  ...(await original<typeof import('@/lib/azure/workload-identity')>()),
+  mintFederationAssertion: vi.fn(async (orgUuid: string) => `assertion-for-${orgUuid}`),
 }))
 
 vi.mock('@/lib/db/client', () => ({
@@ -124,7 +132,15 @@ vi.mock('@/lib/db/client', () => ({
   }),
 }))
 
-import { AzureApiError, acquireAzureToken } from '@/lib/azure/cost-client'
+import {
+  AzureApiError,
+  acquireAzureToken,
+  acquireAzureTokenWithAssertion,
+} from '@/lib/azure/cost-client'
+import {
+  mintFederationAssertion,
+  WorkloadIdentityUnavailableError,
+} from '@/lib/azure/workload-identity'
 import { decryptApiKey } from '@/lib/chat/encryption'
 import {
   AzureConnectError,
@@ -134,6 +150,7 @@ import {
 } from '@/lib/db/azure'
 
 const input = {
+  kind: 'secret' as const,
   subscriptionId: SUB,
   tenantId: TENANT,
   clientId: CLIENT,
@@ -151,6 +168,10 @@ beforeEach(() => {
   db.ranges.length = 0
   db.orders.length = 0
   vi.mocked(acquireAzureToken).mockReset().mockResolvedValue('token')
+  vi.mocked(acquireAzureTokenWithAssertion).mockReset().mockResolvedValue('token')
+  vi.mocked(mintFederationAssertion)
+    .mockReset()
+    .mockImplementation(async (orgUuid: string) => `assertion-for-${orgUuid}`)
 })
 
 describe('connectAzure', () => {
@@ -230,7 +251,13 @@ describe('connectAzure', () => {
   })
 
   it('replaces the secret in place for the same service principal', async () => {
-    db.existing = { id: 'row-1', tenant_id: TENANT, client_id: CLIENT, monthly_budget: 600 }
+    db.existing = {
+      id: 'row-1',
+      tenant_id: TENANT,
+      client_id: CLIENT,
+      auth_kind: 'secret',
+      monthly_budget: 600,
+    }
     await connectAzure(input)
     expect(writes()).toHaveLength(1)
     const [update] = writes()
@@ -251,6 +278,93 @@ describe('connectAzure', () => {
     }
     await connectAzure(input)
     expect(writes().map((c) => c.op)).toEqual(['delete', 'insert', 'update'])
+    expect(writes()[2].payload).toEqual({ monthly_budget: 600 })
+  })
+})
+
+describe('connectAzure without a password', () => {
+  const federated = {
+    kind: 'federated' as const,
+    subscriptionId: SUB,
+    tenantId: TENANT,
+    clientId: CLIENT,
+  }
+
+  it('signs in as the session organization, whatever ids were pasted', async () => {
+    await connectAzure(federated)
+    // The audience is minted for the org the SESSION belongs to. The form
+    // supplies the tenant and the appId and nothing that picks the audience.
+    expect(mintFederationAssertion).toHaveBeenCalledTimes(1)
+    expect(mintFederationAssertion).toHaveBeenCalledWith('org-uuid')
+    expect(acquireAzureTokenWithAssertion).toHaveBeenCalledWith({
+      tenantId: TENANT,
+      clientId: CLIENT,
+      assertion: 'assertion-for-org-uuid',
+    })
+    expect(acquireAzureToken).not.toHaveBeenCalled()
+  })
+
+  it('stores no secret and no expiry', async () => {
+    await connectAzure(federated)
+    const [insert] = writes()
+    expect(writes()).toHaveLength(1)
+    expect(insert.op).toBe('insert')
+    expect(insert.payload).toMatchObject({
+      auth_kind: 'federated',
+      encrypted_secret: null,
+      credential_expires_at: null,
+      tenant_id: TENANT,
+      client_id: CLIENT,
+      created_by: 'user_admin',
+    })
+  })
+
+  it('writes nothing when Azure refuses, and says time may be the cause', async () => {
+    vi.mocked(acquireAzureTokenWithAssertion).mockRejectedValue(
+      new AzureApiError(`AADSTS70021 quoting ${TENANT}`, 401),
+    )
+    const err = (await connectAzure(federated).catch((e: unknown) => e)) as Error
+    expect(err).toBeInstanceOf(AzureConnectError)
+    expect(err.message).toContain('give Azure a few minutes')
+    expect(err.message).toContain('Nothing was saved')
+    expect(err.message).not.toContain(TENANT)
+    expect(err.message).not.toContain('assertion-for')
+    expect(writes()).toHaveLength(0)
+  })
+
+  it('says so when this deployment cannot issue a token, and writes nothing', async () => {
+    vi.mocked(mintFederationAssertion).mockRejectedValue(new WorkloadIdentityUnavailableError())
+    const err = (await connectAzure(federated).catch((e: unknown) => e)) as Error
+    expect(err).toBeInstanceOf(AzureConnectError)
+    expect(err.message).toContain('Use the password way')
+    expect(acquireAzureTokenWithAssertion).not.toHaveBeenCalled()
+    expect(writes()).toHaveLength(0)
+  })
+
+  it('writes nothing when the same connection is connected again', async () => {
+    db.existing = {
+      id: 'row-1',
+      tenant_id: TENANT,
+      client_id: CLIENT,
+      auth_kind: 'federated',
+      monthly_budget: 600,
+    }
+    await connectAzure(federated)
+    expect(acquireAzureTokenWithAssertion).toHaveBeenCalledTimes(1)
+    expect(writes()).toHaveLength(0)
+  })
+
+  it('replaces a password connection, so the old secret is deleted, and keeps the budget', async () => {
+    db.existing = {
+      id: 'row-1',
+      tenant_id: TENANT,
+      client_id: CLIENT,
+      auth_kind: 'secret',
+      monthly_budget: 600,
+    }
+    await connectAzure(federated)
+    expect(writes().map((c) => c.op)).toEqual(['delete', 'insert', 'update'])
+    expect(writes()[1].payload).toMatchObject({ auth_kind: 'federated', encrypted_secret: null })
     expect(writes()[2].payload).toEqual({ monthly_budget: 600 })
   })
 })

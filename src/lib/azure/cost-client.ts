@@ -81,22 +81,18 @@ export type AzureCredential = {
   clientSecret: string
 }
 
-/**
- * Client credentials sign in against the org's Entra tenant. Returns the
- * bearer token for the Azure Resource Manager audience; the token is short
- * lived (about an hour) and is used once, for the query that follows.
- */
-export async function acquireAzureToken(credential: AzureCredential): Promise<string> {
+/** The token request both ways of signing in share. The proof of identity
+ * differs; the endpoint, the scope and the reading of the answer do not. */
+async function requestToken(tenantId: string, proof: Record<string, string>): Promise<string> {
   const res = await fetch(
-    `https://login.microsoftonline.com/${encodeURIComponent(credential.tenantId)}/oauth2/v2.0/token`,
+    `https://login.microsoftonline.com/${encodeURIComponent(tenantId)}/oauth2/v2.0/token`,
     {
       method: 'POST',
       headers: { 'content-type': 'application/x-www-form-urlencoded' },
       body: new URLSearchParams({
         grant_type: 'client_credentials',
-        client_id: credential.clientId,
-        client_secret: credential.clientSecret,
         scope: 'https://management.azure.com/.default',
+        ...proof,
       }),
       signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
     },
@@ -107,6 +103,36 @@ export async function acquireAzureToken(credential: AzureCredential): Promise<st
     throw new AzureApiError('Azure sign in returned no token.', res.status)
   }
   return body.access_token
+}
+
+/**
+ * Client credentials sign in against the org's Entra tenant. Returns the
+ * bearer token for the Azure Resource Manager audience; the token is short
+ * lived (about an hour) and is used once, for the query that follows.
+ */
+export async function acquireAzureToken(credential: AzureCredential): Promise<string> {
+  return requestToken(credential.tenantId, {
+    client_id: credential.clientId,
+    client_secret: credential.clientSecret,
+  })
+}
+
+/**
+ * The same sign in with no secret (migration 029): the proof is a short
+ * lived identity token the hosting platform issued to this app, which the
+ * customer's federated credential trusts. Entra checks its issuer, subject
+ * and audience against that credential. One attempt, like every call here.
+ */
+export async function acquireAzureTokenWithAssertion(args: {
+  tenantId: string
+  clientId: string
+  assertion: string
+}): Promise<string> {
+  return requestToken(args.tenantId, {
+    client_id: args.clientId,
+    client_assertion_type: 'urn:ietf:params:oauth:client-assertion-type:jwt-bearer',
+    client_assertion: args.assertion,
+  })
 }
 
 /**

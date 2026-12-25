@@ -331,7 +331,7 @@ The isolation suite showed one unrelated failure in roughly one run in ten. The 
 | Run the connect step and one pull against a real Azure subscription | Verify | Not started. Needs a subscription and the app's environment keys. |
 | Apply migrations 026, 027 and 028 to the hosted database before merging | Prevent | Not started. The sweep would ask for columns that are not there. |
 | Signed in browser pass with the accessibility scanner | Verify | Not started. The local clone has no auth keys. |
-| Replace the stored secret with a federated credential | Prevent | Planned next |
+| Replace the stored secret with a federated credential | Prevent | Built as a second way to connect. See [Connecting Azure with no stored secret](../azure-secretless/README.md). |
 | The Azure side setup as Terraform, validated in CI | Feature | Planned |
 | AWS cost monitoring | Feature | Planned |
 

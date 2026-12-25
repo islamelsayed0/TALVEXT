@@ -143,13 +143,14 @@ export type Database = {
           advisor_checked_at: string | null
           advisor_status: string | null
           anomaly_alerted_for_day: string | null
+          auth_kind: string
           budget_alerted_for_month: string | null
           client_id: string
           created_at: string
           created_by: string
           credential_alerted_threshold: string | null
           credential_expires_at: string | null
-          encrypted_secret: string
+          encrypted_secret: string | null
           id: string
           last_pull_at: string | null
           last_pull_status: string | null
@@ -164,13 +165,14 @@ export type Database = {
           advisor_checked_at?: string | null
           advisor_status?: string | null
           anomaly_alerted_for_day?: string | null
+          auth_kind?: string
           budget_alerted_for_month?: string | null
           client_id: string
           created_at?: string
           created_by: string
           credential_alerted_threshold?: string | null
           credential_expires_at?: string | null
-          encrypted_secret: string
+          encrypted_secret?: string | null
           id?: string
           last_pull_at?: string | null
           last_pull_status?: string | null
@@ -185,13 +187,14 @@ export type Database = {
           advisor_checked_at?: string | null
           advisor_status?: string | null
           anomaly_alerted_for_day?: string | null
+          auth_kind?: string
           budget_alerted_for_month?: string | null
           client_id?: string
           created_at?: string
           created_by?: string
           credential_alerted_threshold?: string | null
           credential_expires_at?: string | null
-          encrypted_secret?: string
+          encrypted_secret?: string | null
           id?: string
           last_pull_at?: string | null
           last_pull_status?: string | null

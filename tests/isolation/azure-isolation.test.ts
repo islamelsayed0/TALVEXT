@@ -189,9 +189,11 @@ describe('encrypted at rest', () => {
       .eq('id', connectionAId)
       .single()
     expect(error).toBeNull()
-    expect(data!.encrypted_secret).not.toBe(KNOWN_SECRET_A)
-    expect(data!.encrypted_secret).not.toContain(KNOWN_SECRET_A)
-    expect(decryptApiKey(data!.encrypted_secret)).toBe(KNOWN_SECRET_A)
+    const stored = data!.encrypted_secret
+    if (stored === null) throw new Error('A secret connection must store ciphertext.')
+    expect(stored).not.toBe(KNOWN_SECRET_A)
+    expect(stored).not.toContain(KNOWN_SECRET_A)
+    expect(decryptApiKey(stored)).toBe(KNOWN_SECRET_A)
   })
 })
 
@@ -482,6 +484,200 @@ describe('alert ledgers: readable, sweep written, and cleared when their subject
       credential_alerted_threshold: null,
       anomaly_alerted_for_day: '2026-12-10',
     })
+  })
+})
+
+describe('a connection without a password (migration 029)', () => {
+  const FED_SUB = '88888888-dddd-4888-8888-888888888888'
+  // Its own organization, so the counts the other suites make over orgs A
+  // and B (one connection, one audit row each) are not disturbed.
+  const orgC = { clerk_org_id: `org_azure_c_${runId}`, name: 'Azure Test Org C' }
+  const adminC = `user_azure_admin_c_${runId}`
+  const memberC = `user_azure_member_c_${runId}`
+  const SECRET_C = 'FAKE-AZURE-SECRET-orgC-abcdef123456' // gitleaks:allow
+  let orgCId: string
+  let secretId: string
+  const asAdminC = () => asUser(adminC, orgC.clerk_org_id, 'v2')
+  const asAdminB = () => asUser(seed.adminB, seed.orgB.clerk_org_id, 'legacy')
+  const federatedRow = (orgId: string, createdBy: string, subscriptionId = FED_SUB) => ({
+    org_id: orgId,
+    subscription_id: subscriptionId,
+    tenant_id: GUIDS.tenantA,
+    client_id: GUIDS.clientA,
+    auth_kind: 'federated',
+    created_by: createdBy,
+  })
+  let federatedId: string
+
+  beforeAll(async () => {
+    const { data: org, error: orgErr } = await service
+      .from('organizations')
+      .insert(orgC)
+      .select('id')
+      .single()
+    if (orgErr || !org) throw new Error(`Seeding org C failed: ${orgErr?.message}`)
+    orgCId = org.id
+    const { error: memberErr } = await service.from('org_members').insert([
+      { org_id: orgCId, clerk_user_id: adminC, role: 'admin' },
+      { org_id: orgCId, clerk_user_id: memberC, role: 'member' },
+    ])
+    if (memberErr) throw new Error(`Seeding org C members failed: ${memberErr.message}`)
+    // A password connection, written the way every connection was before
+    // the migration: no auth_kind given.
+    const { data: conn, error: connErr } = await asAdminC()
+      .from('azure_connections')
+      .insert({
+        org_id: orgCId,
+        subscription_id: GUIDS.subA,
+        tenant_id: GUIDS.tenantA,
+        client_id: GUIDS.clientA,
+        encrypted_secret: encryptApiKey(SECRET_C),
+        created_by: adminC,
+      })
+      .select('id')
+      .single()
+    if (connErr || !conn) throw new Error(`Seeding org C connection failed: ${connErr?.message}`)
+    secretId = conn.id
+  })
+
+  afterAll(async () => {
+    await service.from('organizations').delete().eq('clerk_org_id', orgC.clerk_org_id)
+  })
+
+  it('a connection written with no kind is a password connection', async () => {
+    const { data, error } = await asAdminC()
+      .from('azure_connections')
+      .select('id, auth_kind')
+      .eq('id', secretId)
+      .single()
+    expect(error).toBeNull()
+    expect(data?.auth_kind).toBe('secret')
+  })
+
+  it('an admin connects with no secret at all, through their own session', async () => {
+    const { data, error } = await asAdminC()
+      .from('azure_connections')
+      .insert(federatedRow(orgCId, adminC))
+      .select('id, auth_kind, credential_expires_at')
+      .single()
+    expect(error).toBeNull()
+    expect(data?.auth_kind).toBe('federated')
+    expect(data?.credential_expires_at).toBeNull()
+    federatedId = data!.id
+
+    // Seen by the sweep's role: there is nothing in the secret column.
+    const { data: stored } = await service
+      .from('azure_connections')
+      .select('encrypted_secret')
+      .eq('id', federatedId)
+      .single()
+    expect(stored?.encrypted_secret).toBeNull()
+  })
+
+  it('the secret column stays unreadable, even on a row that has none', async () => {
+    const { error } = await asAdminC()
+      .from('azure_connections')
+      .select('encrypted_secret')
+      .eq('id', federatedId)
+    expect(error).not.toBeNull()
+    expect(`${error?.code} ${error?.message}`).toMatch(/42501|permission denied/i)
+  })
+
+  it('the table refuses a kind and a secret that disagree', async () => {
+    const other = '99999999-dddd-4999-8999-999999999999'
+    const attempts = [
+      // Claims to store nothing, and stores a secret.
+      { ...federatedRow(orgCId, adminC, other), encrypted_secret: encryptApiKey('FAKE-AZURE-SECRET-x') }, // gitleaks:allow
+      // Claims to store nothing, and carries a password expiry.
+      { ...federatedRow(orgCId, adminC, other), credential_expires_at: '2027-12-01T00:00:00Z' },
+      // A password connection with no password.
+      { ...federatedRow(orgCId, adminC, other), auth_kind: 'secret' },
+      // A kind the table does not know.
+      { ...federatedRow(orgCId, adminC, other), auth_kind: 'managed' },
+    ]
+    for (const row of attempts) {
+      const { error } = await service.from('azure_connections').insert(row)
+      expect(error).not.toBeNull()
+      expect(error?.code).toBe('23514')
+    }
+    const { data } = await service
+      .from('azure_connections')
+      .select('id')
+      .eq('subscription_id', other)
+    expect(data).toHaveLength(0)
+  })
+
+  it('an admin cannot change how a connection signs in: that takes a new row', async () => {
+    for (const [id, kind] of [
+      [secretId, 'federated'],
+      [federatedId, 'secret'],
+    ] as const) {
+      const { error } = await asAdminC()
+        .from('azure_connections')
+        .update({ auth_kind: kind })
+        .eq('id', id)
+      expect(error).not.toBeNull()
+      expect(`${error?.code} ${error?.message}`).toMatch(/42501|permission denied/i)
+    }
+  })
+
+  it('an admin cannot blank the secret of a password connection, or add one to a federated row', async () => {
+    const blanked = await asAdminC()
+      .from('azure_connections')
+      .update({ encrypted_secret: null })
+      .eq('id', secretId)
+    expect(blanked.error?.code).toBe('23514')
+    const added = await asAdminC()
+      .from('azure_connections')
+      .update({ encrypted_secret: encryptApiKey('FAKE-AZURE-SECRET-y') }) // gitleaks:allow
+      .eq('id', federatedId)
+    expect(added.error?.code).toBe('23514')
+
+    // The seeded secret is exactly what it was.
+    const { data } = await service
+      .from('azure_connections')
+      .select('encrypted_secret')
+      .eq('id', secretId)
+      .single()
+    expect(decryptApiKey(data!.encrypted_secret!)).toBe(SECRET_C)
+  })
+
+  it('another org cannot read it, change it, or connect one into this org', async () => {
+    const read = await asAdminB().from('azure_connections').select('id').eq('id', federatedId)
+    expect(read.data).toEqual([])
+
+    const budget = await asAdminB()
+      .from('azure_connections')
+      .update({ monthly_budget: 1 })
+      .eq('id', federatedId)
+      .select('id')
+    expect(budget.data ?? []).toEqual([])
+
+    const removed = await asAdminB()
+      .from('azure_connections')
+      .delete()
+      .eq('id', federatedId)
+      .select('id')
+    expect(removed.data ?? []).toEqual([])
+
+    const planted = await asAdminB()
+      .from('azure_connections')
+      .insert(federatedRow(orgCId, seed.adminB, '77777777-dddd-4777-8777-777777777777'))
+    expect(planted.error).not.toBeNull()
+
+    const { data } = await service.from('azure_connections').select('id').eq('id', federatedId)
+    expect(data).toHaveLength(1)
+  })
+
+  it('a member cannot connect one, and anon is refused outright', async () => {
+    const member = await asUser(memberC, orgC.clerk_org_id, 'v2')
+      .from('azure_connections')
+      .insert(federatedRow(orgCId, memberC, '66666666-dddd-4666-8666-666666666666'))
+    expect(member.error).not.toBeNull()
+    const anon = await createAnonClient()
+      .from('azure_connections')
+      .insert(federatedRow(orgCId, adminC, '66666666-dddd-4666-8666-666666666666'))
+    expect(anon.error).not.toBeNull()
   })
 })
 

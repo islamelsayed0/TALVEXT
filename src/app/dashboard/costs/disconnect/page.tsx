@@ -28,6 +28,7 @@ export default async function DisconnectAzurePage({
     <DisconnectScreen
       connectionId={connection.id}
       subscriptionId={connection.subscriptionId}
+      hasPassword={connection.authKind !== 'federated'}
     />
   )
 }

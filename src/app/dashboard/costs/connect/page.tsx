@@ -3,7 +3,7 @@ import { redirect } from 'next/navigation'
 
 import { requireAdmin } from '@/lib/auth/org-viewer'
 import { getEntitlements } from '@/lib/billing/entitlements'
-import { listAzureConnections } from '@/lib/db/azure'
+import { getFederationTrust, listAzureConnections } from '@/lib/db/azure'
 
 import { defaultExpiry } from '../../_costs/lib'
 import { ConnectScreen } from '../../_costs/ui'
@@ -48,6 +48,7 @@ export default async function ConnectAzurePage({
       }}
       defaultExpiry={defaultExpiry(new Date().getTime())}
       replacing={existing !== null}
+      trust={await getFederationTrust()}
     />
   )
 }

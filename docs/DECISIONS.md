@@ -6,6 +6,72 @@ future work; do not log routine implementation details.
 
 ---
 
+## 2026-12-25 — A second way to connect Azure: workload identity federation, no stored secret
+
+**Decided.** An Azure subscription can now be connected without a password.
+The customer's app registration gets a federated credential that trusts the
+identity token the hosting platform issues to the running Talvext app.
+Talvext presents that token to Microsoft Entra as a client assertion and
+gets back the same short lived access token the password path gets.
+Migration 029 adds `auth_kind` (`secret` or `federated`) to
+`azure_connections`, makes `encrypted_secret` nullable, and adds a check
+constraint so the kind and the secret can never disagree. This goes past
+the BRD's F23, which names a service principal with a secret. It is here
+because a secret that does not exist cannot leak, and does not need a
+reminder to replace it.
+
+**Decided: both ways stay.** The password connection is not removed and no
+existing row changes. Federation only works where the deployment can issue
+an identity token, which rules out local development and any host other
+than the platform. Where it cannot, the connect page does not offer it.
+
+**Decided: the audience names the organization, and that is the tenant
+boundary.** Every customer trusts the same issuer and subject, because
+there is one Talvext app. With a shared audience as well, an admin of one
+organization could paste another company's tenant and appId (neither is a
+secret) and Talvext would sign in as itself and read the wrong costs: the
+confused deputy problem. So each token is requested with the audience
+`api://talvext/org/<organization row id>`, and each customer's federated
+credential pins their own. The id comes from the session's organization at
+connect time and from the connection's own row in the sweep, never from the
+form. `federationAudience` is the only place the audience is built and it
+throws on anything that is not a row id. Microsoft recommends one shared
+audience value for the general case; a custom one is allowed, and this
+design depends on that.
+
+**Decided: the trust shown to the customer is read from a real token.** The
+connect page asks the platform for a token and prints that token's issuer,
+subject and audience into the commands. Nothing is configured by hand, so
+the page cannot drift from what Azure will see. If the token that comes
+back does not carry the audience that was asked for, the page offers only
+the password way.
+
+**Decided: the kind is set at insert and holds no update grant.** Changing
+how a connection signs in replaces the row, the same as changing its
+service principal, and the audit log shows a disconnect and a connect. The
+old secret is deleted with the old row. The budget is carried across.
+
+**Decided: the password path keeps its order.** Azure is asked before the
+database is touched, as tests/azure-connect.test.ts has always pinned. The
+federated path has to read its organization id first, because the audience
+is made from it. It still writes nothing until Azure has said yes.
+
+**Decided: one new dependency, `@vercel/oidc`.** It is the platform's own
+library for reading its identity token and exchanging it for one with a
+custom audience. Writing that exchange by hand would mean owning an
+undocumented endpoint.
+
+**Open.** None of this has run against a live Azure tenant or the
+platform's token service. Three things are unproven until it does: that
+Entra accepts the custom audience, that the token is available to the
+scheduled sweep and not only to page requests, and how long a new federated
+credential takes to be accepted (the refusal message tells the admin to
+wait a few minutes and try again). Migration 029 must be applied to the
+shared Supabase project before this merges. The report is
+docs/reports/azure-secretless/README.md.
+
+---
+
 ## 2026-12-25 — Ways to spend less: Azure Advisor's cost recommendations on the cloud costs page
 
 **Decided.** The daily pull now also asks Azure Advisor for its cost

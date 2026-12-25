@@ -5,5 +5,6 @@ One report per piece of work: what was built and why, the architecture with diag
 | Report | Period | Status |
 |---|---|---|
 | [Cloud cost monitoring for Azure](cloud-costs/README.md) | 2026-12-24 to 2026-12-25 | Built and tested locally. Not yet run against a live Azure subscription. |
+| [Connecting Azure with no stored secret](azure-secretless/README.md) | 2026-12-25 | Built and tested locally. Not yet run against a live Azure tenant. |
 
 Each report follows the same order: summary, problem, what was built, architecture, wireframes, security, decisions and tradeoffs, verification, open items, skills shown.

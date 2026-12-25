@@ -509,14 +509,19 @@ export function axisTop(max: number): number {
 
 const GUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
-export type ConnectValues = {
-  subscriptionId: string
-  tenantId: string
-  clientId: string
-  clientSecret: string
-  /** ISO instant, or null when the admin left the date empty. */
-  expiresAt: string | null
-}
+/** The two ways a subscription can be connected (migration 029). */
+export type ConnectWay = 'secret' | 'federated'
+
+export type ConnectValues =
+  | {
+      kind: 'secret'
+      subscriptionId: string
+      tenantId: string
+      clientId: string
+      clientSecret: string
+      expiresAt: string | null
+    }
+  | { kind: 'federated'; subscriptionId: string; tenantId: string; clientId: string }
 
 export type Parsed<T> = { ok: true; value: T } | { ok: false; error: string }
 
@@ -533,6 +538,8 @@ export function parseConnectForm(
     clientId: string
     clientSecret: string
     expiresOn: string
+    /** Absent means the password way, the only one there was. */
+    way?: ConnectWay
   },
   nowMs: number,
 ): Parsed<ConnectValues> {
@@ -552,6 +559,11 @@ export function parseConnectForm(
   }
   if (!GUID.test(clientId)) {
     return fail(`That appId does not look right. ${SHAPE}`)
+  }
+  // Without a password there is nothing more to check, and whatever else
+  // was posted (a password field from a stale page) is not carried on.
+  if (raw.way === 'federated') {
+    return { ok: true, value: { kind: 'federated', subscriptionId, tenantId, clientId } }
   }
   if (clientSecret === '') return fail('Paste the password from the command’s output.')
   if (clientSecret.length < 8) {
@@ -573,7 +585,7 @@ export function parseConnectForm(
 
   return {
     ok: true,
-    value: { subscriptionId, tenantId, clientId, clientSecret, expiresAt },
+    value: { kind: 'secret', subscriptionId, tenantId, clientId, clientSecret, expiresAt },
   }
 }
 

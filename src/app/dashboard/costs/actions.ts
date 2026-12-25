@@ -64,6 +64,7 @@ export async function connectAzureAction(
     clientId: text('client_id'),
     clientSecret: text('client_secret'),
     expiresOn: text('expires_on'),
+    way: text('way') === 'federated' ? ('federated' as const) : ('secret' as const),
   }
   const values = {
     subscriptionId: raw.subscriptionId.trim(),

@@ -361,6 +361,7 @@ describe('parseConnectForm', () => {
     const r = parseConnectForm(good, NOW)
     expect(r.ok).toBe(true)
     if (!r.ok) return
+    if (r.value.kind !== 'secret') throw new Error('Expected the password way.')
     expect(r.value.subscriptionId).toBe('11111111-aaaa-4111-8111-111111111111')
     expect(r.value.clientSecret).toBe('not-a-real-secret-value')
     expect(r.value.expiresAt).toBe('2027-12-17T00:00:00.000Z')
@@ -392,7 +393,7 @@ describe('parseConnectForm', () => {
 
   it('lets the expiry be empty, and refuses one in the past', () => {
     const none = parseConnectForm({ ...good, expiresOn: '' }, NOW)
-    expect(none.ok && none.value.expiresAt).toBeNull()
+    expect(none.ok && none.value.kind === 'secret' && none.value.expiresAt).toBeNull()
     const past = parseConnectForm({ ...good, expiresOn: '2026-01-01' }, NOW)
     expect(past.ok ? '' : past.error).toContain('already passed')
     const junk = parseConnectForm({ ...good, expiresOn: 'next year' }, NOW)

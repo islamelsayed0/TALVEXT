@@ -1,6 +1,7 @@
 import Link from 'next/link'
 
 import { StatusText, type StatusTone } from '@/components/status-mark'
+import type { FederationTrust } from '@/lib/azure/federation'
 
 import { ComputersNav } from '../computers-nav'
 import {
@@ -57,6 +58,8 @@ export type CostsConnection = {
   id: string
   subscriptionId: string
   credentialExpiresAt: string | null
+  /** 'secret' (a stored password) or 'federated' (nothing stored). */
+  authKind: string
   createdAt: string
   lastPullAt: string | null
   lastPullStatus: string | null
@@ -209,6 +212,7 @@ function ConnectionPane({
       : connection.lastPullStatus === 'failed'
         ? { tone: 'down', label: 'Azure refused' }
         : { tone: 'pending', label: 'Not checked yet' }
+  const hasPassword = connection.authKind !== 'federated'
   return (
     <section aria-labelledby="costs-connection" className={PANE}>
       <h2 id="costs-connection" className={QUIET_TITLE}>
@@ -231,14 +235,19 @@ function ConnectionPane({
             ) : null}
           </span>
         </Fact>
-        <Fact name="The password expires">
-          {connection.credentialExpiresAt
-            ? `on ${dayLabel(expiryDay(connection.credentialExpiresAt))}, ${expiryDay(connection.credentialExpiresAt).slice(0, 4)}`
-            : 'No date was given.'}
+        <Fact name="Signs in">
+          {hasPassword ? 'With a password' : 'Without a password. Nothing secret is stored.'}
         </Fact>
+        {hasPassword ? (
+          <Fact name="The password expires">
+            {connection.credentialExpiresAt
+              ? `on ${dayLabel(expiryDay(connection.credentialExpiresAt))}, ${expiryDay(connection.credentialExpiresAt).slice(0, 4)}`
+              : 'No date was given.'}
+          </Fact>
+        ) : null}
       </dl>
       <div className="mt-6 flex flex-wrap gap-2.5">
-        {canReconnect ? (
+        {canReconnect && hasPassword ? (
           <Link
             href={`${CONNECT}?${new URLSearchParams({ from: connection.id })}`}
             className={PILL_QUIET}
@@ -491,10 +500,12 @@ export function ConnectScreen({
   initial,
   defaultExpiry,
   replacing,
+  trust,
 }: {
   initial: { subscriptionId: string; tenantId: string; clientId: string; expiresOn: string }
   defaultExpiry: string
   replacing: boolean
+  trust: FederationTrust | null
 }) {
   return (
     <GlassPage width="max-w-[760px]">
@@ -508,7 +519,12 @@ export function ConnectScreen({
             : 'Talvext reads what one Azure subscription costs, once a day. It can read costs and nothing else.'
         }
       />
-      <ConnectForm initial={initial} defaultExpiry={defaultExpiry} replacing={replacing} />
+      <ConnectForm
+        initial={initial}
+        defaultExpiry={defaultExpiry}
+        replacing={replacing}
+        trust={trust}
+      />
       <Doors label="More" doors={[{ href: '/dashboard/costs', label: 'Back to cloud costs' }]} />
     </GlassPage>
   )
@@ -517,9 +533,12 @@ export function ConnectScreen({
 export function DisconnectScreen({
   connectionId,
   subscriptionId,
+  hasPassword,
 }: {
   connectionId: string
   subscriptionId: string
+  /** False for a connection made without a password: nothing to delete. */
+  hasPassword: boolean
 }) {
   return (
     <GlassPage width="max-w-[760px]">
@@ -527,7 +546,11 @@ export function DisconnectScreen({
       <Hero
         title="Disconnect Azure?"
         accent={null}
-        subtitle={`Talvext deletes the Azure password and stops reading costs for the ${subscriptionLabel(subscriptionId).toLowerCase()}. The numbers so far are kept.`}
+        subtitle={
+          hasPassword
+            ? `Talvext deletes the Azure password and stops reading costs for the ${subscriptionLabel(subscriptionId).toLowerCase()}. The numbers so far are kept.`
+            : `Talvext stops reading costs for the ${subscriptionLabel(subscriptionId).toLowerCase()}. There is no password to delete. The numbers so far are kept.`
+        }
       />
       <section aria-labelledby="disconnect-what" className={PANE}>
         <h2 id="disconnect-what" className={QUIET_TITLE}>

@@ -26,6 +26,7 @@ export async function readConnectionSecret(connectionId: string): Promise<string
     .eq('id', connectionId)
     .maybeSingle()
   if (error) throw error
-  if (!data) return null
+  // No row, or a federated row, which has no secret by constraint.
+  if (!data || data.encrypted_secret === null) return null
   return decryptApiKey(data.encrypted_secret)
 }

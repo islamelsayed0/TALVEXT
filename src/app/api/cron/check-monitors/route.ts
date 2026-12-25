@@ -1,13 +1,9 @@
 import { NextResponse } from 'next/server'
 
 import { costsWindowStart } from '@/app/dashboard/_costs/lib'
-import {
-  acquireAzureToken,
-  listCostRecommendations,
-  pullDailyCostEntries,
-} from '@/lib/azure/cost-client'
+import { acquireConnectionToken } from '@/lib/azure/connection-token'
+import { listCostRecommendations, pullDailyCostEntries } from '@/lib/azure/cost-client'
 import { azurePullDue, azurePullRange, rollupDailyCosts } from '@/lib/azure/costs'
-import { readConnectionSecret } from '@/lib/azure/credential-vault'
 import { resolveEntitlements } from '@/lib/billing/entitlements'
 import { createAdminClient } from '@/lib/db/admin'
 import { isLowStock } from '@/lib/db/inventory'
@@ -797,7 +793,7 @@ async function runAzureCostPulls(
   const { data: rows, error } = await db
     .from('azure_connections')
     .select(
-      'id, org_id, subscription_id, tenant_id, client_id, last_pull_at, credential_expires_at, credential_alerted_threshold, monthly_budget, budget_alerted_for_month, anomaly_alerted_for_day',
+      'id, org_id, subscription_id, tenant_id, client_id, auth_kind, last_pull_at, credential_expires_at, credential_alerted_threshold, monthly_budget, budget_alerted_for_month, anomaly_alerted_for_day',
     )
   if (error) {
     logError('cron.azure.list_failed', 'failed', { error: error.message })
@@ -861,15 +857,12 @@ async function runAzureCostPulls(
     const attemptedAt = new Date().toISOString()
     let pulled = false
     try {
-      const secret = await readConnectionSecret(connection.id)
+      // By whichever way this connection signs in: a stored secret, or the
+      // platform's identity token with this organization's audience.
+      const token = await acquireConnectionToken(connection)
       // Disconnected between the list and the pull: nothing to do, and
       // nothing to stamp on a row that no longer exists.
-      if (secret === null) continue
-      const token = await acquireAzureToken({
-        tenantId: connection.tenant_id,
-        clientId: connection.client_id,
-        clientSecret: secret,
-      })
+      if (token === null) continue
       const { entries } = await pullDailyCostEntries({
         subscriptionId: connection.subscription_id,
         accessToken: token,

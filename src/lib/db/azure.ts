@@ -1,6 +1,16 @@
 import { auth } from '@clerk/nextjs/server'
 
-import { AzureApiError, acquireAzureToken } from '@/lib/azure/cost-client'
+import {
+  AzureApiError,
+  acquireAzureToken,
+  acquireAzureTokenWithAssertion,
+} from '@/lib/azure/cost-client'
+import type { FederationTrust } from '@/lib/azure/federation'
+import {
+  describeFederationTrust,
+  mintFederationAssertion,
+  WorkloadIdentityUnavailableError,
+} from '@/lib/azure/workload-identity'
 import type { AzureRecommendation } from '@/lib/azure/advisor'
 import { encryptApiKey } from '@/lib/chat/encryption'
 import { createOrgScopedClient } from './client'
@@ -33,6 +43,8 @@ export type AzureConnectionSummary = {
   lastPullStatus: string | null
   lastSuccessAt: string | null
   monthlyBudget: number | null
+  /** 'secret' or 'federated' (no stored secret). */
+  authKind: string
   /** When Azure Advisor was last asked for savings tips; null is never. */
   advisorCheckedAt: string | null
   advisorStatus: string | null
@@ -55,7 +67,7 @@ export class AzureConnectError extends Error {
 }
 
 const CONNECTION_COLUMNS =
-  'id, subscription_id, tenant_id, client_id, credential_expires_at, created_by, created_at, last_pull_at, last_pull_status, last_success_at, monthly_budget, advisor_checked_at, advisor_status'
+  'id, subscription_id, tenant_id, client_id, credential_expires_at, created_by, created_at, last_pull_at, last_pull_status, last_success_at, monthly_budget, advisor_checked_at, advisor_status, auth_kind'
 
 async function activeOrgUuid(): Promise<string> {
   const { client, orgId } = await createOrgScopedClient()
@@ -86,6 +98,30 @@ function refusal(status: number): string {
   return `Azure could not sign in (HTTP ${status}). Nothing was saved. Try again in a minute.`
 }
 
+/**
+ * Why Azure turned down a sign in made without a password. The usual cause
+ * is time: a federated credential can take Azure a few minutes to accept
+ * after the commands run. Status alone, like refusal() above.
+ */
+function federatedRefusal(status: number): string {
+  if (status === 400 || status === 401) {
+    return 'Azure did not accept the sign in. If you just ran the commands, give Azure a few minutes and try again. Otherwise check the appId and the tenant, and that the commands were run for this organization. Nothing was saved.'
+  }
+  if (status === 429) {
+    return 'Azure is limiting sign ins right now. Nothing was saved. Try again in a minute.'
+  }
+  return `Azure could not sign in (HTTP ${status}). Nothing was saved. Try again in a minute.`
+}
+
+/**
+ * What a federated credential must say for the active organization, or null
+ * where this deployment cannot issue an identity token (then only the
+ * password way is offered).
+ */
+export async function getFederationTrust(): Promise<FederationTrust | null> {
+  return describeFederationTrust(await activeOrgUuid())
+}
+
 /** The org's connected subscriptions, oldest first. Admin only, by RLS. */
 export async function listAzureConnections(): Promise<AzureConnectionSummary[]> {
   const { client } = await createOrgScopedClient()
@@ -106,6 +142,7 @@ export async function listAzureConnections(): Promise<AzureConnectionSummary[]> 
     lastPullStatus: row.last_pull_status,
     lastSuccessAt: row.last_success_at,
     monthlyBudget: row.monthly_budget === null ? null : Number(row.monthly_budget),
+    authKind: row.auth_kind,
     advisorCheckedAt: row.advisor_checked_at,
     advisorStatus: row.advisor_status,
   }))
@@ -210,20 +247,48 @@ export async function listAzureDailyCosts(fromDay: string): Promise<AzureDailyCo
  * The caller has already checked the plan. Input is already parsed
  * (parseConnectForm): lower case ids in Azure's format, a trimmed secret.
  */
-export async function connectAzure(input: {
-  subscriptionId: string
-  tenantId: string
-  clientId: string
-  clientSecret: string
-  expiresAt: string | null
-}): Promise<void> {
+export async function connectAzure(
+  input:
+    | {
+        kind: 'secret'
+        subscriptionId: string
+        tenantId: string
+        clientId: string
+        clientSecret: string
+        expiresAt: string | null
+      }
+    | { kind: 'federated'; subscriptionId: string; tenantId: string; clientId: string },
+): Promise<void> {
+  // A federated sign in is made for THIS organization, so its org is
+  // resolved before Azure is asked. The audience comes from the session's
+  // own org row, never from the form, so pasting another company's tenant
+  // and appId gets a token their Azure refuses (lib/azure/federation.ts).
+  // The password way keeps its order: Azure first, the database after.
+  const federatedOrg = input.kind === 'federated' ? await activeOrgUuid() : null
+
   try {
-    await acquireAzureToken({
-      tenantId: input.tenantId,
-      clientId: input.clientId,
-      clientSecret: input.clientSecret,
-    })
+    if (federatedOrg !== null) {
+      await acquireAzureTokenWithAssertion({
+        tenantId: input.tenantId,
+        clientId: input.clientId,
+        assertion: await mintFederationAssertion(federatedOrg),
+      })
+    } else if (input.kind === 'secret') {
+      await acquireAzureToken({
+        tenantId: input.tenantId,
+        clientId: input.clientId,
+        clientSecret: input.clientSecret,
+      })
+    }
   } catch (err) {
+    if (err instanceof WorkloadIdentityUnavailableError) {
+      throw new AzureConnectError(
+        'Connecting without a password is not available on this Talvext right now. Nothing was saved. Use the password way, or try again later.',
+      )
+    }
+    if (err instanceof AzureApiError && input.kind === 'federated') {
+      throw new AzureConnectError(federatedRefusal(err.status))
+    }
     if (err instanceof AzureApiError) throw new AzureConnectError(refusal(err.status))
     // A timeout or a dropped connection. The error's own text is not shown:
     // it is not written for a person, and nothing of the request belongs in
@@ -233,16 +298,17 @@ export async function connectAzure(input: {
     )
   }
 
-  const orgUuid = await activeOrgUuid()
+  const orgUuid = federatedOrg ?? (await activeOrgUuid())
   const { client } = await createOrgScopedClient()
   const { userId } = await auth()
   if (!userId) throw new Error('No signed in user on this session.')
 
-  const encrypted = encryptApiKey(input.clientSecret)
+  const encrypted = input.kind === 'secret' ? encryptApiKey(input.clientSecret) : null
+  const expiresAt = input.kind === 'secret' ? input.expiresAt : null
 
   const { data: existing, error: exErr } = await client
     .from('azure_connections')
-    .select('id, tenant_id, client_id, monthly_budget')
+    .select('id, tenant_id, client_id, auth_kind, monthly_budget')
     .eq('org_id', orgUuid)
     .eq('subscription_id', input.subscriptionId)
     .maybeSingle()
@@ -251,21 +317,26 @@ export async function connectAzure(input: {
   // The same service principal with a new secret: replace the secret in
   // place. The update grant covers exactly these two columns, so the budget
   // and the pull history stay as they are.
-  if (
+  const samePrincipal =
     existing &&
     existing.tenant_id === input.tenantId &&
-    existing.client_id === input.clientId
-  ) {
+    existing.client_id === input.clientId &&
+    existing.auth_kind === input.kind
+  if (samePrincipal && input.kind === 'secret') {
     const { error } = await client
       .from('azure_connections')
-      .update({ encrypted_secret: encrypted, credential_expires_at: input.expiresAt })
+      .update({ encrypted_secret: encrypted, credential_expires_at: expiresAt })
       .eq('id', existing.id)
     if (error) throw error
     return
   }
+  // The same federated connection again: it just signed in, and there is
+  // nothing stored to replace.
+  if (samePrincipal) return
 
-  // A different service principal for a subscription already connected. The
-  // tenant and appId hold no update grant, so the row is replaced; the
+  // A different service principal for a subscription already connected, or
+  // the same one changing how it signs in. The tenant, the appId and the
+  // kind hold no update grant, so the row is replaced; the
   // budget is the admin's own setting and is carried across.
   //
   // Known limit: this is a delete and then an insert, two requests, not one
@@ -287,8 +358,9 @@ export async function connectAzure(input: {
       subscription_id: input.subscriptionId,
       tenant_id: input.tenantId,
       client_id: input.clientId,
+      auth_kind: input.kind,
       encrypted_secret: encrypted,
-      credential_expires_at: input.expiresAt,
+      credential_expires_at: expiresAt,
       created_by: userId,
     })
     // Named column on purpose: a bare select() asks for every column, and
