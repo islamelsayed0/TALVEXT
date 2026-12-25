@@ -1,3 +1,5 @@
+import { existsSync, readFileSync } from 'node:fs'
+
 import { describe, expect, it } from 'vitest'
 
 import {
@@ -218,6 +220,41 @@ describe('the counts beside the admin menu', () => {
     for (const item of ADMIN_NAV) {
       expect(navCount(item.href, counts)?.label ?? '').not.toMatch(/-/)
     }
+  })
+})
+
+describe('the Computers tab strip is gone', () => {
+  // Systems, Inventory and Cloud costs each have a menu item again, so the
+  // strip that used to move between them would be a second menu. These read
+  // the tree because a leftover import would bring it back without failing
+  // anything else.
+  it('has no tab strip module left', () => {
+    expect(existsSync('src/app/dashboard/computers-nav.tsx')).toBe(false)
+    expect(existsSync('src/app/dashboard/computers-tabs.ts')).toBe(false)
+  })
+
+  it('is not rendered by the pages that carried it', () => {
+    for (const file of [
+      'src/app/dashboard/monitors/page.tsx',
+      'src/app/dashboard/inventory/page.tsx',
+      'src/app/dashboard/_costs/ui.tsx',
+    ]) {
+      expect(readFileSync(file, 'utf8'), file).not.toMatch(/ComputersNav/)
+    }
+  })
+})
+
+describe('page names match the menu', () => {
+  it('calls the monitors list Systems and the incidents list Outages', () => {
+    const monitors = readFileSync('src/app/dashboard/monitors/page.tsx', 'utf8')
+    expect(monitors).toContain("title: 'Systems — Talvext'")
+    expect(monitors).toMatch(/<h1[^>]*>Systems<\/h1>/)
+    const incidents = readFileSync(
+      'src/app/dashboard/incidents/page.tsx',
+      'utf8',
+    )
+    expect(incidents).toContain("title: 'Outages — Talvext'")
+    expect(incidents).toMatch(/<h1[^>]*>Outages<\/h1>/)
   })
 })
 

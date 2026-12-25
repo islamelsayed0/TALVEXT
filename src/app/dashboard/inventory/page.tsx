@@ -3,7 +3,6 @@ import Link from 'next/link'
 import { requireAdmin } from '@/lib/auth/org-viewer'
 import { isLowStock, listInventoryItems } from '@/lib/db/inventory'
 
-import { ComputersNav } from '../computers-nav'
 import { Card } from '../_overview/ui'
 import { ghostButton, primaryButton } from '../monitors/ui'
 import { ticketFieldClass } from '../tickets/ui'
@@ -63,8 +62,6 @@ export default async function InventoryPage({
           Add item
         </Link>
       </div>
-
-      <ComputersNav />
 
       <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
         <nav

@@ -4,7 +4,6 @@ import { StatusText, type StatusTone } from '@/components/status-mark'
 import type { FederationTrust } from '@/lib/azure/federation'
 import { CLOUD_NAME, sourceLabel, type Cloud } from '@/lib/cloud/words'
 
-import { ComputersNav } from '../computers-nav'
 import {
   BODY,
   Doors,
@@ -112,14 +111,6 @@ function SavingsPane({ savings }: { savings: SavingsView }) {
         </Line>
       ))}
     </LinesPane>
-  )
-}
-
-function Tabs() {
-  return (
-    <div className="flex justify-center pt-7 [&>nav]:mb-0">
-      <ComputersNav />
-    </div>
   )
 }
 
@@ -374,7 +365,6 @@ export function CostsScreen({
 
   return (
     <GlassPage>
-      <Tabs />
       <Hero {...hero} />
 
       <div className="flex flex-col gap-[18px]">
@@ -587,7 +577,6 @@ export function ConnectScreen({
 }) {
   return (
     <GlassPage width="max-w-[760px]">
-      <Tabs />
       <Hero
         title={replacing ? 'Replace the Azure password' : 'Connect Azure'}
         accent="Azure"
@@ -620,7 +609,6 @@ export function DisconnectScreen({
 }) {
   return (
     <GlassPage width="max-w-[760px]">
-      <Tabs />
       <Hero
         title="Disconnect Azure?"
         accent={null}
@@ -662,7 +650,6 @@ export function AwsConnectScreen({
 }) {
   return (
     <GlassPage width="max-w-[760px]">
-      <Tabs />
       <Hero
         title="Connect AWS"
         accent="AWS"
@@ -702,7 +689,6 @@ export function AwsDisconnectScreen({
 }) {
   return (
     <GlassPage width="max-w-[760px]">
-      <Tabs />
       <Hero
         title="Disconnect AWS?"
         accent={null}
