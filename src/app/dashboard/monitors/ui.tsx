@@ -5,6 +5,15 @@ import { SUPPRESS_PRESET_HOURS } from '@/lib/db/monitors'
 import { certBand, certDaysLeft } from '@/lib/monitoring/cert-alerts'
 import type { Monitor } from '@/lib/db/types'
 
+import {
+  ALERT,
+  FIELD,
+  FIELD_LABEL,
+  FormField,
+  PILL_GO,
+  PILL_QUIET,
+  STATUS,
+} from '../_shell/glass'
 import { pauseMonitorAlertsAction, resumeMonitorAlertsAction } from './actions'
 
 /**
@@ -13,42 +22,15 @@ import { pauseMonitorAlertsAction, resumeMonitorAlertsAction } from './actions'
  * round trips through the URL.
  *
  * Color rule: green, amber, and red appear here and only here as status
- * meaning (the reserved --status-* tokens). A paused monitor is not a
- * status, so it stays neutral.
+ * meaning (the reserved --status-* tokens), always beside a shape and a
+ * word. A paused monitor is not a status, so it stays neutral.
  */
 
-export type StatusKind = 'up' | 'down' | 'pending' | 'paused'
-
-export function monitorStatus(
-  monitor: Pick<Monitor, 'active' | 'last_status'>,
-): StatusKind {
-  if (!monitor.active) return 'paused'
-  if (monitor.last_status === 'up' || monitor.last_status === 'down') {
-    return monitor.last_status
-  }
-  return 'pending'
-}
-
-export const STATUS_LABEL: Record<StatusKind, string> = {
-  up: 'Up',
-  down: 'Down',
-  pending: 'Pending',
-  paused: 'Paused',
-}
-
-export const STATUS_TEXT: Record<StatusKind, string> = {
-  up: 'text-status-up',
-  down: 'text-status-down',
-  pending: 'text-status-pending',
-  paused: 'text-quiet',
-}
-
-export function StatusBadge({ status }: { status: StatusKind }) {
-  // The label was always here, so this was never color alone. What it lacked
-  // was a second visual channel: four states drawn as the same circle meant
-  // the mark itself said nothing. StatusText gives each one its own shape.
-  return <StatusText tone={status} label={STATUS_LABEL[status]} size={8} />
-}
+export {
+  monitorStatus,
+  STATUS_LABEL,
+  type StatusKind,
+} from './lib'
 
 /** "in 12 days", "in 1 day", "today", "expired 3 days ago". */
 export function certWhen(daysLeft: number): string {
@@ -58,6 +40,8 @@ export function certWhen(daysLeft: number): string {
   const ago = -daysLeft
   return `expired ${ago} ${ago === 1 ? 'day' : 'days'} ago`
 }
+
+const CHIP = 'text-[13.5px] font-medium'
 
 /**
  * The certificate warning chip for a monitor row. Renders nothing when the
@@ -79,14 +63,17 @@ export function CertChip({
   const band = certBand(certExpiresAt, nowMs, timeZone)
   if (band === null) return null
   if (band === 'expired') {
-    return (
-      <StatusText tone="down" label="Cert expired" size={7} className="text-xs font-medium" />
-    )
+    return <StatusText tone="down" label="Cert expired" size={8} className={CHIP} />
   }
   const daysLeft = certDaysLeft(certExpiresAt!, nowMs, timeZone)
   const label =
     daysLeft === 0 ? 'Cert expires today' : `Cert expires ${certWhen(daysLeft)}`
-  return <StatusText tone="pending" label={label} size={7} className="text-xs font-medium" />
+  return <StatusText tone="pending" label={label} size={8} className={CHIP} />
+}
+
+/** The row chip for an active maintenance window. */
+export function AlertsPausedChip() {
+  return <StatusText tone="paused" label="Alerts paused" size={8} className={CHIP} />
 }
 
 /** True when a maintenance window is active on this monitor right now. */
@@ -108,24 +95,26 @@ export function alertsPaused(
  */
 export function PauseAlertsControl({ monitorId }: { monitorId: string }) {
   return (
-    <form action={pauseMonitorAlertsAction} className="flex items-center gap-2">
+    <form
+      action={pauseMonitorAlertsAction}
+      className="flex flex-wrap items-end gap-2.5"
+    >
       <input type="hidden" name="id" value={monitorId} />
-      <label htmlFor="pause-hours" className="text-xs text-quiet">
-        Pause alerts for
-      </label>
-      <select
-        id="pause-hours"
-        name="hours"
-        defaultValue="1"
-        className="appearance-none rounded-button border border-(--ghost-border) bg-transparent px-3 py-2.5 text-sm font-semibold text-ghost-text"
-      >
-        {SUPPRESS_PRESET_HOURS.map((hours) => (
-          <option key={hours} value={hours}>
-            {hours === 1 ? '1 hour' : `${hours} hours`}
-          </option>
-        ))}
-      </select>
-      <button type="submit" className={ghostButton}>
+      <div className="flex min-w-0 flex-col gap-2">
+        <label htmlFor="pause-hours" className={FIELD_LABEL}>
+          Pause alerts for
+        </label>
+        <div className="w-40">
+          <select id="pause-hours" name="hours" defaultValue="1" className={FIELD}>
+            {SUPPRESS_PRESET_HOURS.map((hours) => (
+              <option key={hours} value={hours}>
+                {hours === 1 ? '1 hour' : `${hours} hours`}
+              </option>
+            ))}
+          </select>
+        </div>
+      </div>
+      <button type="submit" className={PILL_QUIET}>
         Pause
       </button>
     </form>
@@ -133,9 +122,10 @@ export function PauseAlertsControl({ monitorId }: { monitorId: string }) {
 }
 
 /**
- * The loud state while a window is active: an amber banner with the until
- * time in the org zone and a one click resume. Impossible to miss is the
- * ruling; this sits above the stat cards, full width, in the reserved amber.
+ * The loud state while a window is active: the until time in the org zone
+ * and a one click resume. Impossible to miss is the ruling; this sits above
+ * everything else on the monitor, full width, in the reserved amber with its
+ * ring.
  */
 export function AlertsPausedBanner({
   monitorId,
@@ -147,30 +137,22 @@ export function AlertsPausedBanner({
   return (
     <div
       role="status"
-      className="flex flex-wrap items-center justify-between gap-3 rounded-card border border-status-pending/40 bg-wash-pending px-5 py-4"
+      className="glass-pane flex flex-wrap items-center justify-between gap-x-6 gap-y-3 rounded-[20px] px-6 py-4"
     >
       <StatusText
         tone="pending"
         label={`Alerts paused until ${untilLabel}`}
-        size={9}
-        className="text-sm font-semibold"
+        size={11}
+        className={STATUS}
       />
       <form action={resumeMonitorAlertsAction}>
         <input type="hidden" name="id" value={monitorId} />
-        <button type="submit" className={ghostButton}>
+        <button type="submit" className={PILL_QUIET}>
           Resume alerts
         </button>
       </form>
     </div>
   )
-}
-
-export function formatMs(ms: number | null): string {
-  return ms === null ? '—' : `${ms} ms`
-}
-
-export function formatUptime(percent: number | null): string {
-  return percent === null ? '—' : `${percent.toFixed(2)}%`
 }
 
 /** The check cadence in words: "every 5 min", "every 1 hour". */
@@ -191,14 +173,14 @@ export function formatUtc(iso: string): string {
   return `${month} ${d.getUTCDate()}, ${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())} UTC`
 }
 
+/* The two buttons of the pages that are not in the glass look yet (tickets,
+ * incidents, the library, settings). The monitors and inventory screens use
+ * the kit's pills; these stay until those pages are rebuilt. */
 export const primaryButton =
   'inline-flex items-center justify-center rounded-button bg-primary px-4 py-2.5 text-sm font-semibold text-primary-foreground transition-colors hover:bg-primary-hover'
 
 export const ghostButton =
   'inline-flex items-center justify-center rounded-button border border-(--ghost-border) px-4 py-2.5 text-sm font-semibold text-ghost-text transition-colors hover:border-(--ghost-border-hover) hover:bg-(--ghost-hover-bg)'
-
-const fieldClass =
-  'h-12 w-full rounded-field border border-input bg-field px-4 text-sm text-field-text transition-colors placeholder:text-placeholder focus:border-(--ring) focus:bg-field-focus'
 
 const INTERVAL_OPTIONS = [
   { seconds: 300, label: 'Every 5 minutes' },
@@ -237,49 +219,51 @@ export function MonitorForm({
   error?: string
 }) {
   return (
-    <form action={action} className="flex w-full max-w-md flex-col gap-5">
+    <form action={action} className="flex flex-col gap-6">
       {monitorId ? <input type="hidden" name="id" value={monitorId} /> : null}
 
       {error ? (
-        <p role="alert" className="rounded-field border border-(--status-down) px-4 py-3 text-sm text-status-down">
+        <p role="alert" className={ALERT}>
           {error}
         </p>
       ) : null}
 
-      <label className="flex flex-col gap-1.5">
-        <span className="text-sm text-muted-foreground">Name</span>
+      <FormField id="monitor-name" label="Name">
         <input
+          id="monitor-name"
           name="name"
           type="text"
           required
           maxLength={120}
           defaultValue={defaults.name}
           placeholder="Marketing site"
-          className={fieldClass}
+          className={FIELD}
         />
-      </label>
+      </FormField>
 
-      <label className="flex flex-col gap-1.5">
-        <span className="text-sm text-muted-foreground">URL</span>
+      <FormField
+        id="monitor-url"
+        label="Address"
+        hint="It starts with http or https. Talvext asks for it with a plain GET request."
+      >
         <input
+          id="monitor-url"
           name="url"
           type="url"
           required
           defaultValue={defaults.url}
           placeholder="https://example.com"
-          className={fieldClass}
+          aria-describedby="monitor-url-hint"
+          className={`${FIELD} font-mono`}
         />
-        <span className="text-xs text-quiet">
-          http or https. We check it with a simple GET request.
-        </span>
-      </label>
+      </FormField>
 
-      <label className="flex flex-col gap-1.5">
-        <span className="text-sm text-muted-foreground">Check interval</span>
+      <FormField id="monitor-interval" label="How often to check">
         <select
+          id="monitor-interval"
           name="interval"
           defaultValue={String(defaults.intervalSeconds)}
-          className={`${fieldClass} appearance-none`}
+          className={`${FIELD} sm:w-64`}
         >
           {INTERVAL_OPTIONS.map((opt) => (
             <option key={opt.seconds} value={opt.seconds}>
@@ -287,25 +271,34 @@ export function MonitorForm({
             </option>
           ))}
         </select>
-      </label>
+      </FormField>
 
       {showActive ? (
-        <label className="flex items-center gap-2.5 text-sm text-muted-foreground">
+        <div className="flex items-start gap-3">
           <input
+            id="monitor-active"
             name="active"
             type="checkbox"
             defaultChecked={defaults.active ?? true}
-            className="h-4 w-4 accent-(--primary)"
+            aria-describedby="monitor-active-hint"
+            className="mt-1 h-[18px] w-[18px] flex-none accent-(--primary)"
           />
-          Active. Uncheck to pause checks without losing history.
-        </label>
+          <div className="flex flex-col gap-1">
+            <label htmlFor="monitor-active" className={FIELD_LABEL}>
+              Active
+            </label>
+            <p id="monitor-active-hint" className="text-[14px] leading-relaxed text-muted-foreground">
+              Untick it to pause checks without losing history.
+            </p>
+          </div>
+        </div>
       ) : null}
 
-      <div className="mt-1 flex items-center gap-3">
-        <button type="submit" className={primaryButton}>
+      <div className="flex flex-wrap gap-2.5 pt-1">
+        <button type="submit" className={PILL_GO}>
           {submitLabel}
         </button>
-        <Link href={cancelHref} className={ghostButton}>
+        <Link href={cancelHref} className={PILL_QUIET}>
           Cancel
         </Link>
       </div>

@@ -1,37 +1,43 @@
-import type { InventoryItem } from '@/lib/db/types'
-import { isLowStock } from '@/lib/db/inventory'
+import Link from 'next/link'
 
-import { ghostButton, primaryButton } from '../monitors/ui'
-import { FormError, ticketFieldClass } from '../tickets/ui'
+import { StatusText } from '@/components/status-mark'
+import type { InventoryItem } from '@/lib/db/types'
+
+import {
+  ALERT,
+  FIELD,
+  FIELD_AREA,
+  FormField,
+  PILL_GO,
+  PILL_QUIET,
+  STATUS,
+} from '../_shell/glass'
+import { runningLow } from './lib'
 
 /**
  * Shared server rendered pieces for the inventory screens. No client
  * components; every form posts to a server action, and validation failures
  * round trip through query params (the monitors form idiom).
  *
- * Color rule: the stock chip uses the reserved status tokens and only them.
- * Low stock is the alarm this feature exists to surface, so it wears the
- * down red; healthy stock wears the up green. No new colors exist.
+ * Color rule: the stock mark uses the reserved status tokens and only them,
+ * each with its own shape and its words. Low stock is the alarm this feature
+ * exists to surface, so it wears the red diamond; healthy stock wears the
+ * green circle.
  */
 
-export function StockChip({
+export function StockMark({
   item,
 }: {
   item: Pick<InventoryItem, 'quantity' | 'min_stock'>
 }) {
-  const low = isLowStock(item)
+  const low = runningLow(item)
   return (
-    <span
-      className={`inline-flex items-center gap-2 text-sm font-medium ${
-        low ? 'text-status-down' : 'text-status-up'
-      }`}
-    >
-      <span
-        className={`h-2 w-2 rounded-full ${low ? 'bg-status-down' : 'bg-status-up'}`}
-        aria-hidden
-      />
-      {low ? 'Low stock' : 'In stock'}
-    </span>
+    <StatusText
+      tone={low ? 'down' : 'up'}
+      size={11}
+      label={low ? 'Low stock' : 'In stock'}
+      className={STATUS}
+    />
   )
 }
 
@@ -79,127 +85,143 @@ export function InventoryForm({
   itemId?: string
 }) {
   return (
-    <form
-      action={action}
-      className="flex w-full max-w-[640px] flex-col gap-4 rounded-button border border-border bg-card p-6"
-    >
+    <form action={action} className="flex flex-col gap-6">
       {itemId ? <input type="hidden" name="id" value={itemId} /> : null}
-      <FormError message={error} />
 
-      <label className="flex flex-col gap-1.5">
-        <span className="text-[12.5px] text-muted-foreground">Name</span>
+      {error ? (
+        <p role="alert" className={ALERT}>
+          {error}
+        </p>
+      ) : null}
+
+      <FormField id="item-name" label="Name">
         <input
+          id="item-name"
           name="name"
           defaultValue={defaults.name}
           required
           maxLength={120}
-          className={ticketFieldClass}
+          className={FIELD}
           placeholder="Toner cartridge, HP 26A"
         />
-      </label>
+      </FormField>
 
-      <div className="flex flex-col gap-4 sm:flex-row">
-        <label className="flex flex-1 flex-col gap-1.5">
-          <span className="text-[12.5px] text-muted-foreground">Item number</span>
+      <div className="flex gap-5 max-sm:flex-col">
+        <FormField
+          id="item-number"
+          label="Item number"
+          hint="Your own label. No two items share one."
+          className="flex-1"
+        >
           <input
+            id="item-number"
             name="item_number"
             defaultValue={defaults.itemNumber}
             maxLength={60}
-            className={ticketFieldClass}
+            aria-describedby="item-number-hint"
+            className={`${FIELD} font-mono`}
             placeholder="PRN-004"
           />
-          <span className="text-[11.5px] text-quiet">
-            Your own label. Unique in your organization; leave empty if unnumbered.
-          </span>
-        </label>
+        </FormField>
 
-        <label className="flex flex-1 flex-col gap-1.5">
-          <span className="text-[12.5px] text-muted-foreground">Serial number</span>
+        <FormField
+          id="item-serial"
+          label="Serial number"
+          hint="The maker's serial, if it has one."
+          className="flex-1"
+        >
           <input
+            id="item-serial"
             name="serial_number"
             defaultValue={defaults.serialNumber}
             maxLength={120}
-            className={ticketFieldClass}
+            aria-describedby="item-serial-hint"
+            className={`${FIELD} font-mono`}
             placeholder="CN12345678"
           />
-          <span className="text-[11.5px] text-quiet">
-            The vendor serial, if it has one.
-          </span>
-        </label>
+        </FormField>
       </div>
 
-      <div className="flex flex-col gap-4 sm:flex-row">
-        <label className="flex flex-1 flex-col gap-1.5">
-          <span className="text-[12.5px] text-muted-foreground">Location</span>
-          <input
-            name="location"
-            defaultValue={defaults.location}
-            maxLength={120}
-            className={ticketFieldClass}
-            placeholder="Storage room B, shelf 2"
-          />
-        </label>
+      <FormField id="item-location" label="Location">
+        <input
+          id="item-location"
+          name="location"
+          defaultValue={defaults.location}
+          maxLength={120}
+          className={FIELD}
+          placeholder="Storage room B, shelf 2"
+        />
+      </FormField>
 
-        <label className="flex w-full flex-col gap-1.5 sm:w-[120px]">
-          <span className="text-[12.5px] text-muted-foreground">Quantity</span>
+      <div className="flex gap-5 max-sm:flex-col">
+        <FormField id="item-quantity" label="Quantity" className="flex-1">
           <input
+            id="item-quantity"
             name="quantity"
             type="number"
             min={0}
             step={1}
             required
             defaultValue={defaults.quantity}
-            className={ticketFieldClass}
+            className={`${FIELD} tabular-nums`}
           />
-        </label>
+        </FormField>
 
-        <label className="flex w-full flex-col gap-1.5 sm:w-[120px]">
-          <span className="text-[12.5px] text-muted-foreground">Minimum stock</span>
+        <FormField
+          id="item-min"
+          label="Minimum stock"
+          hint="At or under this, the item counts as running low."
+          className="flex-1"
+        >
           <input
+            id="item-min"
             name="min_stock"
             type="number"
             min={0}
             step={1}
             required
             defaultValue={defaults.minStock}
-            className={ticketFieldClass}
+            aria-describedby="item-min-hint"
+            className={`${FIELD} tabular-nums`}
           />
-        </label>
+        </FormField>
       </div>
 
-      <label className="flex flex-col gap-1.5">
-        <span className="text-[12.5px] text-muted-foreground">Buy link</span>
+      <FormField
+        id="item-buy"
+        label="Buy link"
+        hint="Where to reorder. It starts with http or https. Optional."
+      >
         <input
+          id="item-buy"
           name="buy_url"
           type="url"
           defaultValue={defaults.buyUrl}
-          className={ticketFieldClass}
-          placeholder="https://store.example.com/toner-26a"
+          aria-describedby="item-buy-hint"
+          className={`${FIELD} font-mono`}
+          placeholder="https://store.example.com/toner"
         />
-        <span className="text-[11.5px] text-quiet">
-          Where to reorder. http or https, optional.
-        </span>
-      </label>
+      </FormField>
 
-      <label className="flex flex-col gap-1.5">
-        <span className="text-[12.5px] text-muted-foreground">Notes</span>
+      <FormField id="item-notes" label="Notes">
         <textarea
+          id="item-notes"
           name="notes"
           defaultValue={defaults.notes}
           rows={4}
           maxLength={2000}
-          className={`${ticketFieldClass} h-auto min-h-[96px] resize-y py-3 leading-relaxed`}
+          className={`${FIELD_AREA} resize-y`}
           placeholder="Fits the two Laserjets on the third floor."
         />
-      </label>
+      </FormField>
 
-      <div className="flex items-center gap-3">
-        <button type="submit" className={primaryButton}>
+      <div className="flex flex-wrap gap-2.5 pt-1">
+        <button type="submit" className={PILL_GO}>
           {submitLabel}
         </button>
-        <a href={cancelHref} className={ghostButton}>
+        <Link href={cancelHref} className={PILL_QUIET}>
           Cancel
-        </a>
+        </Link>
       </div>
     </form>
   )

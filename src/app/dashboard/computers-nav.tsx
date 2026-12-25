@@ -38,3 +38,16 @@ export function ComputersNav() {
     </nav>
   )
 }
+
+/**
+ * The strip as the glass pages place it: centered, above the headline. Every
+ * Computers page renders this one, so the strip stays where it is when an
+ * admin moves between the tabs.
+ */
+export function ComputersTabs() {
+  return (
+    <div className="flex justify-center pt-7 [&>nav]:mb-0">
+      <ComputersNav />
+    </div>
+  )
+}

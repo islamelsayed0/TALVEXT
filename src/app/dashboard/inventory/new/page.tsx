@@ -1,7 +1,7 @@
 import { requireAdmin } from '@/lib/auth/org-viewer'
 
 import { createInventoryItemAction } from '../actions'
-import { InventoryForm } from '../ui'
+import { InventoryFormScreen } from '../screens'
 
 export const metadata = { title: 'Add inventory item — Talvext' }
 
@@ -22,29 +22,23 @@ export default async function NewInventoryItemPage({
     typeof v === 'string' ? v : ''
 
   return (
-    <main id="main-content" className="flex flex-1 flex-col gap-6 p-8">
-      <div>
-        <h1 className="text-title text-foreground">Add item</h1>
-        <p className="mt-1.5 text-sm text-muted-foreground">
-          Anything physical your team looks after: machines, spares, consumables.
-        </p>
-      </div>
-      <InventoryForm
-        action={createInventoryItemAction}
-        submitLabel="Add item"
-        cancelHref="/dashboard/inventory"
-        error={asString(sp.error) || undefined}
-        defaults={{
-          name: asString(sp.name),
-          itemNumber: asString(sp.item_number),
-          serialNumber: asString(sp.serial_number),
-          location: asString(sp.location),
-          quantity: asString(sp.quantity) || '0',
-          minStock: asString(sp.min_stock) || '0',
-          buyUrl: asString(sp.buy_url),
-          notes: asString(sp.notes),
-        }}
-      />
-    </main>
+    <InventoryFormScreen
+      title="Add an item"
+      subtitle="Anything physical your team looks after: machines, spares, consumables."
+      action={createInventoryItemAction}
+      submitLabel="Add item"
+      cancelHref="/dashboard/inventory"
+      error={asString(sp.error) || undefined}
+      defaults={{
+        name: asString(sp.name),
+        itemNumber: asString(sp.item_number),
+        serialNumber: asString(sp.serial_number),
+        location: asString(sp.location),
+        quantity: asString(sp.quantity) || '0',
+        minStock: asString(sp.min_stock) || '0',
+        buyUrl: asString(sp.buy_url),
+        notes: asString(sp.notes),
+      }}
+    />
   )
 }

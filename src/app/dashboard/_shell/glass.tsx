@@ -245,3 +245,51 @@ export function Fact({ name, children }: { name: string; children: React.ReactNo
     </div>
   )
 }
+
+/**
+ * One of a small set of views or filters (a tab, a filter, a subscription),
+ * drawn the way the Computers tab strip draws its tabs. The current one also
+ * gets aria-current from its caller, so the choice is not carried by the
+ * fill alone.
+ */
+export function choiceClass(active: boolean): string {
+  return `rounded-full border px-3.5 py-1.5 text-[13px] font-medium transition-colors duration-150 ${
+    active
+      ? 'border-(--toggle-border) bg-(--ghost-hover-bg) text-foreground'
+      : 'border-transparent text-muted-foreground hover:bg-(--ghost-hover-bg) hover:text-foreground'
+  }`
+}
+
+/**
+ * A labelled form field for a server rendered form: the label, the control,
+ * and an optional hint. The caller gives the control the same `id`, and
+ * `aria-describedby={`${id}-hint`}` when there is a hint, so the hint is read
+ * with the field and is not part of its name.
+ */
+export function FormField({
+  id,
+  label,
+  hint,
+  className = '',
+  children,
+}: {
+  id: string
+  label: string
+  hint?: string
+  className?: string
+  children: React.ReactNode
+}) {
+  return (
+    <div className={`flex min-w-0 flex-col gap-2 ${className}`}>
+      <label htmlFor={id} className={FIELD_LABEL}>
+        {label}
+      </label>
+      {children}
+      {hint ? (
+        <p id={`${id}-hint`} className={FIELD_HINT}>
+          {hint}
+        </p>
+      ) : null}
+    </div>
+  )
+}
