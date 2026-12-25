@@ -210,9 +210,23 @@ describe('pullAwsDailyCostEntries', () => {
     const fetchMock = stubPages([
       { ResultsByTime: [bucket('2026-12-15', [group('A', '1')])], NextPageToken: 'again' },
     ])
-    const entries = await pullAwsDailyCostEntries(args)
+    // An unfinished answer is refused whole: a total built from part of it
+    // would be too low and would look exactly like a real one.
+    await expect(pullAwsDailyCostEntries(args)).rejects.toThrow(
+      /more cost data than Talvext reads in one pull/,
+    )
     expect(fetchMock).toHaveBeenCalledTimes(AWS_MAX_COST_PAGES)
+  })
+
+  it('accepts an answer that ends exactly on the last allowed page', async () => {
+    const pages = Array.from({ length: AWS_MAX_COST_PAGES }, (_, i) => ({
+      ResultsByTime: [bucket('2026-12-15', [group(`S${i}`, '1')])],
+      ...(i < AWS_MAX_COST_PAGES - 1 ? { NextPageToken: `page-${i + 2}` } : {}),
+    }))
+    const fetchMock = stubPages(pages)
+    const entries = await pullAwsDailyCostEntries(args)
     expect(entries).toHaveLength(AWS_MAX_COST_PAGES)
+    expect(fetchMock).toHaveBeenCalledTimes(AWS_MAX_COST_PAGES)
   })
 
   it('builds a refusal from the status alone, with no credential in it', async () => {

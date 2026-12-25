@@ -274,7 +274,7 @@ Rendered from the real components with sample data. The account ids, the issuer,
 | No password way for AWS | A key that does not exist cannot leak and never needs rotating | AWS cannot be connected where the deployment cannot issue an identity token, which includes local development |
 | The audience names the organization | With one app and many customers, it is the only check that tells customers apart | Depends on AWS accepting a custom audience as a client id, which is documented and not yet proven here against a live account |
 | One request per account per day | AWS charges the customer about one cent for each request | Numbers are up to a day old |
-| At most five pages per pull | Each page is a billed request, so the bound is a spending limit | A very large account could have its newest days cut off. The pull does not yet say so when it stops at the bound |
+| At most five pages per pull | Each page is a billed request, so the bound is a spending limit | A very large account gets no numbers at all: an answer that is still unfinished at the bound is refused whole, and the page shows the numbers as stale. A wrong low total is never shown |
 | The newest day is yesterday | Whether AWS accepts a range that ends in the future could not be confirmed, so the request never contains one | The day in progress is not shown, where Azure shows it |
 | Connecting does not ask for costs | Proving the role with the token exchange is free | A role with the trust right and the permission wrong is only found at the first pull |
 | A signer written by hand | Two requests do not justify a large dependency, and the Azure client is written by hand too | The signer is ours to keep correct. It is pinned to the published example |
@@ -328,7 +328,7 @@ The skipped test is the live Azure test, which only runs when real credentials a
 | Connect one real AWS account and run one pull | Verify | Not started. Needs a deployed build, an account with Cost Explorer on, and the commands run by someone who manages it |
 | Confirm the two details taken from memory | Verify | Not started. Covered by the first item |
 | Apply migration 030 to the hosted database before merging | Prevent | Not started |
-| Say so on the page when a pull stopped at the page bound | Fix | Not started |
+| Tell the admin in plain words when an account is too large for one pull, and raise the bound for it | Fix | Not started. Today the pull fails closed and the page shows stale numbers |
 | An account that already has an identity provider for the same issuer | Fix | Not started. The first command fails there. The provider needs the new audience added instead |
 | Check the names of the two CI checks against branch protection | Prevent | Not started. The job is now a matrix, so each check carries its module's name |
 | Savings suggestions for AWS | Feature | Not planned. Azure Advisor has no counterpart wired in here |

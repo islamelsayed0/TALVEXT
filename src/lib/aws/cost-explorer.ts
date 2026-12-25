@@ -49,6 +49,11 @@ function costErrorMessage(status: number): string {
  * Daily unblended cost by service over [start, endExclusive). Follows the
  * answer's NextPageToken for a large account, bounded at AWS_MAX_COST_PAGES;
  * that is pagination of one answer, not a retry.
+ *
+ * An answer that is still unfinished at the bound is refused whole. A cost
+ * total built from part of the answer would be too low and would look
+ * exactly like a real one, so the pull fails and the page says the numbers
+ * are stale instead.
  */
 export async function pullAwsDailyCostEntries(args: {
   credentials: AwsTemporaryCredentials
@@ -83,7 +88,10 @@ export async function pullAwsDailyCostEntries(args: {
     const parsed = parseCostAndUsagePage(await res.json())
     entries.push(...parsed.entries)
     token = parsed.nextPageToken
-    if (token === null) break
+    if (token === null) return entries
   }
-  return entries
+  throw new AwsApiError(
+    `AWS returned more cost data than Talvext reads in one pull (${AWS_MAX_COST_PAGES} pages).`,
+    200,
+  )
 }

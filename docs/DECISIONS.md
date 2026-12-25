@@ -44,7 +44,10 @@ organization's audience, and that company's role refuses it.
 Cost Explorer bills the customer's account one cent for each API request.
 The sweep pulls each account once per UTC day, stamps the attempt whether
 it worked or not, and never retries inside a day. A long answer is followed
-for at most five pages, since every page is a billed request. The connect
+for at most five pages, since every page is a billed request. An answer
+still unfinished at that bound is refused whole and the pull is marked
+failed: a total built from part of an answer would be too low and would
+look like a real one. The connect
 step proves the role with the token exchange alone, which costs nothing,
 and makes no cost request. The connect page states the charge in plain
 words: about one cent each time, about thirty cents a month for an account.
