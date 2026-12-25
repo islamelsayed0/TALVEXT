@@ -6,6 +6,104 @@ future work; do not log routine implementation details.
 
 ---
 
+## 2026-12-25 — The home is one dashboard again, and the admin menu lists every section in plain words
+
+**Supersedes.** This replaces three rulings in the 2026-12-24 entry "The
+redesign starts: Today replaces the Overview, and the admin menu becomes four
+doors": that Today is the admin home, that Today wears the landing page's
+look, and that the admin menu is four doors. It also replaces the ruling in
+the 2026-12-24 cloud costs entry that cloud costs is a tab under Computers
+and has no place on the home page. Everything else in both entries stands,
+including Billing as a Settings tab and the staff home as one screen with one
+action.
+
+**Why.** The owner used the build and found Today confusing. One pane per
+thing with a headline above it did not say how much was wrong or where to go
+next, and four doors hid the sections an IT person looks for by name. The
+landing page's cable video behind signed in screens was distracting on a
+page that is read many times a day. The owner approved a plainer sketch
+modeled on the list pages of the products this one sits beside (Jira,
+Zendesk, Better Stack): small type, one real table, counts in one thin
+strip.
+
+**Decided: `/dashboard` is one dashboard.** A greeting on the organization's
+clock, one sentence that says what is wrong, and when monitoring last ran.
+Under it a strip of linked counts: systems down out of how many are watched,
+open outages with how many recovered today, tickets waiting with how many
+are in progress, and items running low out of how many are stocked. Each
+count is the same number the page it links to shows. Then one table, "Needs
+your attention", with the columns Status, What, Type, From and Since, and
+three filters (All, Systems, Requests) that are plain links carrying
+`?show=`, rendered on the server. A ticket raised for an outage that is
+still open still folds into that outage's row, so the table can list fewer
+rows than the strip counts. Below the table sit the items that are running
+low. The pane per thing, the display size headline and the "recovered
+today" pane are gone; the code lives in `src/app/dashboard/_home/`, logic in
+`lib.ts` and markup in `ui.tsx`.
+
+**Decided: status is still a shape and a word.** Every row's status goes
+through `StatusText`, so the table follows accessibility rule 9 with no new
+vocabulary: a diamond for down, a ring for waiting.
+
+**Decided: cloud costs show on the dashboard only when a cloud is
+connected.** With an Azure subscription or an AWS account connected, the
+strip gains a fifth count, this month's spend against the budget, and a
+table lists each account with what it has cost so far and its budget. With
+nothing connected neither appears, and the page says nothing about cloud
+costs at all. Totals are only added up within one currency, a budget total
+appears only when every account has a budget, and an account that has not
+reported this month reads "Nothing yet" and never as zero.
+
+**Decided: the admin menu is eight items, named in plain words.** Dashboard,
+Systems, Outages, Tickets, Documents, Inventory, Cloud costs, Help. Settings
+keeps its own row at the foot of the menu. Systems is the Monitors page and
+Outages is the Incidents page; both pages now carry the menu's name in their
+title and heading. No route moved. Each item lights on its own route and the
+pages under it, so the `also` list in nav-items.ts is gone, and so is the
+Computers tab strip that joined Monitors, Inventory and Cloud costs. A small
+count sits beside Systems, Outages, Tickets and Inventory when there is
+something to do, with words for a screen reader ("2 down"). The layout reads
+the four counts for admins only, in parallel, through `src/lib/db/`. The
+member menu is unchanged.
+
+**Decided: signed in screens sit on the plain background.** The cable video
+and its veil are removed from every dashboard screen and the component is
+deleted. The staff home and the cloud costs screens keep their glass panes,
+now over the plain page color, until each is redesigned in turn. The landing
+page keeps its video.
+
+**Kept: the stale sweep rule.** When monitoring has not run recently, the
+sentence says the numbers are stale and never that nothing is down, whatever
+the lists say. A system that failed one check with no outage open yet is
+named in the sentence as being checked again. An organization with no systems
+is told none are being watched yet, not that all is well.
+tests/dashboard-home.test.ts pins all three.
+
+**Not built yet, on purpose.** The approved sketch also shows a search box, a
+"Who has it" column on the attention table, and a "Who has what" board that
+lists each IT person beside the work they hold. None of the three is built.
+The board and the column need a ticket to have an owner, which the schema
+does not record yet, and search needs its own design. Nothing on the page
+stands in for them.
+
+**Affects.** A new admin section is a new entry in `ADMIN_NAV` with its own
+route, and an icon in nav-icons.tsx. tests/dashboard-nav.test.ts pins the
+eight labels, their order and what each one lights. A new count beside a
+menu item needs a function in `src/lib/db/` and a label in `navCount`.
+README.md and docs/DEMO.md were written before the redesign and still describe
+the Overview screen and the Monitors and Incidents menu names.
+
+**Open.** Three choices were made while building and wait for the owner. The
+count beside Tickets is tickets nobody has picked up, to agree with the
+Tickets page, where the sketch showed waiting and in progress together. "New
+ticket" on the dashboard opens the create ticket form directly. And cloud
+costs appear for any organization with a connection, without checking the
+plan again. The two browser scripts that walk the menu
+(tests/e2e/dashboard-sidebar.spec.mjs, tests/e2e/inventory.spec.mjs) were
+updated to the new labels and have not been run.
+
+---
+
 ## 2026-12-25 — AWS costs on the cloud costs page, connected with no stored secret
 
 **Decided.** Talvext now reads what an AWS account costs and shows it on
