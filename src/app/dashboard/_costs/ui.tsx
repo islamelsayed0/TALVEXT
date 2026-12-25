@@ -23,6 +23,7 @@ import { disconnectAzureAction, saveAzureBudgetAction } from '../costs/actions'
 import { DailyChart, ServiceRows } from './chart'
 import { ConnectForm } from './connect-form'
 import {
+  budgetAlertSentence,
   budgetState,
   costsHero,
   dayLabel,
@@ -48,6 +49,7 @@ import {
 
 const BILLING = '/dashboard/settings/billing'
 const CONNECT = '/dashboard/costs/connect'
+const NOTIFICATIONS = '/dashboard/settings/notifications'
 
 export type CostsConnection = {
   id: string
@@ -74,10 +76,13 @@ function BudgetPane({
   connection,
   subKey,
   summary,
+  canReach,
 }: {
   connection: CostsConnection
   subKey: string
   summary: CostSummary | null
+  /** Whether a budget alert has anywhere to go. */
+  canReach: boolean
 }) {
   const currency = summary?.currency ?? null
   // Compared only once Azure has reported a day of this month. Before that
@@ -115,6 +120,18 @@ function BudgetPane({
               : 'A budget is set. This page compares it once Azure has reported a cost for the month.'}
           </p>
         )}
+        <p className={`${QUIET} mt-3`}>
+          {budgetAlertSentence(canReach)}
+          {canReach ? null : (
+            <>
+              {' '}
+              <Link href={NOTIFICATIONS} className={`text-foreground ${ROW_LINK}`}>
+                Set one in Notifications
+              </Link>
+              .
+            </>
+          )}
+        </p>
       </div>
       <form action={saveAzureBudgetAction} className="mt-6 flex flex-col gap-2">
         <input type="hidden" name="id" value={connection.id} />
@@ -219,6 +236,8 @@ export function CostsScreen({
   connection,
   connectedBy,
   summary,
+  unusualDay,
+  alertsCanReach,
   flash,
   error,
   nowMs,
@@ -233,6 +252,10 @@ export function CostsScreen({
   connectedBy: string | null
   /** The selected subscription's month, or null when nothing is selected. */
   summary: CostSummary | null
+  /** A recent day that cost far more than a typical one, in words. */
+  unusualDay: string | null
+  /** Whether an alert has anywhere to go (an email or a Discord webhook). */
+  alertsCanReach: boolean
   flash: CostsFlash
   error: string | null
   nowMs: number
@@ -327,6 +350,11 @@ export function CostsScreen({
             the numbers from before.
           </Notice>
         ) : null}
+        {entitled && hasMonth && unusualDay ? (
+          <Notice tone="pending" label="Unusual day">
+            {unusualDay}
+          </Notice>
+        ) : null}
         {entitled && hasNumbers && !connection && selected ? (
           <Notice tone="paused" label="Disconnected">
             {selected.label} is not connected.{' '}
@@ -393,7 +421,12 @@ export function CostsScreen({
         {connection && selected ? (
           <div className="grid gap-[18px] md:grid-cols-2">
             {entitled ? (
-              <BudgetPane connection={connection} subKey={selected.key} summary={summary} />
+              <BudgetPane
+                connection={connection}
+                subKey={selected.key}
+                summary={summary}
+                canReach={alertsCanReach}
+              />
             ) : null}
             <ConnectionPane
               connection={connection}

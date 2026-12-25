@@ -140,10 +140,12 @@ export type Database = {
       }
       azure_connections: {
         Row: {
+          anomaly_alerted_for_day: string | null
           budget_alerted_for_month: string | null
           client_id: string
           created_at: string
           created_by: string
+          credential_alerted_threshold: string | null
           credential_expires_at: string | null
           encrypted_secret: string
           id: string
@@ -157,10 +159,12 @@ export type Database = {
           updated_at: string
         }
         Insert: {
+          anomaly_alerted_for_day?: string | null
           budget_alerted_for_month?: string | null
           client_id: string
           created_at?: string
           created_by: string
+          credential_alerted_threshold?: string | null
           credential_expires_at?: string | null
           encrypted_secret: string
           id?: string
@@ -174,10 +178,12 @@ export type Database = {
           updated_at?: string
         }
         Update: {
+          anomaly_alerted_for_day?: string | null
           budget_alerted_for_month?: string | null
           client_id?: string
           created_at?: string
           created_by?: string
+          credential_alerted_threshold?: string | null
           credential_expires_at?: string | null
           encrypted_secret?: string
           id?: string

@@ -1,5 +1,16 @@
 import type { StatusTone } from '@/components/status-mark'
 import { AZURE_STALE_AFTER_MS, azurePullAgeMs } from '@/lib/azure/costs'
+import { findCostAnomaly } from '@/lib/azure/alerts'
+import {
+  dayLabel,
+  describeAnomaly,
+  formatMoney,
+  subscriptionLabel,
+} from '@/lib/azure/format'
+
+// The emails say the same days and amounts as this screen, so the wording of
+// a day, an amount and a subscription lives in one place they both import.
+export { dayLabel, formatMoney, subscriptionLabel }
 
 /**
  * The cloud costs screen, as pure logic: which month it is, what the rows
@@ -30,7 +41,6 @@ const MONTHS = [
   'November',
   'December',
 ]
-const SHORT_MONTHS = MONTHS.map((m) => m.slice(0, 3))
 
 /** 'YYYY-MM-DD' for an instant, on the office's own calendar. */
 export function localDay(ms: number, timeZone: string): string {
@@ -43,11 +53,6 @@ export function localDay(ms: number, timeZone: string): string {
   }).format(new Date(ms))
 }
 
-/** "Dec 14" from '2026-12-14'. A day bucket has no timezone to convert. */
-export function dayLabel(day: string): string {
-  const [, m, d] = day.split('-').map(Number)
-  return `${SHORT_MONTHS[m - 1]} ${d}`
-}
 
 function monthName(monthKey: string): string {
   return MONTHS[Number(monthKey.slice(5, 7)) - 1]
@@ -89,11 +94,6 @@ export function whenLabel(iso: string, nowMs: number, timeZone: string): string 
   return `on ${dayLabel(day)}`
 }
 
-/** What a subscription is called on screen and in a link. The whole id is
- * shown once, in the connection pane; everywhere else its last four do. */
-export function subscriptionLabel(subscriptionId: string): string {
-  return `Subscription ending ${subscriptionId.slice(-4)}`
-}
 
 /** A short handle for the address bar, so the whole id never sits in a URL. */
 export function subscriptionKey(subscriptionId: string): string {
@@ -142,28 +142,6 @@ export function costsWindowStart(nowMs: number, timeZone: string): string {
   return `${previousMonthKey(localDay(nowMs, timeZone).slice(0, 7))}-01`
 }
 
-/**
- * Money in the subscription's own currency. `whole` drops the cents, for the
- * headline once the amount is big enough that cents are noise. An unknown
- * currency code is shown as it came, after the number, instead of throwing.
- */
-export function formatMoney(
-  amount: number,
-  currency: string,
-  opts: { whole?: boolean } = {},
-): string {
-  const digits = opts.whole ? 0 : 2
-  try {
-    return new Intl.NumberFormat('en-US', {
-      style: 'currency',
-      currency,
-      minimumFractionDigits: digits,
-      maximumFractionDigits: digits,
-    }).format(amount)
-  } catch {
-    return `${amount.toFixed(digits)} ${currency}`
-  }
-}
 
 export const SERVICES_SHOWN = 6
 export const OTHER_SERVICES = 'Everything else'
@@ -661,4 +639,42 @@ export function defaultExpiry(nowMs: number): string {
   const d = new Date(nowMs)
   d.setUTCFullYear(d.getUTCFullYear() + 1)
   return d.toISOString().slice(0, 10)
+}
+
+/**
+ * Whether an alert has anywhere to go: a notification email or a Discord
+ * webhook in the org's settings. The sweep sends to exactly these.
+ */
+export function alertsCanReach(
+  settings: { notification_email: string | null; discord_webhook: string | null } | null,
+): boolean {
+  if (!settings) return false
+  return (
+    (settings.notification_email ?? '').trim() !== '' ||
+    (settings.discord_webhook ?? '').trim() !== ''
+  )
+}
+
+/** What the budget pane promises about being told, and it promises only
+ * what the sweep does. */
+export function budgetAlertSentence(canReach: boolean): string {
+  return canReach
+    ? 'One alert goes out the day a month passes the budget.'
+    : 'Nobody is alerted when a month passes the budget, because no alert address is set.'
+}
+
+/**
+ * A recent day that cost far more than a typical one, in the page's words,
+ * or null. The same rule and the same sentence as the alert email, so the
+ * page never shows an unusual day the email would not have called one.
+ */
+export function unusualDaySentence(rows: DailyCostRow[], nowMs: number): string | null {
+  const anomaly = findCostAnomaly({
+    rows,
+    today: new Date(nowMs).toISOString().slice(0, 10),
+    after: null,
+  })
+  if (!anomaly) return null
+  const { lead, why } = describeAnomaly(anomaly)
+  return why ? `${lead} ${why}` : lead
 }

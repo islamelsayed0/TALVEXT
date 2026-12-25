@@ -76,6 +76,9 @@ export type LogEvent =
   | 'cron.azure.list_failed'
   | 'cron.azure.stamp_failed'
   | 'azure.pull.failed'
+  // The alerts that follow a pull (budget, password expiry, unusual day).
+  // The name only; never an amount, an address or an identifier.
+  | 'cron.azure.alerts_failed'
   // Document suggestions on the ticket form. The name only; never a draft,
   // a term, or a result.
   | 'help.suggestions.failed'
@@ -90,6 +93,9 @@ export type LogEvent =
   | 'notifications.dispatch.cert_email_failed'
   | 'notifications.dispatch.cert_discord_failed'
   | 'notifications.dispatch.cert_discord_rejected'
+  | 'notifications.dispatch.cost_email_failed'
+  | 'notifications.dispatch.cost_discord_failed'
+  | 'notifications.dispatch.cost_discord_rejected'
   // The operator error sink itself.
   | 'ops.report.not_configured'
 

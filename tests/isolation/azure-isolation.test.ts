@@ -218,6 +218,9 @@ describe('sweep owned ledgers hold no authenticated write grant', () => {
     ['last_pull_status', { last_pull_status: 'ok' }],
     ['last_success_at', { last_success_at: new Date().toISOString() }],
     ['budget_alerted_for_month', { budget_alerted_for_month: '2026-08-01' }],
+    // Migration 027: the two ledgers added for expiry and unusual day alerts.
+    ['credential_alerted_threshold', { credential_alerted_threshold: null }],
+    ['anomaly_alerted_for_day', { anomaly_alerted_for_day: null }],
   ])('an admin updating %s is refused at the column grant', async (_column, patch) => {
     const { error } = await asUser(seed.adminA, seed.orgA.clerk_org_id, 'legacy')
       .from('azure_connections')
@@ -255,6 +258,107 @@ describe('sweep owned ledgers hold no authenticated write grant', () => {
       .select('total_cost')
       .eq('org_id', orgAId)
     expect(data).toEqual([{ total_cost: 12.34 }])
+  })
+})
+
+// Migration 027. Org B's connection is used throughout, so the audit counts
+// the other cases assert for org A are not disturbed.
+describe('alert ledgers: readable, sweep written, and cleared when their subject changes', () => {
+  const asAdminB = () => asUser(seed.adminB, seed.orgB.clerk_org_id, 'v2')
+  const LEDGERS =
+    'budget_alerted_for_month, credential_alerted_threshold, anomaly_alerted_for_day'
+
+  async function connectionB() {
+    const { data, error } = await service
+      .from('azure_connections')
+      .select(`id, ${LEDGERS}`)
+      .eq('org_id', orgBId)
+      .single()
+    if (error || !data) throw new Error(`Reading org B connection failed: ${error?.message}`)
+    return data
+  }
+
+  async function stampAll() {
+    const { id } = await connectionB()
+    const { error } = await service
+      .from('azure_connections')
+      .update({
+        budget_alerted_for_month: '2026-12-01',
+        credential_alerted_threshold: '14d',
+        anomaly_alerted_for_day: '2026-12-10',
+      })
+      .eq('id', id)
+    if (error) throw new Error(`Stamping the ledgers failed: ${error.message}`)
+    return id
+  }
+
+  it('the sweep can stamp every ledger, and the stamp stays', async () => {
+    await stampAll()
+    expect(await connectionB()).toMatchObject({
+      budget_alerted_for_month: '2026-12-01',
+      credential_alerted_threshold: '14d',
+      anomaly_alerted_for_day: '2026-12-10',
+    })
+  })
+
+  it('an admin can read the ledgers of their own connection', async () => {
+    await stampAll()
+    const { data, error } = await asAdminB().from('azure_connections').select(LEDGERS)
+    expect(error).toBeNull()
+    expect(data).toEqual([
+      {
+        budget_alerted_for_month: '2026-12-01',
+        credential_alerted_threshold: '14d',
+        anomaly_alerted_for_day: '2026-12-10',
+      },
+    ])
+  })
+
+  it('a made up threshold is refused by the table itself', async () => {
+    const id = await stampAll()
+    const { error } = await service
+      .from('azure_connections')
+      .update({ credential_alerted_threshold: '30d' })
+      .eq('id', id)
+    expect(error).not.toBeNull()
+  })
+
+  it('changing the budget clears the budget ledger and nothing else', async () => {
+    const id = await stampAll()
+    const { error } = await asAdminB()
+      .from('azure_connections')
+      .update({ monthly_budget: 900 })
+      .eq('id', id)
+    expect(error).toBeNull()
+    expect(await connectionB()).toMatchObject({
+      budget_alerted_for_month: null,
+      credential_alerted_threshold: '14d',
+      anomaly_alerted_for_day: '2026-12-10',
+    })
+  })
+
+  it('saving the same budget again clears nothing', async () => {
+    const id = await stampAll()
+    const { error } = await asAdminB()
+      .from('azure_connections')
+      .update({ monthly_budget: 900 })
+      .eq('id', id)
+    expect(error).toBeNull()
+    expect((await connectionB()).budget_alerted_for_month).toBe('2026-12-01')
+  })
+
+  it('a new password expiry clears the expiry ledger and nothing else', async () => {
+    const id = await stampAll()
+    const { error } = await asAdminB()
+      .from('azure_connections')
+      .update({ credential_expires_at: '2028-01-15T00:00:00.000Z' })
+      .eq('id', id)
+    expect(error).toBeNull()
+    expect(await connectionB()).toMatchObject({
+      budget_alerted_for_month: '2026-12-01',
+      credential_alerted_threshold: null,
+      anomaly_alerted_for_day: '2026-12-10',
+    })
   })
 })
 

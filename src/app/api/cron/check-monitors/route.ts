@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server'
 
+import { costsWindowStart } from '@/app/dashboard/_costs/lib'
 import { acquireAzureToken, pullDailyCostEntries } from '@/lib/azure/cost-client'
 import { azurePullDue, azurePullRange, rollupDailyCosts } from '@/lib/azure/costs'
 import { readConnectionSecret } from '@/lib/azure/credential-vault'
@@ -38,12 +39,15 @@ import {
 import {
   needsCatchUp,
   notifyCertExpiry,
+  notifyCostAlert,
   notifyIncidentEvent,
   suppressedAt,
   type IncidentNotifyEvent,
   type NotifyChannelSettings,
 } from '@/lib/notifications/dispatch'
 import { sendAlertEmailResult } from '@/lib/notifications/email'
+
+import { evaluateAzureAlerts } from './azure-alerts'
 
 /**
  * The cron sweep (architecture ruling for Phase 1 Task 1). An external
@@ -781,12 +785,15 @@ async function stampDigestSent(db: Db, orgId: string, today: string): Promise<vo
 async function runAzureCostPulls(
   db: Db,
   nowMs: number,
-): Promise<{ due: number; pulled: number; failed: number }> {
-  const counts = { due: 0, pulled: 0, failed: 0 }
+  baseUrl: string,
+): Promise<{ due: number; pulled: number; failed: number; alerts: number }> {
+  const counts = { due: 0, pulled: 0, failed: 0, alerts: 0 }
 
   const { data: rows, error } = await db
     .from('azure_connections')
-    .select('id, org_id, subscription_id, tenant_id, client_id, last_pull_at')
+    .select(
+      'id, org_id, subscription_id, tenant_id, client_id, last_pull_at, credential_expires_at, credential_alerted_threshold, monthly_budget, budget_alerted_for_month, anomaly_alerted_for_day',
+    )
   if (error) {
     logError('cron.azure.list_failed', 'failed', { error: error.message })
     return counts
@@ -807,10 +814,47 @@ async function runAzureCostPulls(
     (row) => resolveEntitlements(billingByOrg.get(row.org_id)).cloudCosts,
   )
 
+  // Where an alert would go and which month it is for each org, read once
+  // for the batch (the monitor sweep's construction). A failed read only
+  // silences this run's alerts: nothing is stamped, so they go out tomorrow.
+  const settingsByOrg = new Map<string, NotifyChannelSettings>()
+  const zoneByOrg = new Map<string, string>()
+  if (entitled.length > 0) {
+    const orgIds = [...new Set(entitled.map((row) => row.org_id))]
+    const [settingsRes, orgsRes] = await Promise.all([
+      db
+        .from('org_notification_settings')
+        .select(
+          'org_id, notification_email, discord_webhook, email_on_open, email_on_resolve, alert_cooldown_minutes',
+        )
+        .in('org_id', orgIds),
+      db.from('organizations').select('id, timezone').in('id', orgIds),
+    ])
+    if (settingsRes.error) {
+      logError('cron.azure.alerts_failed', 'failed', { error: settingsRes.error.message })
+    } else {
+      for (const row of settingsRes.data) {
+        settingsByOrg.set(row.org_id, {
+          notificationEmail: row.notification_email,
+          discordWebhook: row.discord_webhook,
+          emailOnOpen: row.email_on_open,
+          emailOnResolve: row.email_on_resolve,
+          alertCooldownMinutes: row.alert_cooldown_minutes,
+        })
+      }
+    }
+    if (orgsRes.error) {
+      logError('cron.azure.alerts_failed', 'failed', { error: orgsRes.error.message })
+    } else {
+      for (const org of orgsRes.data) zoneByOrg.set(org.id, org.timezone ?? DEFAULT_TIMEZONE)
+    }
+  }
+
   const range = azurePullRange(nowMs)
   for (const connection of entitled) {
     counts.due++
     const attemptedAt = new Date().toISOString()
+    let pulled = false
     try {
       const secret = await readConnectionSecret(connection.id)
       // Disconnected between the list and the pull: nothing to do, and
@@ -846,6 +890,7 @@ async function runAzureCostPulls(
         last_success_at: attemptedAt,
       })
       counts.pulled++
+      pulled = true
     } catch (err) {
       // Swallowed on purpose: one connection's refusal affects no other
       // connection and never the sweep. Name only, never a tenant or
@@ -856,6 +901,39 @@ async function runAzureCostPulls(
         last_pull_at: attemptedAt,
         last_pull_status: 'failed',
       })
+    }
+
+    // The alerts, after the pull and whatever it did. The expiry warning is
+    // judged even when the pull failed: an expired password is the likeliest
+    // reason it failed, and that is exactly when the admin needs to hear it.
+    const settings = settingsByOrg.get(connection.org_id)
+    if (settings) {
+      const timeZone = zoneByOrg.get(connection.org_id) ?? DEFAULT_TIMEZONE
+      counts.alerts += await evaluateAzureAlerts(
+        connection,
+        { nowMs, pulled, timeZone, costsUrl: `${baseUrl}/dashboard/costs` },
+        {
+          readCostRows: async () => {
+            const { data, error } = await db
+              .from('azure_daily_costs')
+              .select('day, total_cost, currency, by_service')
+              .eq('org_id', connection.org_id)
+              .eq('subscription_id', connection.subscription_id)
+              .gte('day', costsWindowStart(nowMs, timeZone))
+              .order('day', { ascending: true })
+            if (error) throw new Error(error.message)
+            return data
+          },
+          notify: (message, gate) => notifyCostAlert(settings, message, gate),
+          stamp: async (columns) => {
+            const { error } = await db
+              .from('azure_connections')
+              .update(columns)
+              .eq('id', connection.id)
+            if (error) logError('cron.azure.stamp_failed', 'failed', { error: error.message })
+          },
+        },
+      )
     }
   }
   return counts
@@ -1212,7 +1290,7 @@ async function runSweep(request: Request) {
   // The daily Azure cost pull (BRD F23). Same posture as the digest: rides
   // the sweep, cannot fail it, and a tenant's refused credential is that
   // org's staleness banner, never the operator's page.
-  const azure = await runAzureCostPulls(db, now)
+  const azure = await runAzureCostPulls(db, now, requestBaseUrl(request))
 
   if (failures.length > 0) {
     // Reported to the operator channel: this is the platform failing, not one
@@ -1247,6 +1325,7 @@ async function runSweep(request: Request) {
     azure_due: azure.due,
     azure_pulled: azure.pulled,
     azure_failed: azure.failed,
+    azure_alerts: azure.alerts,
   })
 
   return NextResponse.json({

@@ -6,6 +6,72 @@ future work; do not log routine implementation details.
 
 ---
 
+## 2026-12-25 — Cloud costs learns to speak up: budget, password expiry and unusual day alerts
+
+**Decided.** The daily Azure pull now ends with three checks, each of which
+can send one alert to the org's notification email and Discord webhook:
+
+- **Budget.** The first day the month to date reaches the budget. One per
+  month per subscription, the ruling migration 026 already recorded.
+- **Password expiry.** At fourteen days, at three days, and once it is gone:
+  the certificate bands (migration 020), which 026's own column comment
+  promised and never had a ledger for.
+- **Unusual day.** A finished day that cost far more than a typical one.
+
+Migration 027 adds the two missing ledgers and one trigger. The rules are
+pure functions in `src/lib/azure/alerts.ts`; the step that reads, sends and
+stamps is `src/app/api/cron/check-monitors/azure-alerts.ts`, handed its
+three side effects so the order can be tested without a database.
+
+**Decided: what "unusual" means, in terms an admin can check.** A day is
+compared with the median of the two weeks before it, and all three must
+hold: at least one and a half times that median, at least 5 more in the
+subscription's currency, and beyond the subscription's own normal swing
+(median plus three scaled median absolute deviations). The median, so one
+earlier spike does not raise the bar for the next. Today is never judged,
+it is still filling in. The last three finished days are, because Azure
+restates recent days. Azure's own anomaly detection was looked at and not
+used: it has no API to list anomalies, only an email rule that needs a
+write role, and Talvext holds a read role on purpose.
+
+**Decided: the email and the page cannot disagree.** The month to date in
+the budget email comes from `summarizeCosts`, the function behind the
+page's headline. The words for a day, an amount, a subscription and an
+unusual day live in `src/lib/azure/format.ts`, which the page and the
+emails both import. The page shows the same unusual day notice the email
+sends, from the same rule.
+
+**Decided: who hears what.** A budget alert goes to the notification email
+whenever there is one: setting a budget is the opt in. The other two are
+warnings nobody asked for by name, so they ride the problem email toggle,
+as certificate warnings do. Discord gets all three whenever a webhook is
+set, the standing channel contract.
+
+**Decided: a ledger is stamped only when a send was attempted.** An org
+with no address is not marked as told. The day it sets one, it hears about
+a budget it is still over. The budget pane says which case the org is in
+("One alert goes out…" or "Nobody is alerted… because no alert address is
+set", with a link to Notifications), so the page promises only what the
+sweep will do.
+
+**Decided: changing the subject of an alert clears its ledger.** A new
+password expiry clears the expiry ledger and a new budget clears the budget
+ledger, in a BEFORE trigger on the admin's own update. The admin still
+holds no grant to write a ledger column directly, which the isolation suite
+proves for both new columns.
+
+**Decided: the expiry warning is judged even when the pull failed.** An
+expired password is the likeliest reason a pull fails, and that is exactly
+when the admin needs the email.
+
+**Open.** Migration 027 is applied to the local test database only. It must
+be applied to the shared Supabase project before this merges, or the sweep
+will ask for columns that are not there (the drift guard exists for exactly
+this). No alert has been sent through the real email provider from this
+branch; the sending path is the one certificate warnings already use.
+
+---
+
 ## 2026-12-24 — Cloud costs gets its screens: a tab under Computers, a paste in connect step, and a chart with no script
 
 **Decided.** Azure cost monitoring (BRD F23) had an engine since August and

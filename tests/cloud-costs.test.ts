@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vitest'
 
 import {
+  alertsCanReach,
+  budgetAlertSentence,
+  unusualDaySentence,
   axisTop,
   budgetState,
   comparisonSentence,
@@ -602,5 +605,34 @@ describe('isRowId', () => {
     for (const bad of ['', 'abc', "1' or '1'='1", 'c0a8012e-5d3f-4b1a-9e21-00000000000']) {
       expect(isRowId(bad), bad).toBe(false)
     }
+  })
+})
+
+describe('what the page says about alerts', () => {
+  it('counts an email or a Discord webhook as somewhere to send', () => {
+    expect(alertsCanReach(null)).toBe(false)
+    expect(alertsCanReach({ notification_email: null, discord_webhook: null })).toBe(false)
+    expect(alertsCanReach({ notification_email: '  ', discord_webhook: '' })).toBe(false)
+    expect(alertsCanReach({ notification_email: 'it@example.com', discord_webhook: null })).toBe(true)
+    expect(alertsCanReach({ notification_email: null, discord_webhook: 'https://discord.com/api/webhooks/1/x' })).toBe(true)
+  })
+
+  it('promises an alert only when one can be delivered', () => {
+    expect(budgetAlertSentence(true)).toBe('One alert goes out the day a month passes the budget.')
+    expect(budgetAlertSentence(false)).toContain('Nobody is alerted')
+  })
+
+  it('describes an unusual recent day in the same words as the email', () => {
+    const rows = []
+    for (let d = 1; d <= 16; d++) {
+      rows.push(row(`2026-12-${String(d).padStart(2, '0')}`, d === 16 ? 60 : 25, {
+        'Virtual Machines': d === 16 ? 50 : 15,
+        Storage: 10,
+      }))
+    }
+    expect(unusualDaySentence(rows, NOW)).toBe(
+      'Azure cost $60.00 on Dec 16. A typical day in the two weeks before was $25.00. Most of the rise came from Virtual Machines.',
+    )
+    expect(unusualDaySentence(rows.slice(0, 15), NOW)).toBeNull()
   })
 })

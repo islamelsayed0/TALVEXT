@@ -24,7 +24,7 @@ export const DISCORD_TEST_COLOR = 0x3d8bff
  * that is a heads up rather than an outage. Expired certs use the down red. */
 export const DISCORD_CERT_WARNING_COLOR = 0xfbbf24
 
-const TALVEXT_FOOTER = 'Talvext Monitoring'
+export const TALVEXT_FOOTER = 'Talvext Monitoring'
 
 /**
  * Accepts a Discord webhook URL and returns its normalized form, or null for

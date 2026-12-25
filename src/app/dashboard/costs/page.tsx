@@ -4,9 +4,16 @@ import { requireAdmin } from '@/lib/auth/org-viewer'
 import { resolveUserNames } from '@/lib/auth/user-names'
 import { getEntitlements } from '@/lib/billing/entitlements'
 import { listAzureConnections, listAzureDailyCosts } from '@/lib/db/azure'
+import { getNotificationSettings } from '@/lib/db/notification-settings'
 import { getOrgTimezone } from '@/lib/db/usage'
 
-import { costsWindowStart, pickSubscription, summarizeCosts } from '../_costs/lib'
+import {
+  alertsCanReach,
+  costsWindowStart,
+  pickSubscription,
+  summarizeCosts,
+  unusualDaySentence,
+} from '../_costs/lib'
 import { CostsScreen, type CostsFlash } from '../_costs/ui'
 
 export const metadata = { title: 'Cloud costs — Talvext' }
@@ -42,9 +49,10 @@ export default async function CostsPage({
   ])
   const timeZone = org.timezone
 
-  const [connections, rows] = await Promise.all([
+  const [connections, rows, notifications] = await Promise.all([
     listAzureConnections(),
     listAzureDailyCosts(costsWindowStart(nowMs, timeZone)),
+    getNotificationSettings(),
   ])
 
   const { choices, selected } = pickSubscription({
@@ -54,12 +62,11 @@ export default async function CostsPage({
   })
   const connection =
     connections.find((c) => c.subscriptionId === selected?.subscriptionId) ?? null
+  const selectedRows = selected
+    ? rows.filter((r) => r.subscription_id === selected.subscriptionId)
+    : []
   const summary = selected
-    ? summarizeCosts({
-        rows: rows.filter((r) => r.subscription_id === selected.subscriptionId),
-        nowMs,
-        timeZone,
-      })
+    ? summarizeCosts({ rows: selectedRows, nowMs, timeZone })
     : null
 
   const names = connection
@@ -75,6 +82,8 @@ export default async function CostsPage({
       connection={connection}
       connectedBy={connection ? (names.get(connection.createdBy) ?? null) : null}
       summary={summary}
+      unusualDay={unusualDaySentence(selectedRows, nowMs)}
+      alertsCanReach={alertsCanReach(notifications)}
       flash={FLASHES.includes(done) ? (done as CostsFlash) : null}
       error={asString(sp.error) || null}
       nowMs={nowMs}
