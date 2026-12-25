@@ -372,8 +372,8 @@ export function CostsScreen({
         ) : null}
         {flash === 'disconnected' ? (
           <Notice tone="paused" label="Disconnected" role="status">
-            The Azure password is deleted and Talvext has stopped reading
-            costs. The numbers so far are kept.
+            Talvext has stopped reading costs. If it held a password, the
+            password is deleted. The numbers so far are kept.
           </Notice>
         ) : null}
 
@@ -429,12 +429,12 @@ export function CostsScreen({
         {entitled && !connection && !hasNumbers ? (
           <section aria-labelledby="costs-start" className={`${PANE} text-center`}>
             <h2 id="costs-start" className={QUIET_TITLE}>
-              It takes one command
+              It takes a few minutes
             </h2>
             <p className={`${BODY} mx-auto mt-3 max-w-[34rem]`}>
-              You run it in Azure and paste back three values. You need to be
-              an owner of the subscription. Talvext never gets more than read
-              access to costs.
+              You run a short setup in Azure and paste back what it prints.
+              You need to be an owner of the subscription. Talvext never gets
+              more than read access to costs.
             </p>
             <Link href={CONNECT} className={`${PILL_GO} mt-7`}>
               Connect Azure

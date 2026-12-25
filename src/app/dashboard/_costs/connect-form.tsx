@@ -233,7 +233,7 @@ export function ConnectForm({
 
       <section aria-labelledby="connect-values" className={PANE}>
         <h2 id="connect-values" className={QUIET_TITLE}>
-          Then paste what it printed
+          {federated ? 'Then paste what they printed' : 'Then paste what it printed'}
         </h2>
 
         {state.error ? (
@@ -245,10 +245,11 @@ export function ConnectForm({
           </p>
         ) : null}
 
-        {/* Keyed by the way: a new sign in has a new appId, so the old one is
-            not carried into the field when the way changes. */}
-        <div key={way} className="mt-6 flex flex-col gap-5">
-          <Field label="appId">
+        <div className="mt-6 flex flex-col gap-5">
+          {/* Keyed by the way: a new sign in has a new appId, so the old one
+              is not carried into the field when the way changes. The tenant
+              is the same either way, so a typed tenant is kept. */}
+          <Field key={way} label="appId">
             {({ id }) => (
               <input
                 id={id}
@@ -277,39 +278,39 @@ export function ConnectForm({
             )}
           </Field>
           {federated ? null : (
-          <div className="grid gap-5 sm:grid-cols-2">
-          <Field
-            label="password"
-            hint="Encrypted before it is stored. Nobody can read it back, including you."
-          >
-            {({ id, hintId }) => (
-              <input
-                id={id}
-                name="client_secret"
-                type="password"
-                required
-                autoComplete="off"
-                aria-describedby={hintId}
-                className={CODE_FIELD}
-              />
-            )}
-          </Field>
-          <Field
-            label="The password expires on"
-            hint="The command makes one that lasts a year. Talvext tells you when the date is close."
-          >
-            {({ id, hintId }) => (
-              <input
-                id={id}
-                name="expires_on"
-                type="date"
-                defaultValue={state.values.expiresOn}
-                aria-describedby={hintId}
-                className={FIELD}
-              />
-            )}
-          </Field>
-          </div>
+            <div className="grid gap-5 sm:grid-cols-2">
+              <Field
+                label="password"
+                hint="Encrypted before it is stored. Nobody can read it back, including you."
+              >
+                {({ id, hintId }) => (
+                  <input
+                    id={id}
+                    name="client_secret"
+                    type="password"
+                    required
+                    autoComplete="off"
+                    aria-describedby={hintId}
+                    className={CODE_FIELD}
+                  />
+                )}
+              </Field>
+              <Field
+                label="The password expires on"
+                hint="The command makes one that lasts a year. Talvext tells you when the date is close."
+              >
+                {({ id, hintId }) => (
+                  <input
+                    id={id}
+                    name="expires_on"
+                    type="date"
+                    defaultValue={state.values.expiresOn}
+                    aria-describedby={hintId}
+                    className={FIELD}
+                  />
+                )}
+              </Field>
+            </div>
           )}
         </div>
 

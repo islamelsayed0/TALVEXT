@@ -168,7 +168,7 @@ A check constraint ties the last three columns together. The kind can be set whe
 |  | ( Copy the commands )                                  |  |
 |  +--------------------------------------------------------+  |
 |  +--------------------------------------------------------+  |
-|  | Then paste what it printed                             |  |
+|  | Then paste what they printed                           |  |
 |  | appId   [                                           ]  |  |
 |  | tenant  [                                           ]  |  |
 |  | ( Connect Azure )  Azure can take a few minutes...     |  |
