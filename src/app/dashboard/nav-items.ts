@@ -32,7 +32,7 @@ export const ADMIN_NAV: readonly NavItem[] = [
   {
     label: 'Computers',
     href: '/dashboard/monitors',
-    also: ['/dashboard/inventory'],
+    also: ['/dashboard/inventory', '/dashboard/costs'],
   },
   { label: 'Library', href: '/dashboard/articles' },
 ]

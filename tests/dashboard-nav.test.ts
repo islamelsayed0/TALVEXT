@@ -67,6 +67,7 @@ describe('role aware nav', () => {
       '/dashboard/incidents',
       '/dashboard/articles',
       '/dashboard/inventory',
+      '/dashboard/costs',
       '/dashboard/settings/api-keys',
     ]) {
       expect(memberHrefs).not.toContain(adminOnly)
@@ -108,10 +109,12 @@ describe('a menu item stands for the pages behind it', () => {
     expect(navItemOwns(today, '/dashboard/tickets/abc123')).toBe(true)
   })
 
-  it('keeps Computers lit on monitors and inventory', () => {
+  it('keeps Computers lit on monitors, inventory and cloud costs', () => {
     expect(navItemOwns(computers, '/dashboard/monitors/abc123')).toBe(true)
     expect(navItemOwns(computers, '/dashboard/inventory')).toBe(true)
     expect(navItemOwns(computers, '/dashboard/inventory/new')).toBe(true)
+    expect(navItemOwns(computers, '/dashboard/costs')).toBe(true)
+    expect(navItemOwns(computers, '/dashboard/costs/connect')).toBe(true)
   })
 
   it('lights exactly one item on every admin page', () => {
@@ -121,6 +124,8 @@ describe('a menu item stands for the pages behind it', () => {
       '/dashboard/tickets',
       '/dashboard/monitors',
       '/dashboard/inventory',
+      '/dashboard/costs',
+      '/dashboard/costs/connect',
       '/dashboard/articles',
       '/dashboard/articles/abc123',
     ]) {
@@ -142,13 +147,14 @@ describe('a menu item stands for the pages behind it', () => {
 })
 
 describe('computers tabs', () => {
-  it('pins the two pages behind Computers, in order', async () => {
+  it('pins the three pages behind Computers, in order', async () => {
     const { COMPUTERS_TABS } = await import(
       '../src/app/dashboard/computers-tabs'
     )
     expect(COMPUTERS_TABS).toEqual([
       { href: '/dashboard/monitors', label: 'Monitors' },
       { href: '/dashboard/inventory', label: 'Inventory' },
+      { href: '/dashboard/costs', label: 'Cloud costs' },
     ])
     // Every tab is a page the Computers item stays lit on.
     const computers = ADMIN_NAV.find((i) => i.label === 'Computers')!

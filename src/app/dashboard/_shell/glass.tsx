@@ -1,5 +1,7 @@
 import Link from 'next/link'
 
+import { StatusText, type StatusTone } from '@/components/status-mark'
+
 import { CableBackdrop } from './cable-backdrop'
 
 /**
@@ -24,6 +26,26 @@ export const PILL_QUIET = `${PILL} glass min-h-11 px-5 text-[14.5px] font-medium
 /** A link that is a row's name: underlined, so it is not marked by color alone. */
 export const ROW_LINK =
   'underline decoration-(--link-border) underline-offset-4 hover:decoration-current'
+
+/** A paragraph inside a pane, and the quieter line under or beside it. */
+export const BODY = 'text-[15.5px] leading-relaxed text-secondary-foreground'
+export const QUIET = 'text-[14.5px] leading-relaxed text-muted-foreground'
+
+/**
+ * A form field on glass. 16px text, so a phone does not zoom on focus, and a
+ * border that changes with focus on top of the global focus ring, never in
+ * place of it.
+ */
+export const FIELD =
+  'h-12 w-full rounded-[14px] border border-input bg-field px-4 text-[16px] text-field-text transition-colors placeholder:text-placeholder focus:border-(--ring) focus:bg-field-focus'
+/** The same field for more than one line. */
+export const FIELD_AREA =
+  'min-h-32 w-full rounded-[14px] border border-input bg-field px-4 py-3 text-[16px] leading-relaxed text-field-text transition-colors placeholder:text-placeholder focus:border-(--ring) focus:bg-field-focus'
+export const FIELD_LABEL = 'text-[14.5px] font-medium text-foreground'
+export const FIELD_HINT = 'text-[14px] leading-relaxed text-muted-foreground'
+/** What went wrong with a form, said above its fields. Give it role="alert". */
+export const ALERT =
+  'w-full rounded-[14px] border border-(--status-down) px-4 py-3 text-[14.5px] text-status-down'
 
 /**
  * The frame of a glass screen: the backdrop, then the page's one main
@@ -90,7 +112,8 @@ export function Hero({
   )
 }
 
-const LINE_EDGE =
+/** The rule and spacing between the rows of a pane. */
+export const LINE_EDGE =
   'border-t border-border py-4 first:border-t-0 first:pt-0 last:pb-0'
 
 /**
@@ -187,5 +210,38 @@ export function Doors({
         </Link>
       ))}
     </nav>
+  )
+}
+
+/** A state the admin should not miss: a shape, a word, and a sentence. */
+export function Notice({
+  tone,
+  label,
+  children,
+  role,
+}: {
+  tone: StatusTone
+  label: string
+  children: React.ReactNode
+  role?: 'status' | 'alert'
+}) {
+  return (
+    <div
+      role={role}
+      className="glass-pane flex flex-wrap items-baseline gap-x-4 gap-y-1.5 rounded-[20px] px-6 py-4"
+    >
+      <StatusText tone={tone} label={label} className={STATUS} />
+      <p className={`${BODY} min-w-0 flex-1 basis-[18rem]`}>{children}</p>
+    </div>
+  )
+}
+
+/** One named fact in a pane's list of facts. Goes inside a <dl>. */
+export function Fact({ name, children }: { name: string; children: React.ReactNode }) {
+  return (
+    <div className={`${LINE_EDGE} flex flex-col gap-1`}>
+      <dt className={QUIET}>{name}</dt>
+      <dd className="text-[15.5px] text-foreground">{children}</dd>
+    </div>
   )
 }

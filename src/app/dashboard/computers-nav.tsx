@@ -7,10 +7,10 @@ import { COMPUTERS_TABS } from './computers-tabs'
 
 /**
  * The Computers section tabs. Monitors and Inventory each had a menu item of
- * their own; the menu now has one door for both, and this is how an admin
- * moves between them. Written the way the Settings tabs are, so the two tab
- * strips in the app look and behave as one. Rendered by each of the two pages
- * under its heading, admin only by virtue of the pages themselves
+ * their own; the menu now has one door for them and for Cloud costs, and
+ * this is how an admin moves between them. Written the way the Settings tabs
+ * are, so the two tab strips in the app look and behave as one. Rendered by
+ * each of the pages, admin only by virtue of the pages themselves
  * (requireAdmin).
  */
 

@@ -6,6 +6,115 @@ future work; do not log routine implementation details.
 
 ---
 
+## 2026-12-24 — Cloud costs gets its screens: a tab under Computers, a paste in connect step, and a chart with no script
+
+**Decided.** Azure cost monitoring (BRD F23) had an engine since August and
+no screen. It now has three, in the glass look, admin only:
+`/dashboard/costs` (what the month has cost), `/dashboard/costs/connect`
+(the connect step) and `/dashboard/costs/disconnect` (a confirm page). The
+two August commits were carried onto this branch from
+`azure-costs-pr1-vault-and-pull` unchanged; nothing in the vault, the pull or
+migration 026 was edited.
+
+**Decided: it is a page, not a setting.** Cloud costs is a third tab under
+Computers, beside Monitors and Inventory. Settings is where things are set up;
+this is read every week. A pane on Today was rejected for now: Today is for
+what needs a person, and a normal month does not.
+
+**Decided: what the page may claim.** The headline is the month so far in the
+subscription's own currency. Subscriptions are never added together, and rows
+in a second currency are left out rather than summed. The comparison is
+against the same point last month, not all of it. A day with no row is drawn
+as nothing, never as zero. After two days without a successful pull (the rule
+already in costs.ts) the numbers stay and the page says since when Azure has
+not answered. Budget states carry a shape and a word: Within budget, Close to
+budget from 80%, Over budget.
+
+**Decided: the connect step.** The admin copies one Azure CLI command (a
+service principal with Cost Management Reader on one subscription, a secret
+good for one year) and pastes back the appId, the tenant and the password.
+The screens say "password" everywhere because that is the name Azure prints
+the secret under. Order on submit: admin, then the plan, then the shape of
+what was pasted, then one sign in against Azure, then the write. A refused
+credential never reaches the database. The sign in proves the three values;
+it cannot prove the cost role, which Azure can take minutes to hand out, so
+that is left to the first pull and the page says so if it fails.
+
+**Decided: nothing pasted goes in the address bar.** A refusal comes back as
+form state (useActionState), not as query parameters, which breaks from the
+`?error=` idiom the other settings forms use. The reason is what is on this
+form: a tenant id, an appId and a password. The password is never sent back
+to the browser at all, so a refused form asks for it again. Links name a
+subscription by its last twelve characters or by the connection's row id,
+never by the whole subscription id. Refusal messages are built from the HTTP
+status alone, in the form's own words.
+
+**Decided: replacing a password.** The same service principal with a new
+password updates the row in place (the update grant covers exactly the secret
+and its expiry), so the budget and the sweep's ledgers are untouched. A
+different service principal for the same subscription replaces the row and
+carries the budget across. One consequence, recorded and not solved: an in
+place replacement does not reset last_pull_at, which no user session may
+write, so the next pull is the next UTC day. An admin who wants it now can
+disconnect and connect again.
+
+**Decided: disconnect asks first, and needs no plan.** It is a confirm page
+(the release address idiom). The action checks the admin and nothing else: an
+org whose plan lapsed must still be able to take its credential back out. The
+page also says what it does not do, which is remove the app registration on
+the Azure side.
+
+**Decided: the chart.** One series, so one color (the primary blue, run
+through the dataviz validator against the dark ground) and no legend. It is
+drawn on the server as plain boxes, with no chart library and no script.
+Hovering a column shows its day and amount through the browser's own tooltip
+(the title attribute). A drawn hover card was built first and taken out: one
+that cannot be dismissed or hovered fails WCAG 1.4.13, and fixing that needs
+script. The columns are not keyboard stops: thirty one of them would bury
+the page's real controls, so the same numbers sit in a table under the chart
+that opens with the keyboard, and the chart itself is one labelled image to
+a screen reader.
+
+**Decided after an independent review of the uncommitted work.** A second
+reader found no fault in how the password is handled or in who may do what,
+and eleven gaps elsewhere. What changed because of it:
+
+- The daily cost read is paged. The API stops at 1000 rows without an error
+  and the rows are in day order, so an org with many subscriptions would
+  have lost its newest days and seen a month to date that was too low.
+- A month Azure has not reported yet is never shown as $0. The headline
+  says "Nothing for December yet" and what last month came to, and the
+  budget is not compared until there is a number to compare.
+- A connection that answered once with no costs and then went quiet says
+  so ("Azure has gone quiet"), instead of reading as healthy.
+- A net credit is its own row, "Credits and refunds", with no bar, so the
+  list under the headline adds up to the headline.
+- The budget percent is rounded down, so 79.6% never reads as "80%" beside
+  "Within budget". The budget field accepts a plain amount only: "1,5" is
+  refused instead of saved as 15, and so are exponents and anything under
+  a cent.
+- The chart's axis can no longer round to zero on a month of tiny costs.
+- A hidden id that is not a row id goes back to the page, not to Postgres.
+- An expiry date the admin cleared stays cleared after a refusal.
+
+Left as it is, on purpose: replacing a service principal is a delete and
+then an insert, not one transaction. Making it atomic needs a database
+function, which is a migration of its own. The cost of a failure between
+the two is that the admin connects again; the cost history is untouched.
+Also left: the tab strip sits above the headline on the glass pages and
+under it on Monitors and Inventory, which are not in the glass look yet.
+That settles when the Computers pages are rebuilt.
+
+**Open.** Budget alert emails and password expiry emails are not built; the
+columns exist and nothing sends, and the copy promises neither. The screens
+have not been opened in a signed in app, because this machine has no
+`.env.local`: what was checked is server rendered pages with sample data in a
+real browser, the unit tests, and the isolation suite against local Postgres.
+A signed in pass with axe is still owed. Nobody has run the connect step
+against a real Azure subscription from this screen.
+
+---
+
 ## 2026-12-24 — The redesign starts: Today replaces the Overview, and the admin menu becomes four doors
 
 **Decided: the feature era reopens, on its own branch.** CLAUDE.md's current
