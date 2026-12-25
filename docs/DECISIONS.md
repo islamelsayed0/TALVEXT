@@ -6,6 +6,42 @@ future work; do not log routine implementation details.
 
 ---
 
+## 2026-12-25 — CI audits dependencies, and the audit starts from zero
+
+**Found.** CI had a secret scan and no dependency audit. Running one by hand
+on main reported 22 known advisories: 3 critical, 9 high, 10 moderate. The
+framework itself was one of the critical ones. A second finding from the
+same check up: GitHub had disabled the scheduled heartbeat workflow for
+inactivity, so the outside watcher had not run since 2026-11-08.
+
+**Decided: bring the tree to zero first.** next and eslint-config-next move
+from 16.2.11 to 16.5.3, playwright from 1.54.1 to 1.66.1, vitest to 4.1.12,
+and the transitive packages are refreshed within their existing ranges.
+`npm audit` now reports nothing. A gate added on top of a red tree would
+have been switched off within a week.
+
+**Decided: a `dependency-audit` job in CI.** It fails a pull request on a
+high or critical advisory in a package that ships to users. Advisories in
+dev tools are written to the run summary and do not block. The split is
+deliberate: a new advisory in a lint plugin should not stop an unrelated
+fix from merging, but a hole in what customers run should.
+
+**What this costs.** A new advisory published against a production package
+turns every open pull request red until it is fixed. That is the intended
+behavior. The job only runs when CI runs, so an advisory published during a
+quiet week is not seen until the next pull request.
+
+**Not verified.** The Playwright specs in tests/e2e were not run against
+1.66.1: they need a signed in app and a downloaded browser, and they are not
+in CI yet. The lock file was written with npm 11 because npm 10.9.9 crashed
+while resolving the vitest update; `npm ci` with npm 10 installs it cleanly,
+which is what CI does.
+
+**Open.** The heartbeat workflow has to be enabled again by hand
+(docs/RUNBOOK.md, section 1).
+
+---
+
 ## 2026-08-07 — No single click moves money: the add on change confirms first, with Stripe's own numbers
 
 **Decided.** The add on button on the billing screen is a link, not a

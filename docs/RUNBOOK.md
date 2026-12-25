@@ -56,6 +56,29 @@ records as permanently down, and with it, every check would trigger a sweep.
 
 ---
 
+### GitHub switches the watcher off after 60 quiet days
+
+GitHub disables a scheduled workflow in a public repository when the
+repository has had no activity for 60 days. The heartbeat is a scheduled
+workflow, so a quiet stretch silently removes the outside watcher. This
+happened once: the last run was 2026-11-08, and on 2026-12-25 the workflow
+was found in the state `disabled_inactivity`. Nothing announces it.
+
+Check the state:
+
+```bash
+gh workflow list --all
+```
+
+Turn it back on:
+
+```bash
+gh workflow enable heartbeat
+```
+
+Pushing a commit does not turn it back on. After any break of more than a
+few weeks, run the check above before trusting the watcher.
+
 ## 2. Talvext monitors Talvext (BRD S5)
 
 The platform monitors itself and publishes its own status page. This is both a
