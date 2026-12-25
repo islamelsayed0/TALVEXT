@@ -4,54 +4,63 @@ import {
   ADMIN_NAV,
   MEMBER_NAV,
   isNavItemActive,
+  navCount,
   navFor,
   navItemOwns,
+  type NavCounts,
 } from '../src/app/dashboard/nav-items'
 
-// The redesign makes the header nav role aware: admins get the operations nav,
-// members get a two item Help nav. The redirect that enforces this lives in
-// requireAdmin (org-viewer.ts) and runs against Clerk and the database, which
-// CI cannot exercise; this suite tests the rule the UI reads, which is the part
-// that can silently rot. It mirrors the tests/auth-routes.test.ts approach.
+// The menu is role aware: admins get one item per section, members get a
+// three item Help nav. The redirect that enforces this lives in requireAdmin
+// (org-viewer.ts) and runs against Clerk and the database, which CI cannot
+// exercise; this suite tests the rule the UI reads, which is the part that
+// can silently rot. It mirrors the tests/auth-routes.test.ts approach.
 
 describe('role aware nav', () => {
-  it('gives admins three doors here, with Settings as the fourth', () => {
-    // The redesign: Today, Computers, Library, and the shell's own Settings
-    // row. Every page that lost its menu item is still reachable behind one
-    // of them (docs/DECISIONS.md).
+  it('gives admins every section by name, with Settings as the shell row', () => {
+    // The ruling of 2026-12-25 (docs/DECISIONS.md): the four door menu hid
+    // where things were. Every section has its own item again, in plain
+    // words, and the routes did not move.
     expect(navFor(true)).toBe(ADMIN_NAV)
-    expect(ADMIN_NAV.map((i) => i.label)).toEqual([
-      'Today',
-      'Computers',
-      'Library',
-    ])
-    expect(ADMIN_NAV.map((i) => i.href)).toEqual([
-      '/dashboard',
-      '/dashboard/monitors',
-      '/dashboard/articles',
+    expect(ADMIN_NAV.map((i) => [i.label, i.href])).toEqual([
+      ['Dashboard', '/dashboard'],
+      ['Systems', '/dashboard/monitors'],
+      ['Outages', '/dashboard/incidents'],
+      ['Tickets', '/dashboard/tickets'],
+      ['Documents', '/dashboard/articles'],
+      ['Inventory', '/dashboard/inventory'],
+      ['Cloud costs', '/dashboard/costs'],
+      ['Help', '/dashboard/help'],
     ])
   })
 
-  it('no longer gives Billing its own menu item', () => {
-    // Reverses the F13 follow up ruling. Billing is still a Settings tab,
-    // which the settings tabs suite below pins.
+  it('does not give Billing or Settings a menu item', () => {
+    // Settings is the shell's own row and Billing is a tab inside it, which
+    // the settings tabs suite below pins.
     expect(ADMIN_NAV.some((i) => i.href.includes('billing'))).toBe(false)
+    expect(ADMIN_NAV.some((i) => i.href.includes('settings'))).toBe(false)
+  })
+
+  it('writes no hyphens into a menu label', () => {
+    for (const item of [...ADMIN_NAV, ...MEMBER_NAV]) {
+      expect(item.label).not.toMatch(/-/)
+    }
   })
 
   it('gives members Home, My requests, and Documents', () => {
     expect(navFor(false)).toBe(MEMBER_NAV)
-    expect(MEMBER_NAV.map((i) => i.label)).toEqual([
-      'Home',
-      'My requests',
-      'Documents',
+    expect(MEMBER_NAV.map((i) => [i.label, i.href])).toEqual([
+      ['Home', '/dashboard/help'],
+      ['My requests', '/dashboard/tickets'],
+      ['Documents', '/dashboard/help/articles'],
     ])
   })
 
   it('sends each role to its own documents surface', () => {
-    // The F15 rider, relabeled for admins: they manage at /dashboard/articles
-    // under Library; members read at /dashboard/help/articles under
-    // Documents, the same screen the Get Help door opens.
-    expect(ADMIN_NAV.find((i) => i.label === 'Library')!.href).toBe(
+    // The F15 rider: admins manage at /dashboard/articles, members read at
+    // /dashboard/help/articles, the same screen the Get Help door opens. The
+    // label is Documents for both.
+    expect(ADMIN_NAV.find((i) => i.label === 'Documents')!.href).toBe(
       '/dashboard/articles',
     )
     expect(MEMBER_NAV.find((i) => i.label === 'Documents')!.href).toBe(
@@ -76,7 +85,7 @@ describe('role aware nav', () => {
 })
 
 describe('active nav item', () => {
-  it('matches Today only on the exact dashboard root', () => {
+  it('matches Dashboard only on the exact dashboard root', () => {
     expect(isNavItemActive('/dashboard', '/dashboard', true)).toBe(true)
     expect(isNavItemActive('/dashboard', '/dashboard/monitors', true)).toBe(false)
   })
@@ -97,69 +106,117 @@ describe('active nav item', () => {
   })
 })
 
-describe('a menu item stands for the pages behind it', () => {
-  const today = ADMIN_NAV.find((i) => i.label === 'Today')!
-  const computers = ADMIN_NAV.find((i) => i.label === 'Computers')!
-  const library = ADMIN_NAV.find((i) => i.label === 'Library')!
+describe('each admin item lights on its own pages and nowhere else', () => {
+  const lit = (path: string) =>
+    ADMIN_NAV.filter((i) => navItemOwns(i, path)).map((i) => i.label)
 
-  it('keeps Today lit on incidents and tickets, which Today lists', () => {
-    expect(navItemOwns(today, '/dashboard')).toBe(true)
-    expect(navItemOwns(today, '/dashboard/incidents')).toBe(true)
-    expect(navItemOwns(today, '/dashboard/incidents/abc123')).toBe(true)
-    expect(navItemOwns(today, '/dashboard/tickets/abc123')).toBe(true)
-  })
-
-  it('keeps Computers lit on monitors, inventory and cloud costs', () => {
-    expect(navItemOwns(computers, '/dashboard/monitors/abc123')).toBe(true)
-    expect(navItemOwns(computers, '/dashboard/inventory')).toBe(true)
-    expect(navItemOwns(computers, '/dashboard/inventory/new')).toBe(true)
-    expect(navItemOwns(computers, '/dashboard/costs')).toBe(true)
-    expect(navItemOwns(computers, '/dashboard/costs/connect')).toBe(true)
-  })
-
-  it('lights exactly one item on every admin page', () => {
-    for (const path of [
-      '/dashboard',
-      '/dashboard/incidents',
-      '/dashboard/tickets',
-      '/dashboard/monitors',
-      '/dashboard/inventory',
-      '/dashboard/costs',
-      '/dashboard/costs/connect',
-      '/dashboard/articles',
-      '/dashboard/articles/abc123',
-    ]) {
-      const lit = ADMIN_NAV.filter((i) => navItemOwns(i, path))
-      expect(lit, path).toHaveLength(1)
+  it('lights exactly its own item on every admin page', () => {
+    for (const [path, label] of [
+      ['/dashboard', 'Dashboard'],
+      ['/dashboard/monitors', 'Systems'],
+      ['/dashboard/monitors/abc123', 'Systems'],
+      ['/dashboard/monitors/new', 'Systems'],
+      ['/dashboard/incidents', 'Outages'],
+      ['/dashboard/incidents/abc123', 'Outages'],
+      ['/dashboard/tickets', 'Tickets'],
+      ['/dashboard/tickets/abc123', 'Tickets'],
+      ['/dashboard/articles', 'Documents'],
+      ['/dashboard/articles/abc123', 'Documents'],
+      ['/dashboard/inventory', 'Inventory'],
+      ['/dashboard/inventory/new', 'Inventory'],
+      ['/dashboard/costs', 'Cloud costs'],
+      ['/dashboard/costs/connect', 'Cloud costs'],
+      ['/dashboard/costs/aws/connect', 'Cloud costs'],
+      ['/dashboard/help', 'Help'],
+      ['/dashboard/help/ticket', 'Help'],
+      ['/dashboard/help/articles', 'Help'],
+    ] as const) {
+      expect(lit(path), path).toEqual([label])
     }
-    // Settings is the shell's own row, so no menu item claims it.
-    expect(
-      ADMIN_NAV.filter((i) => navItemOwns(i, '/dashboard/settings/billing')),
-    ).toHaveLength(0)
-    expect(navItemOwns(library, '/dashboard/help/articles')).toBe(false)
   })
 
-  it('leaves the member menu to its own routes', () => {
-    for (const item of MEMBER_NAV) {
-      expect(item.also).toBeUndefined()
+  it('no longer keeps Dashboard lit on the pages it links to', () => {
+    // The four door menu kept its first item lit on incidents and tickets.
+    // Each of those has its own item now, so the home must let go of them.
+    const dashboard = ADMIN_NAV[0]
+    expect(navItemOwns(dashboard, '/dashboard/incidents')).toBe(false)
+    expect(navItemOwns(dashboard, '/dashboard/tickets/abc123')).toBe(false)
+  })
+
+  it('lights nothing on Settings or the chat page', () => {
+    // Settings is the shell's own row, and the chat page is the assistant's.
+    expect(lit('/dashboard/settings/billing')).toEqual([])
+    expect(lit('/dashboard/chat')).toEqual([])
+  })
+
+  it('has no item that stands for another section', () => {
+    // The `also` list is gone with the four doors. An item that owned more
+    // than its own subtree would bring back two things lit at once.
+    for (const item of [...ADMIN_NAV, ...MEMBER_NAV]) {
+      expect(Object.keys(item).sort()).toEqual(
+        item.exact ? ['exact', 'href', 'label'] : ['href', 'label'],
+      )
     }
   })
 })
 
-describe('computers tabs', () => {
-  it('pins the three pages behind Computers, in order', async () => {
-    const { COMPUTERS_TABS } = await import(
-      '../src/app/dashboard/computers-tabs'
+describe('the counts beside the admin menu', () => {
+  const counts: NavCounts = {
+    systemsDown: 2,
+    openOutages: 1,
+    openTickets: 4,
+    lowStock: 3,
+  }
+
+  it('says each count in words, not as a bare number', () => {
+    expect(navCount('/dashboard/monitors', counts)).toEqual({
+      count: 2,
+      label: '2 down',
+    })
+    expect(navCount('/dashboard/incidents', counts)).toEqual({
+      count: 1,
+      label: '1 open',
+    })
+    expect(navCount('/dashboard/tickets', counts)).toEqual({
+      count: 4,
+      label: '4 open',
+    })
+    expect(navCount('/dashboard/inventory', counts)).toEqual({
+      count: 3,
+      label: '3 running low',
+    })
+  })
+
+  it('shows nothing for a zero', () => {
+    const quiet: NavCounts = {
+      systemsDown: 0,
+      openOutages: 0,
+      openTickets: 0,
+      lowStock: 0,
+    }
+    for (const item of ADMIN_NAV) {
+      expect(navCount(item.href, quiet), item.label).toBeNull()
+    }
+  })
+
+  it('counts only the four sections that can need somebody', () => {
+    const counted = ADMIN_NAV.filter((i) => navCount(i.href, counts)).map(
+      (i) => i.label,
     )
-    expect(COMPUTERS_TABS).toEqual([
-      { href: '/dashboard/monitors', label: 'Monitors' },
-      { href: '/dashboard/inventory', label: 'Inventory' },
-      { href: '/dashboard/costs', label: 'Cloud costs' },
-    ])
-    // Every tab is a page the Computers item stays lit on.
-    const computers = ADMIN_NAV.find((i) => i.label === 'Computers')!
-    for (const tab of COMPUTERS_TABS) {
-      expect(navItemOwns(computers, tab.href)).toBe(true)
+    expect(counted).toEqual(['Systems', 'Outages', 'Tickets', 'Inventory'])
+  })
+
+  it('gives a member no counts at all', () => {
+    // The layout passes null for a member. My requests shares the tickets
+    // route with the admin queue, and must not pick up the admin count.
+    for (const item of MEMBER_NAV) {
+      expect(navCount(item.href, null)).toBeNull()
+    }
+  })
+
+  it('writes no hyphens into a count label', () => {
+    for (const item of ADMIN_NAV) {
+      expect(navCount(item.href, counts)?.label ?? '').not.toMatch(/-/)
     }
   })
 })

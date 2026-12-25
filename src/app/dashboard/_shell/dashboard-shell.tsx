@@ -7,7 +7,12 @@ import { useState } from 'react'
 
 import { Wordmark } from '@/components/brand/wordmark'
 
-import { navItemOwns, type NavItem } from '../nav-items'
+import {
+  navCount,
+  navItemOwns,
+  type NavCounts,
+  type NavItem,
+} from '../nav-items'
 import type { ProviderOption } from '../chat/ui'
 import type { ChatEntryMode } from '@/lib/billing/managed-ai'
 
@@ -34,30 +39,49 @@ const RAIL_COLLAPSED = 'w-[68px]'
 function NavRow({
   item,
   label,
+  counts,
   collapsed,
   onNavigate,
 }: {
   item: NavItem
   label: string
+  counts: NavCounts | null
   collapsed: boolean
   onNavigate?: () => void
 }) {
   const pathname = usePathname()
   const active = navItemOwns(item, pathname)
   const Icon = NAV_ICON[item.href]
+  const count = navCount(item.href, counts)
+  // The narrow rail has room for the icon only, so the count goes into the
+  // name the icon is read and hovered by.
+  const collapsedName = count ? `${label}, ${count.label}` : label
   return (
     <Link
       href={item.href}
       onClick={onNavigate}
       aria-current={active ? 'page' : undefined}
-      aria-label={collapsed ? label : undefined}
-      title={collapsed ? label : undefined}
+      aria-label={collapsed ? collapsedName : undefined}
+      title={collapsed ? collapsedName : undefined}
       className={`nav-item flex items-center gap-3 rounded-nav py-2 text-[13.5px] font-medium transition-colors duration-150 ${
         collapsed ? 'justify-center px-0' : 'px-3'
       }`}
     >
       {Icon ? <Icon className="flex-none" /> : null}
       {collapsed ? null : <span className="truncate">{label}</span>}
+      {/* A number beside the name, and the same number in words for a screen
+          reader, which would otherwise hear a bare "2". */}
+      {!collapsed && count ? (
+        <>
+          <span
+            aria-hidden="true"
+            className="ml-auto flex-none text-[12.5px] text-secondary-foreground tabular-nums"
+          >
+            {count.count}
+          </span>
+          <span className="sr-only">, {count.label}</span>
+        </>
+      ) : null}
     </Link>
   )
 }
@@ -105,6 +129,7 @@ function SettingsRow({
 function SidebarBody({
   isAdmin,
   navItems,
+  navCounts,
   collapsed,
   onToggleCollapse,
   onNavigate,
@@ -112,6 +137,7 @@ function SidebarBody({
 }: {
   isAdmin: boolean
   navItems: readonly NavItem[]
+  navCounts: NavCounts | null
   collapsed: boolean
   onToggleCollapse?: () => void
   onNavigate?: () => void
@@ -146,6 +172,7 @@ function SidebarBody({
             key={item.href}
             item={item}
             label={item.label}
+            counts={navCounts}
             collapsed={collapsed}
             onNavigate={onNavigate}
           />
@@ -234,6 +261,7 @@ function SweepStaleBanner({ title, subtitle }: { title: string; subtitle: string
 export function DashboardShell({
   isAdmin,
   navItems,
+  navCounts,
   chatEntry,
   providers,
   sweepBanner,
@@ -241,6 +269,8 @@ export function DashboardShell({
 }: {
   isAdmin: boolean
   navItems: readonly NavItem[]
+  /** The numbers beside the admin menu items, or null for a member. */
+  navCounts: NavCounts | null
   chatEntry: ChatEntryMode
   providers: ProviderOption[]
   sweepBanner: { title: string; subtitle: string } | null
@@ -263,6 +293,7 @@ export function DashboardShell({
         <SidebarBody
           isAdmin={isAdmin}
           navItems={navItems}
+          navCounts={navCounts}
           collapsed={collapsed}
           onToggleCollapse={() => setCollapsed((v) => !v)}
           showCollapseToggle
@@ -282,6 +313,7 @@ export function DashboardShell({
             <SidebarBody
               isAdmin={isAdmin}
               navItems={navItems}
+              navCounts={navCounts}
               collapsed={false}
               onNavigate={() => setMobileOpen(false)}
               showCollapseToggle={false}

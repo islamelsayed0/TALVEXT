@@ -257,6 +257,22 @@ export async function listTickets(status?: TicketStatus): Promise<Ticket[]> {
 }
 
 /**
+ * How many tickets nobody has picked up yet, for the count beside Tickets in
+ * the admin menu. Counted by the database, so it is right however long the
+ * queue has grown. RLS decides whose tickets a session may count: the whole
+ * organization for an admin.
+ */
+export async function countOpenTickets(): Promise<number> {
+  const { client } = await createOrgScopedClient()
+  const { count, error } = await client
+    .from('tickets')
+    .select('id', { count: 'exact', head: true })
+    .eq('status', 'open')
+  if (error) throw error
+  return count ?? 0
+}
+
+/**
  * The requester's own list, with the hygiene rule applied.
  *
  * RLS has already narrowed this to tickets this session may see, so for a

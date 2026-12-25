@@ -92,8 +92,17 @@ async function navLabels(page) {
 
   const labels = await navLabels(page)
   check(
-    'admin nav has Today/Computers/Library',
-    ['Today', 'Computers', 'Library'].every((l) => labels.some((x) => x.includes(l))),
+    'admin nav lists every section by name',
+    [
+      'Dashboard',
+      'Systems',
+      'Outages',
+      'Tickets',
+      'Documents',
+      'Inventory',
+      'Cloud costs',
+      'Help',
+    ].every((l) => labels.some((x) => x.includes(l))),
     JSON.stringify(labels),
   )
   check('admin sees Settings entry', (await page.locator('a[href="/dashboard/settings/api-keys"]').count()) > 0)
@@ -125,8 +134,6 @@ async function navLabels(page) {
   // Navigate the way the app does: a client-side Link click, which keeps the
   // Next layout (and its collapse state) mounted. A full page load would reset
   // it, which is expected and not what "persists within the session" means.
-  // Incidents has no menu item of its own since the redesign, so the click
-  // goes through Computers, which is one.
   await page.locator('aside nav[aria-label="Primary"] a[href="/dashboard/monitors"]').click()
   await page.waitForURL('**/dashboard/monitors')
   await page.waitForTimeout(300)
@@ -174,8 +181,8 @@ async function navLabels(page) {
   const labels = await navLabels(page)
   check('member nav has Home + My requests + Documents',
     ['Home', 'My requests', 'Documents'].every((l) => labels.some((x) => x.includes(l))), JSON.stringify(labels))
-  check('member nav omits admin items (Monitors/Incidents/Inventory)',
-    !labels.some((x) => x.includes('Monitors') || x.includes('Incidents') || x.includes('Inventory')), JSON.stringify(labels))
+  check('member nav omits admin items (Systems/Outages/Inventory/Cloud costs)',
+    !labels.some((x) => ['Systems', 'Outages', 'Inventory', 'Cloud costs'].some((l) => x.includes(l))), JSON.stringify(labels))
   check('member does NOT see Settings entry',
     (await page.locator('a[href="/dashboard/settings/api-keys"]').count()) === 0)
 

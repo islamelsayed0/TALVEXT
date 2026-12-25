@@ -131,6 +131,22 @@ export async function listMonitorsWithStats(): Promise<MonitorListItem[]> {
   }))
 }
 
+/**
+ * How many systems are down right now, for the count beside Systems in the
+ * menu. The same rule the list page applies (monitorStatus): a monitor that
+ * is switched on and failed its last check. A paused one is not counted.
+ */
+export async function countMonitorsDown(): Promise<number> {
+  const { client } = await createOrgScopedClient()
+  const { count, error } = await client
+    .from('monitors')
+    .select('id', { count: 'exact', head: true })
+    .eq('active', true)
+    .eq('last_status', 'down')
+  if (error) throw error
+  return count ?? 0
+}
+
 /** One monitor by id, or null when it does not exist in the active org. */
 export async function getMonitor(id: string): Promise<Monitor | null> {
   const { client } = await createOrgScopedClient()

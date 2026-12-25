@@ -6,12 +6,16 @@ import { chatEntryMode } from "@/lib/billing/managed-ai";
 import { checkOrgAccess } from "@/lib/billing/org-access";
 import { listKeyProviders } from "@/lib/db/api-keys";
 import { readSweepHeartbeat } from "@/lib/db/heartbeat";
+import { countOpenIncidents } from "@/lib/db/incidents";
+import { countLowStockItems } from "@/lib/db/inventory";
+import { countMonitorsDown } from "@/lib/db/monitors";
+import { countOpenTickets } from "@/lib/db/tickets";
 import { sweepBannerCopy } from "@/lib/monitoring/heartbeat";
 
 import { DashboardShell } from "./_shell/dashboard-shell";
 import { OrgLimitScreen } from "./_shell/org-limit-screen";
 import { toProviderOptions } from "./chat/ui";
-import { navFor } from "./nav-items";
+import { navFor, type NavCounts } from "./nav-items";
 
 // Server component: fetches role and provider presence, then hands them to the
 // client shell (the sidebar carries collapse and overlay state, so it is the
@@ -60,12 +64,26 @@ export default async function DashboardLayout({
   //
   // Admins only. A member cannot enable a scheduler or check an environment
   // variable, so for them this is alarm without a remedy.
-  const sweepBanner = isAdmin ? sweepBannerCopy(await readSweepHeartbeat()) : null;
+  //
+  // The menu counts ride along: how many systems are down, outages open,
+  // tickets nobody has picked up, and items running low. Admins only, because
+  // a member's menu has none of those sections and RLS refuses a member the
+  // inventory table outright. Each is a count the page behind the item would
+  // give too, read through the org scoped layer, all at once. An organization
+  // over its plan sees the limit screen, not the product, so it gets none.
+  const [sweep, navCounts] = isAdmin
+    ? await Promise.all([
+        readSweepHeartbeat(),
+        orgAccess.allowed ? readNavCounts() : null,
+      ])
+    : [null, null];
+  const sweepBanner = sweep ? sweepBannerCopy(sweep) : null;
 
   return (
     <DashboardShell
       isAdmin={isAdmin}
       navItems={navFor(isAdmin)}
+      navCounts={navCounts}
       chatEntry={orgAccess.allowed ? chatEntry : "none"}
       providers={toProviderOptions(keyProviders)}
       sweepBanner={sweepBanner}
@@ -81,4 +99,14 @@ export default async function DashboardLayout({
       )}
     </DashboardShell>
   );
+}
+
+async function readNavCounts(): Promise<NavCounts> {
+  const [systemsDown, openOutages, openTickets, lowStock] = await Promise.all([
+    countMonitorsDown(),
+    countOpenIncidents(),
+    countOpenTickets(),
+    countLowStockItems(),
+  ]);
+  return { systemsDown, openOutages, openTickets, lowStock };
 }
