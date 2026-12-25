@@ -582,10 +582,12 @@
   }
 
   /* ------------------------------------------------------------------
-   * Today, the admin home (the redesign, docs/DECISIONS.md 2026-12-24).
-   * The same cable video and glass as the landing page, scaled up for
-   * panes that hold content rather than a nav pill: a deeper fill and a
-   * much heavier blur, so a paragraph stays readable over moving light.
+   * The panes of the staff home and the cloud costs screens (the glass
+   * kit, src/app/dashboard/_shell/glass.tsx). The landing page's glass,
+   * scaled up for panes that hold content rather than a nav pill. They were
+   * drawn to sit over the landing page's cable video; since 2026-12-25 no
+   * signed in screen has that video (docs/DECISIONS.md), so they sit on the
+   * plain page background and are held apart from it by their hairline edge.
    * ------------------------------------------------------------------ */
   .glass-pane {
     position: relative;
@@ -616,17 +618,7 @@
     mask-composite: exclude;
     pointer-events: none;
   }
-  /* The vignette over the Today video. Same shape as the landing overlay,
-   * positioned by its parent instead of fixed to the viewport, because the
-   * dashboard video is pinned inside the content column, not the window. */
-  .today-veil {
-    background: radial-gradient(
-      120% 80% at 50% 0%,
-      rgba(23, 20, 15, 0.4),
-      rgba(11, 10, 8, 0.74) 70%
-    );
-  }
-  /* The primary pill on a Today pane: the one blue thing on the card. */
+  /* The primary pill on a pane: the one blue thing on the card. */
   .pill-go {
     box-shadow:
       0 12px 30px -14px rgba(61, 139, 255, 0.7),

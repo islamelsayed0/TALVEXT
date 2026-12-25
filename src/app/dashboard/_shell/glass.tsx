@@ -2,14 +2,15 @@ import Link from 'next/link'
 
 import { StatusText, type StatusTone } from '@/components/status-mark'
 
-import { CableBackdrop } from './cable-backdrop'
-
 /**
- * The glass kit: the pieces the redesigned screens share (Today, the staff
- * home). One very large headline that is the answer, glass panes over the
- * cable video, one blue pill per thing a person can do. Kept in one place so
- * the two screens cannot drift apart, and so the next screen to be redesigned
- * starts from the same parts.
+ * The glass kit: the pieces the staff home and the cloud costs screens share.
+ * One large headline that is the answer, panes under it, one blue pill per
+ * thing a person can do. Kept in one place so those screens cannot drift
+ * apart.
+ *
+ * The panes sit on the plain page background. The landing page's cable video
+ * used to run behind them and was taken out of every signed in screen
+ * (docs/DECISIONS.md, 2026-12-25): it pulled the eye from the content.
  */
 
 export const PANE = 'glass-pane rounded-[28px] p-8 max-md:rounded-3xl max-md:p-6'
@@ -48,8 +49,8 @@ export const ALERT =
   'w-full rounded-[14px] border border-(--status-down) px-4 py-3 text-[14.5px] text-status-down'
 
 /**
- * The frame of a glass screen: the backdrop, then the page's one main
- * landmark, which the skip link in the root layout targets.
+ * The frame of a glass screen: the page's one main landmark, which the skip
+ * link in the root layout targets, on the plain page background.
  */
 export function GlassPage({
   width = 'max-w-[1144px]',
@@ -60,15 +61,12 @@ export function GlassPage({
   children: React.ReactNode
 }) {
   return (
-    <div className="relative isolate flex flex-1 flex-col overflow-clip">
-      <CableBackdrop />
-      <main
-        id="main-content"
-        className={`mx-auto w-full ${width} flex-1 animate-fade-up px-8 pb-[72px] max-md:px-4`}
-      >
-        {children}
-      </main>
-    </div>
+    <main
+      id="main-content"
+      className={`mx-auto w-full ${width} flex-1 animate-fade-up px-8 pb-[72px] max-md:px-4`}
+    >
+      {children}
+    </main>
   )
 }
 

@@ -1,4 +1,5 @@
-import { readFileSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync } from 'node:fs'
+import path from 'node:path'
 
 import { describe, expect, it } from 'vitest'
 
@@ -219,26 +220,44 @@ describe('buildLately', () => {
   })
 })
 
-describe('the cable video background', () => {
-  // The owner's call, 2026-12-24: on a phone the video looks bad. These
-  // read the source because the rule lives in class names and attributes
-  // that no unit can observe, and a refactor could drop them silently.
-  const src = readFileSync(
-    'src/app/dashboard/_shell/cable-backdrop.tsx',
-    'utf8',
-  )
+describe('signed in screens sit on the plain background', () => {
+  // The owner's call, 2026-12-25: the landing page's cable video distracted
+  // from the content on signed in screens, so it is gone from all of them.
+  // These read the source because a background is markup and class names
+  // that no unit can observe, and one import would bring it back silently.
+  const files = (dir: string): string[] =>
+    readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
+      const full = path.join(dir, entry.name)
+      if (entry.isDirectory()) return files(full)
+      return /\.tsx?$/.test(entry.name) ? [full] : []
+    })
+  const signedIn = files('src/app/dashboard')
 
-  it('is not shown on a phone', () => {
-    expect(src).toMatch(/className="[^"]*\bhidden\b[^"]*\bmd:block\b/)
+  it('has no background video component left', () => {
+    expect(existsSync('src/app/dashboard/_shell/cable-backdrop.tsx')).toBe(
+      false,
+    )
   })
 
-  it('is not downloaded on a phone either', () => {
-    expect(src).toContain('preload="none"')
-    expect(src).not.toContain('autoPlay')
-    expect(src).toContain("matchMedia('(min-width: 768px)')")
+  it('plays no video and loads no landing page media anywhere under the dashboard', () => {
+    expect(signedIn.length).toBeGreaterThan(40)
+    for (const file of signedIn) {
+      const src = readFileSync(file, 'utf8')
+      expect(src, file).not.toMatch(/<video\b/)
+      expect(src, file).not.toMatch(/\/landing\//)
+      expect(src, file).not.toMatch(/CableBackdrop/)
+    }
   })
 
-  it('still stops for people who asked for less motion', () => {
-    expect(src).toContain('prefers-reduced-motion')
+  it('keeps the glass frame to the one main landmark', () => {
+    const glass = readFileSync('src/app/dashboard/_shell/glass.tsx', 'utf8')
+    expect(glass).toContain('id="main-content"')
+    expect(glass).not.toMatch(/Backdrop/)
+  })
+
+  it('leaves no veil for the video in the stylesheet', () => {
+    expect(readFileSync('src/app/globals.css', 'utf8')).not.toContain(
+      'today-veil',
+    )
   })
 })
