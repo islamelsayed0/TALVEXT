@@ -79,6 +79,8 @@ export type LogEvent =
   // The alerts that follow a pull (budget, password expiry, unusual day).
   // The name only; never an amount, an address or an identifier.
   | 'cron.azure.alerts_failed'
+  // The savings tips step (Azure Advisor). The name only.
+  | 'cron.azure.advice_failed'
   // Document suggestions on the ticket form. The name only; never a draft,
   // a term, or a result.
   | 'help.suggestions.failed'

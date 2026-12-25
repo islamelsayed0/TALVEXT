@@ -1,6 +1,7 @@
 import { auth } from '@clerk/nextjs/server'
 
 import { AzureApiError, acquireAzureToken } from '@/lib/azure/cost-client'
+import type { AzureRecommendation } from '@/lib/azure/advisor'
 import { encryptApiKey } from '@/lib/chat/encryption'
 import { createOrgScopedClient } from './client'
 import { OrgNotSyncedError } from './monitors'
@@ -32,6 +33,9 @@ export type AzureConnectionSummary = {
   lastPullStatus: string | null
   lastSuccessAt: string | null
   monthlyBudget: number | null
+  /** When Azure Advisor was last asked for savings tips; null is never. */
+  advisorCheckedAt: string | null
+  advisorStatus: string | null
 }
 
 export type AzureDailyCost = {
@@ -51,7 +55,7 @@ export class AzureConnectError extends Error {
 }
 
 const CONNECTION_COLUMNS =
-  'id, subscription_id, tenant_id, client_id, credential_expires_at, created_by, created_at, last_pull_at, last_pull_status, last_success_at, monthly_budget'
+  'id, subscription_id, tenant_id, client_id, credential_expires_at, created_by, created_at, last_pull_at, last_pull_status, last_success_at, monthly_budget, advisor_checked_at, advisor_status'
 
 async function activeOrgUuid(): Promise<string> {
   const { client, orgId } = await createOrgScopedClient()
@@ -102,6 +106,38 @@ export async function listAzureConnections(): Promise<AzureConnectionSummary[]> 
     lastPullStatus: row.last_pull_status,
     lastSuccessAt: row.last_success_at,
     monthlyBudget: row.monthly_budget === null ? null : Number(row.monthly_budget),
+    advisorCheckedAt: row.advisor_checked_at,
+    advisorStatus: row.advisor_status,
+  }))
+}
+
+/**
+ * Azure Advisor's current cost recommendations for one subscription, in no
+ * promised order (the page ranks them). Admin only, by RLS. The stored set
+ * is bounded per subscription by the pull, well under one API page.
+ */
+export async function listAzureRecommendations(
+  subscriptionId: string,
+): Promise<AzureRecommendation[]> {
+  const { client } = await createOrgScopedClient()
+  const { data, error } = await client
+    .from('azure_recommendations')
+    .select(
+      'recommendation_id, impact, problem, solution, resource_name, resource_type, savings_amount, annual_savings_amount, savings_currency',
+    )
+    .eq('subscription_id', subscriptionId)
+  if (error) throw error
+  return data.map((row) => ({
+    id: row.recommendation_id,
+    impact: row.impact === 'High' || row.impact === 'Medium' ? row.impact : 'Low',
+    problem: row.problem,
+    solution: row.solution,
+    resourceName: row.resource_name,
+    resourceType: row.resource_type,
+    savingsAmount: row.savings_amount === null ? null : Number(row.savings_amount),
+    annualSavingsAmount:
+      row.annual_savings_amount === null ? null : Number(row.annual_savings_amount),
+    savingsCurrency: row.savings_currency,
   }))
 }
 

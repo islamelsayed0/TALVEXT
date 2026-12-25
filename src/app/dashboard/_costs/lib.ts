@@ -1,5 +1,6 @@
 import type { StatusTone } from '@/components/status-mark'
 import { AZURE_STALE_AFTER_MS, azurePullAgeMs } from '@/lib/azure/costs'
+import { rankRecommendations, type AzureRecommendation } from '@/lib/azure/advisor'
 import { findCostAnomaly } from '@/lib/azure/alerts'
 import {
   dayLabel,
@@ -677,4 +678,83 @@ export function unusualDaySentence(rows: DailyCostRow[], nowMs: number): string 
   if (!anomaly) return null
   const { lead, why } = describeAnomaly(anomaly)
   return why ? `${lead} ${why}` : lead
+}
+
+/** How many savings tips the page lists before pointing at Azure. */
+export const SAVINGS_SHOWN = 5
+
+export type SavingsTip = {
+  id: string
+  /** What to do, in Azure's own words. */
+  text: string
+  /** The resource it is about, or the problem when Azure names none. */
+  where: string
+  /** Azure's estimate, or null when it gave none. */
+  saving: string | null
+}
+
+export type SavingsView =
+  | { kind: 'failed'; sentence: string }
+  | { kind: 'none'; sentence: string }
+  | { kind: 'tips'; tips: SavingsTip[]; note: string }
+
+/** Azure's estimate for one tip. A year is claimed only when Azure said a
+ * year; its other figure carries no period in Azure's documentation, so
+ * none is claimed for it here. */
+function savingLabel(tip: AzureRecommendation): string | null {
+  if (tip.savingsCurrency === null) return null
+  if (tip.annualSavingsAmount !== null && tip.annualSavingsAmount > 0) {
+    return `${formatMoney(tip.annualSavingsAmount, tip.savingsCurrency, { whole: true })} a year`
+  }
+  if (tip.savingsAmount !== null && tip.savingsAmount > 0) {
+    return `${formatMoney(tip.savingsAmount, tip.savingsCurrency)} estimated`
+  }
+  return null
+}
+
+/**
+ * The "Ways to spend less" pane, decided. Null before the first check: there
+ * is nothing true to say yet. A failed check says so and shows no list,
+ * because a list of unknown age reads as current. The sentences in the list
+ * are Azure Advisor's own; only the frame around them is ours.
+ */
+export function savingsView(input: {
+  status: string | null
+  checkedAt: string | null
+  recommendations: AzureRecommendation[]
+  nowMs: number
+  timeZone: string
+}): SavingsView | null {
+  if (input.status === null || input.checkedAt === null) return null
+  if (input.status !== 'ok') {
+    return {
+      kind: 'failed',
+      sentence:
+        'Azure did not share its savings suggestions on the last check. Talvext asks again with the next daily check.',
+    }
+  }
+  const checked = whenLabel(input.checkedAt, input.nowMs, input.timeZone)
+  const ranked = rankRecommendations(input.recommendations)
+  if (ranked.length === 0) {
+    return {
+      kind: 'none',
+      sentence: `Azure has no savings to suggest right now. Checked ${checked}.`,
+    }
+  }
+  const more = ranked.length - SAVINGS_SHOWN
+  return {
+    kind: 'tips',
+    tips: ranked.slice(0, SAVINGS_SHOWN).map((tip) => {
+      const text = tip.solution || tip.problem
+      const where = tip.resourceName
+        ? `On ${tip.resourceName}`
+        : tip.problem !== text
+          ? tip.problem
+          : ''
+      return { id: tip.id, text, where, saving: savingLabel(tip) }
+    }),
+    note:
+      `These are Azure Advisor's own suggestions, checked ${checked}.` +
+      (more > 0 ? ` Azure lists ${more} more.` : ''),
+  }
 }

@@ -1,7 +1,11 @@
 import { NextResponse } from 'next/server'
 
 import { costsWindowStart } from '@/app/dashboard/_costs/lib'
-import { acquireAzureToken, pullDailyCostEntries } from '@/lib/azure/cost-client'
+import {
+  acquireAzureToken,
+  listCostRecommendations,
+  pullDailyCostEntries,
+} from '@/lib/azure/cost-client'
 import { azurePullDue, azurePullRange, rollupDailyCosts } from '@/lib/azure/costs'
 import { readConnectionSecret } from '@/lib/azure/credential-vault'
 import { resolveEntitlements } from '@/lib/billing/entitlements'
@@ -47,6 +51,7 @@ import {
 } from '@/lib/notifications/dispatch'
 import { sendAlertEmailResult } from '@/lib/notifications/email'
 
+import { syncAzureAdvice } from './azure-advice'
 import { evaluateAzureAlerts } from './azure-alerts'
 
 /**
@@ -786,8 +791,8 @@ async function runAzureCostPulls(
   db: Db,
   nowMs: number,
   baseUrl: string,
-): Promise<{ due: number; pulled: number; failed: number; alerts: number }> {
-  const counts = { due: 0, pulled: 0, failed: 0, alerts: 0 }
+): Promise<{ due: number; pulled: number; failed: number; alerts: number; tips: number }> {
+  const counts = { due: 0, pulled: 0, failed: 0, alerts: 0, tips: 0 }
 
   const { data: rows, error } = await db
     .from('azure_connections')
@@ -891,6 +896,55 @@ async function runAzureCostPulls(
       })
       counts.pulled++
       pulled = true
+
+      // Savings tips, with the token already in hand. Extra by design: it
+      // never throws, so a refusal here cannot reach the catch below and
+      // turn a good cost pull into a failed one.
+      const advice = await syncAzureAdvice(attemptedAt, {
+        fetchRecommendations: () =>
+          listCostRecommendations({
+            subscriptionId: connection.subscription_id,
+            accessToken: token,
+          }),
+        replace: async (recommendations, seenAt) => {
+          if (recommendations.length > 0) {
+            const { error: tipsError } = await db.from('azure_recommendations').upsert(
+              recommendations.map((tip) => ({
+                org_id: connection.org_id,
+                subscription_id: connection.subscription_id,
+                recommendation_id: tip.id,
+                impact: tip.impact,
+                problem: tip.problem,
+                solution: tip.solution,
+                resource_name: tip.resourceName,
+                resource_type: tip.resourceType,
+                savings_amount: tip.savingsAmount,
+                annual_savings_amount: tip.annualSavingsAmount,
+                savings_currency: tip.savingsCurrency,
+                last_seen_at: seenAt,
+              })),
+              { onConflict: 'org_id,subscription_id,recommendation_id' },
+            )
+            if (tipsError) throw new Error(tipsError.message)
+          }
+          // Whatever Azure no longer lists was not seen this time.
+          const { error: goneError } = await db
+            .from('azure_recommendations')
+            .delete()
+            .eq('org_id', connection.org_id)
+            .eq('subscription_id', connection.subscription_id)
+            .lt('last_seen_at', seenAt)
+          if (goneError) throw new Error(goneError.message)
+        },
+        stamp: async (status, at) => {
+          const { error: stampError } = await db
+            .from('azure_connections')
+            .update({ advisor_checked_at: at, advisor_status: status })
+            .eq('id', connection.id)
+          if (stampError) throw new Error(stampError.message)
+        },
+      })
+      counts.tips += advice.kept
     } catch (err) {
       // Swallowed on purpose: one connection's refusal affects no other
       // connection and never the sweep. Name only, never a tenant or
@@ -1326,6 +1380,7 @@ async function runSweep(request: Request) {
     azure_pulled: azure.pulled,
     azure_failed: azure.failed,
     azure_alerts: azure.alerts,
+    azure_tips: azure.tips,
   })
 
   return NextResponse.json({

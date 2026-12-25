@@ -9,6 +9,7 @@ import {
   Fact,
   GlassPage,
   Hero,
+  Line,
   LinesPane,
   Notice,
   PANE,
@@ -34,6 +35,7 @@ import {
   subscriptionLabel,
   whenLabel,
   type CostSummary,
+  type SavingsView,
   type SubscriptionChoice,
 } from './lib'
 
@@ -63,6 +65,32 @@ export type CostsConnection = {
 }
 
 export type CostsFlash = 'connected' | 'budget' | 'disconnected' | null
+
+/** Azure Advisor's cost suggestions. The sentences are Azure's; the money
+ * is right aligned in tabular figures so a column of estimates lines up. */
+function SavingsPane({ savings }: { savings: SavingsView }) {
+  if (savings.kind !== 'tips') {
+    return (
+      <section aria-labelledby="costs-savings" className={PANE}>
+        <h2 id="costs-savings" className={QUIET_TITLE}>
+          Ways to spend less
+        </h2>
+        <p className={`${BODY} mt-4`}>{savings.sentence}</p>
+      </section>
+    )
+  }
+  return (
+    <LinesPane id="costs-savings" title="Ways to spend less" note={savings.note}>
+      {savings.tips.map((tip) => (
+        <Line key={tip.id} stacked name={tip.text} detail={tip.where}>
+          <span className="text-[15.5px] text-foreground tabular-nums">
+            {tip.saving ?? 'No estimate'}
+          </span>
+        </Line>
+      ))}
+    </LinesPane>
+  )
+}
 
 function Tabs() {
   return (
@@ -237,6 +265,7 @@ export function CostsScreen({
   connectedBy,
   summary,
   unusualDay,
+  savings,
   alertsCanReach,
   flash,
   error,
@@ -254,6 +283,8 @@ export function CostsScreen({
   summary: CostSummary | null
   /** A recent day that cost far more than a typical one, in words. */
   unusualDay: string | null
+  /** Azure Advisor's savings suggestions, or null before the first check. */
+  savings: SavingsView | null
   /** Whether an alert has anywhere to go (an email or a Discord webhook). */
   alertsCanReach: boolean
   flash: CostsFlash
@@ -417,6 +448,8 @@ export function CostsScreen({
             ) : null}
           </>
         ) : null}
+
+        {entitled && connection && savings ? <SavingsPane savings={savings} /> : null}
 
         {connection && selected ? (
           <div className="grid gap-[18px] md:grid-cols-2">

@@ -1,5 +1,6 @@
 import 'server-only'
 
+import { ADVISOR_MAX_PAGES, parseAdvisorPage, type AzureRecommendation } from './advisor'
 import {
   AZURE_MAX_QUERY_PAGES,
   parseCostQueryPage,
@@ -64,6 +65,14 @@ function costsErrorMessage(status: number): string {
   }
   if (status === 429) return 'Azure rate limited the cost query (HTTP 429).'
   return `Azure Cost Management returned HTTP ${status}.`
+}
+
+function advisorErrorMessage(status: number): string {
+  if (status === 403) {
+    return 'Azure denied access to its recommendations (HTTP 403).'
+  }
+  if (status === 429) return 'Azure rate limited the recommendations request (HTTP 429).'
+  return `Azure Advisor returned HTTP ${status}.`
 }
 
 export type AzureCredential = {
@@ -216,4 +225,36 @@ export async function pullDailyCostEntries(args: {
     }
     throw err
   }
+}
+
+/**
+ * Azure Advisor's cost recommendations for one subscription: one GET, paged
+ * by nextLink under ADVISOR_MAX_PAGES. Read with the same token as the cost
+ * query; the Cost Management Reader role includes
+ * Microsoft.Advisor/recommendations/read. One attempt, no retry, and the
+ * error is built from the status alone, like every call in this module.
+ */
+export async function listCostRecommendations(args: {
+  subscriptionId: string
+  accessToken: string
+}): Promise<AzureRecommendation[]> {
+  const firstUrl =
+    'https://management.azure.com/subscriptions/' +
+    `${encodeURIComponent(args.subscriptionId)}/providers/Microsoft.Advisor/recommendations` +
+    `?api-version=2025-01-01&$filter=${encodeURIComponent("Category eq 'Cost'")}`
+
+  const rows: AzureRecommendation[] = []
+  let url: string | null = firstUrl
+  for (let page = 0; page < ADVISOR_MAX_PAGES && url !== null; page++) {
+    const res: Response = await fetch(url, {
+      headers: { authorization: `Bearer ${args.accessToken}` },
+      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+    })
+    if (!res.ok) throw new AzureApiError(advisorErrorMessage(res.status), res.status)
+    const payload: unknown = await res.json()
+    rows.push(...parseAdvisorPage(payload))
+    const next = (payload as { nextLink?: unknown }).nextLink
+    url = typeof next === 'string' && next.startsWith('https://management.azure.com/') ? next : null
+  }
+  return rows
 }

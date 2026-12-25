@@ -6,6 +6,69 @@ future work; do not log routine implementation details.
 
 ---
 
+## 2026-12-25 — Ways to spend less: Azure Advisor's cost recommendations on the cloud costs page
+
+**Decided.** The daily pull now also asks Azure Advisor for its cost
+recommendations (an idle virtual machine, an unattached disk, a database a
+size too big) and the cloud costs page lists the five most valuable under
+"Ways to spend less". Migration 028 adds `azure_recommendations` and two
+sweep owned columns on the connection saying when Advisor was last asked
+and whether it answered. This goes past the BRD's F23, which stops at
+showing spend. It is here because a number with no next step is half a
+feature: the page already says what the month cost, and Azure already knows
+where it is overpaying.
+
+**Decided: no new permission.** The Cost Management Reader role the connect
+step already grants includes reading Advisor recommendations. Nothing
+changes in what a customer runs, and Talvext still cannot change anything
+in their cloud. It reads the advice. It never acts on it.
+
+**Decided: the sentences are Azure's, the frame is ours.** A recommendation
+is shown in Azure Advisor's own words, so what the admin reads matches what
+they find in the Azure portal. That means the no hyphens rule for product
+copy does not reach inside those sentences: rewriting a vendor's
+recommendation would make it ours, and we could get it wrong. Everything
+around them (the title, the empty state, the note, the estimate labels) is
+Talvext copy and keeps the rule. The pane's note says whose suggestions
+they are.
+
+**Decided: a year is claimed only when Azure says a year.** Advisor sends
+two figures. `annualSavingsAmount` is a year by its name. Microsoft's
+reference documents no period for `savingsAmount`, so the page labels it
+"estimated" and claims no period. No figure is "No estimate", never zero.
+
+**Decided: it is a current set, not a history.** Each answered ask replaces
+the stored set, so a recommendation Azure drops is gone the same day. A
+refused ask leaves the set alone and is recorded as failed, and the page
+then shows no list at all: a list of unknown age reads as current.
+
+**Decided: advice is extra, and behaves like it.** A refusal from Advisor
+never marks the cost pull as failed. One attempt a day, no retry.
+
+**Decided: advice does not outlive its connection.** Cost history survives
+a disconnect on purpose. Recommendations do not: with no credential nothing
+can refresh them, and stale advice about someone's resources is worse than
+none. A definer trigger removes that one subscription's rows when its
+connection is deleted, because the admin who disconnects holds no grant on
+the table. Replacing a service principal with a different one is a delete
+and an insert (recorded 2026-12-24), so that also clears the set until the
+next daily check.
+
+**Decided: this is the one place a resource name is stored.** The 2026-08
+ruling was no per resource cost detail. A recommendation is about a
+resource, so its name is kept: admin readable only, by row level security,
+and never in a log. Per resource cost is still not stored.
+
+**Open.** No call has reached the real Advisor API from this branch. The
+response shape is taken from Microsoft's reference and parsed defensively:
+the keys inside `extendedProperties` are not documented there, so an
+unexpected shape yields "No estimate", not a wrong number. Whether Cost
+Management Reader returns every recommendation in practice is unverified.
+Migration 028 joins 026 and 027 in needing to be applied to the shared
+Supabase project before a merge.
+
+---
+
 ## 2026-12-25 — Cloud costs learns to speak up: budget, password expiry and unusual day alerts
 
 **Decided.** The daily Azure pull now ends with three checks, each of which

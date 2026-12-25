@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | Project | Talvext, a multi tenant IT operations platform |
-| Feature | Cloud costs (requirement F23): daily Azure spend, a budget, and three alerts |
+| Feature | Cloud costs (requirement F23): daily Azure spend, a budget, three alerts, and Azure's own savings suggestions |
 | Period | 2026-12-24 to 2026-12-25 |
 | Status | Built and tested locally on two branches. Not merged, not deployed, not yet run against a live Azure subscription. |
 | Author | Islam Elsayed |
@@ -12,7 +12,7 @@
 
 A small office that runs a few things in Azure usually learns what they cost when the invoice arrives. This feature gives the office's admin one page that says what the subscription has cost this month, which services the money went to, and how that compares with a budget they set. It then tells them, by email and Discord, when the month passes the budget, when a day costs far more than normal, and when the credential it reads with is about to expire.
 
-Talvext reads the numbers with a read only Azure role, once a day, on a schedule that already existed. The credential is encrypted before it is stored and no signed in user can read it back. The full test suite passes with the feature in place: 1,363 tests in 89 files, including the tenant isolation suite that runs against a real Postgres database. What has not happened yet is a pull against a real subscription. Every Azure call in the tests is a recorded shape, not a live answer.
+Talvext reads the numbers with a read only Azure role, once a day, on a schedule that already existed. The credential is encrypted before it is stored and no signed in user can read it back. The full test suite passes with the feature in place: 1,397 tests in 90 files, including the tenant isolation suite that runs against a real Postgres database. What has not happened yet is a pull against a real subscription. Every Azure call in the tests is a recorded shape, not a live answer.
 
 ## The problem
 
@@ -40,6 +40,8 @@ Three constraints shaped the work:
 | Unusual day | A finished day costs far more than a typical one | Once per day at most |
 | Password expiry | The credential expires in 14 days, in 3 days, or has expired | Once per threshold |
 
+**The savings suggestions.** With the token it already holds, the pull asks Azure Advisor for its cost recommendations and stores the current set. The page lists the five most valuable under "Ways to spend less", in Azure's own words, with Azure's estimate beside each. It needs no extra permission, and Talvext reads the advice without ever acting on it. A year is claimed only when Azure gives a yearly figure.
+
 **What "unusual" means.** A day is compared with the median of the fourteen days before it. All three of these must hold: the day cost at least one and a half times that median, it cost at least 5 more in the subscription's currency, and it sits beyond the subscription's own normal swing (the median plus three scaled median absolute deviations). The median is used so one earlier spike does not raise the bar for the next. Today is never judged, because it is still filling in.
 
 ## Architecture
@@ -57,10 +59,12 @@ flowchart LR
   subgraph supabase[Supabase Postgres with row level security]
     conn[(azure_connections<br/>encrypted credential, budget, ledgers)]
     costs[(azure_daily_costs<br/>one row per day)]
+    tips[(azure_recommendations<br/>the current set)]
     settings[(org_notification_settings)]
   end
   entra[Microsoft Entra ID<br/>token endpoint]
   cm[Azure Cost Management<br/>read only]
+  advisor[Azure Advisor<br/>read only]
   mail[Email provider]
   discord[Discord webhook]
 
@@ -74,6 +78,9 @@ flowchart LR
   sweep --> entra
   sweep -->|actual cost by day and service| cm
   sweep -->|upsert| costs
+  sweep -->|cost recommendations| advisor
+  sweep -->|replace the set| tips
+  page --> tips
   sweep --> settings
   sweep --> mail
   sweep --> discord
@@ -86,7 +93,7 @@ sequenceDiagram
   participant S as Sweep
   participant DB as Postgres
   participant E as Entra ID
-  participant A as Cost Management
+  participant A as Cost Management and Advisor
   participant N as Email and Discord
 
   S->>DB: Which connections have not been tried today?
@@ -97,6 +104,8 @@ sequenceDiagram
   A-->>S: Rows, paged
   S->>DB: Upsert one row per day
   S->>DB: Stamp the pull as ok or failed
+  S->>A: Advisor cost recommendations (same token, one attempt)
+  S->>DB: Replace the stored set, or leave it if Azure refused
   Note over S: Alerts run after the pull, whatever it did
   S->>S: Password expiry check (runs even if the pull failed)
   S->>S: Budget check and unusual day check (only after a good pull)
@@ -110,6 +119,7 @@ sequenceDiagram
 erDiagram
   organizations ||--o{ azure_connections : has
   organizations ||--o{ azure_daily_costs : has
+  organizations ||--o{ azure_recommendations : has
   azure_connections {
     uuid id
     uuid org_id
@@ -125,6 +135,17 @@ erDiagram
     text credential_alerted_threshold "ledger"
     date anomaly_alerted_for_day "ledger"
   }
+  azure_recommendations {
+    uuid org_id
+    text subscription_id
+    text recommendation_id
+    text impact
+    text problem "Azure's words"
+    text solution "Azure's words"
+    text resource_name
+    numeric annual_savings_amount
+    timestamptz last_seen_at
+  }
   azure_daily_costs {
     uuid org_id
     text subscription_id
@@ -135,16 +156,16 @@ erDiagram
   }
 ```
 
-Cost rows are keyed by subscription, not by connection. Disconnecting removes the credential and keeps the history.
+Cost rows are keyed by subscription, not by connection. Disconnecting removes the credential and keeps the history. Recommendations are the opposite: they are removed with the connection, because nothing could refresh them.
 
 ### How the code is split
 
 | Layer | Files | Rule it keeps |
 |---|---|---|
-| Pure rules | `src/lib/azure/costs.ts`, `src/lib/azure/alerts.ts`, `src/app/dashboard/_costs/lib.ts` | No input or output. Every money rule and alert rule is testable with plain values. |
+| Pure rules | `src/lib/azure/costs.ts`, `src/lib/azure/alerts.ts`, `src/lib/azure/advisor.ts`, `src/app/dashboard/_costs/lib.ts` | No input or output. Every money rule and alert rule is testable with plain values. |
 | Azure calls | `src/lib/azure/cost-client.ts` | The only module that holds the secret and the token. Errors are built from the HTTP status alone. Nothing here logs. |
 | Database access | `src/lib/db/azure.ts` | The single typed data layer. No query is written inside a component. |
-| Scheduled work | `src/app/api/cron/check-monitors/route.ts`, `azure-alerts.ts` | Reads, sends, stamps. The alert step takes its three side effects as arguments so its order can be tested without a database. |
+| Scheduled work | `src/app/api/cron/check-monitors/route.ts`, `azure-alerts.ts`, `azure-advice.ts` | Reads, sends, stamps. The alert step and the advice step take their side effects as arguments so their order can be tested without a database. |
 | Words | `src/lib/azure/format.ts`, `src/lib/notifications/cost-alerts.ts` | The page and the emails import the same wording for a day, an amount and an unusual day, so they cannot disagree. |
 | Screens | `src/app/dashboard/costs/`, `src/app/dashboard/_costs/ui.tsx`, `chart.tsx` | Server components. The page fetches and the screen decides what may be claimed. |
 
@@ -175,6 +196,13 @@ Cost rows are keyed by subscription, not by connection. Disconnecting removes th
 |              |  | SQL Database      =========             $86.40   | |
 |              |  | Storage           ======                $63.74   | |
 |              |  | Everything else   ==                    $13.92   | |
+|              |  +--------------------------------------------------+ |
+|              |  +--------------------------------------------------+ |
+|              |  | Ways to spend less                               | |
+|              |  | Right size or shut down idle VMs    $494 a year  | |
+|              |  |   On frontdesk-vm                                | |
+|              |  | Delete disks not attached...        $115 a year  | |
+|              |  | Azure Advisor's own suggestions, checked today   | |
 |              |  +--------------------------------------------------+ |
 |              |  +----------------------+  +------------------------+ |
 |              |  | Budget               |  | Connection             | |
@@ -268,22 +296,25 @@ Rendered from the real components with sample data. The organization, the person
 | Stamp an alert ledger only when a send was attempted | An office with no alert address hears about a passed budget the day it sets one | A provider outage after the attempt is not retried |
 | Changing the budget or the expiry date clears that alert's ledger, in a database trigger | The admin never needs a grant on a ledger column | One more trigger to maintain |
 | Judge password expiry even when the pull failed | An expired credential is the likeliest reason a pull fails | None found |
+| Show Azure's recommendations in Azure's words | What the admin reads matches the Azure portal, and a vendor's advice is not rewritten | Those sentences do not follow the product's own copy rules |
+| Recommendations are a current set, removed with the connection | Stale advice about someone's resources is worse than none | No history of what was suggested and when |
 | A stored client secret, for now | It is the path every Azure admin already knows | A long lived secret exists. Replacing it with a federated credential is the next piece of work |
 
 The full reasoning for each is in [DECISIONS.md](../../DECISIONS.md), entries dated 2026-12-24 and 2026-12-25.
 
 ## Verification
 
-All of this ran on 2026-12-25 on the alerts branch, with Node 22 and a local Supabase stack in Docker.
+All of this ran on 2026-12-25 on the savings branch, which sits on top of the alerts branch, with Node 22 and a local Supabase stack in Docker.
 
 | Check | Result |
 |---|---|
 | Type check (`tsc --noEmit`, strict) | Pass |
 | Lint, including the accessibility rules | Pass |
 | Production build | Pass |
-| Full test suite | 1,363 passed, 1 skipped, in 89 files |
-| Azure tenant isolation tests | 35 passed |
+| Full test suite | 1,397 passed, 1 skipped, in 90 files |
+| Azure tenant isolation tests | 45 passed |
 | Alert rules, alert wording, alert step | 22, 14 and 11 passed |
+| Savings suggestions: parsing, ranking, wording, the daily step, the Azure call | 24 passed |
 | Keyboard pass on the rendered screens | Every control shows the 2px focus ring. One h1, one main landmark. |
 | Secret scan before each commit | No leaks found |
 
@@ -298,13 +329,12 @@ The isolation suite showed one unrelated failure in roughly one run in ten. The 
 | Item | Type | Status |
 |---|---|---|
 | Run the connect step and one pull against a real Azure subscription | Verify | Not started. Needs a subscription and the app's environment keys. |
-| Apply migrations 026 and 027 to the hosted database before merging | Prevent | Not started. The sweep would ask for columns that are not there. |
+| Apply migrations 026, 027 and 028 to the hosted database before merging | Prevent | Not started. The sweep would ask for columns that are not there. |
 | Signed in browser pass with the accessibility scanner | Verify | Not started. The local clone has no auth keys. |
 | Replace the stored secret with a federated credential | Prevent | Planned next |
-| Cost recommendations from Azure Advisor | Feature | Planned |
 | The Azure side setup as Terraform, validated in CI | Feature | Planned |
 | AWS cost monitoring | Feature | Planned |
 
 ## Skills shown
 
-Azure Cost Management API, Microsoft Entra service principals and role assignment, least privilege design, Postgres row level security and column grants, database triggers, TypeScript, Next.js server components, scheduled jobs, alert deduplication, robust statistics for anomaly detection, test design against a real database, WCAG 2.2 AA.
+Azure Cost Management API, Azure Advisor API, Microsoft Entra service principals and role assignment, least privilege design, Postgres row level security and column grants, database triggers, TypeScript, Next.js server components, scheduled jobs, alert deduplication, robust statistics for anomaly detection, test design against a real database, WCAG 2.2 AA.

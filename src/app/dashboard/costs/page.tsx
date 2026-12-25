@@ -3,7 +3,11 @@ import { auth } from '@clerk/nextjs/server'
 import { requireAdmin } from '@/lib/auth/org-viewer'
 import { resolveUserNames } from '@/lib/auth/user-names'
 import { getEntitlements } from '@/lib/billing/entitlements'
-import { listAzureConnections, listAzureDailyCosts } from '@/lib/db/azure'
+import {
+  listAzureConnections,
+  listAzureDailyCosts,
+  listAzureRecommendations,
+} from '@/lib/db/azure'
 import { getNotificationSettings } from '@/lib/db/notification-settings'
 import { getOrgTimezone } from '@/lib/db/usage'
 
@@ -11,6 +15,7 @@ import {
   alertsCanReach,
   costsWindowStart,
   pickSubscription,
+  savingsView,
   summarizeCosts,
   unusualDaySentence,
 } from '../_costs/lib'
@@ -69,9 +74,14 @@ export default async function CostsPage({
     ? summarizeCosts({ rows: selectedRows, nowMs, timeZone })
     : null
 
-  const names = connection
-    ? await resolveUserNames([connection.createdBy])
-    : new Map<string, string>()
+  // Advice is read only for a live connection whose last ask was answered:
+  // nothing else would be shown.
+  const [names, recommendations] = await Promise.all([
+    connection ? resolveUserNames([connection.createdBy]) : new Map<string, string>(),
+    connection && connection.advisorStatus === 'ok'
+      ? listAzureRecommendations(connection.subscriptionId)
+      : [],
+  ])
 
   const done = asString(sp.done)
   return (
@@ -83,6 +93,17 @@ export default async function CostsPage({
       connectedBy={connection ? (names.get(connection.createdBy) ?? null) : null}
       summary={summary}
       unusualDay={unusualDaySentence(selectedRows, nowMs)}
+      savings={
+        connection
+          ? savingsView({
+              status: connection.advisorStatus,
+              checkedAt: connection.advisorCheckedAt,
+              recommendations,
+              nowMs,
+              timeZone,
+            })
+          : null
+      }
       alertsCanReach={alertsCanReach(notifications)}
       flash={FLASHES.includes(done) ? (done as CostsFlash) : null}
       error={asString(sp.error) || null}

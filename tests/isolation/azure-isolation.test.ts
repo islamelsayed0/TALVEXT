@@ -221,6 +221,9 @@ describe('sweep owned ledgers hold no authenticated write grant', () => {
     // Migration 027: the two ledgers added for expiry and unusual day alerts.
     ['credential_alerted_threshold', { credential_alerted_threshold: null }],
     ['anomaly_alerted_for_day', { anomaly_alerted_for_day: null }],
+    // Migration 028: when Azure Advisor was last asked, and how it went.
+    ['advisor_checked_at', { advisor_checked_at: new Date().toISOString() }],
+    ['advisor_status', { advisor_status: 'ok' }],
   ])('an admin updating %s is refused at the column grant', async (_column, patch) => {
     const { error } = await asUser(seed.adminA, seed.orgA.clerk_org_id, 'legacy')
       .from('azure_connections')
@@ -258,6 +261,126 @@ describe('sweep owned ledgers hold no authenticated write grant', () => {
       .select('total_cost')
       .eq('org_id', orgAId)
     expect(data).toEqual([{ total_cost: 12.34 }])
+  })
+})
+
+// Migration 028: Azure Advisor's cost recommendations. Seeded here, by the
+// service role, so nothing above sees rows it did not expect.
+describe('savings recommendations: admin readable, sweep written, gone with the connection', () => {
+  const TIPS = 'azure_recommendations'
+  const tipFor = (orgId: string, subscriptionId: string, id: string) => ({
+    org_id: orgId,
+    subscription_id: subscriptionId,
+    recommendation_id: id,
+    impact: 'High',
+    problem: 'A virtual machine is underutilized',
+    solution: 'Resize it or shut it down',
+    resource_name: `vm-${id}`,
+    savings_amount: 10,
+    annual_savings_amount: 120,
+    savings_currency: 'USD',
+  })
+  const asAdminA = () => asUser(seed.adminA, seed.orgA.clerk_org_id, 'v2')
+  const asAdminB = () => asUser(seed.adminB, seed.orgB.clerk_org_id, 'legacy')
+
+  beforeAll(async () => {
+    const { error } = await service
+      .from(TIPS)
+      .insert([tipFor(orgAId, GUIDS.subA, 'a-1'), tipFor(orgBId, GUIDS.subB, 'b-1')])
+    if (error) throw new Error(`Seeding recommendations failed: ${error.message}`)
+  })
+
+  it('an admin reads their own org, and only their own', async () => {
+    const a = await asAdminA().from(TIPS).select('recommendation_id')
+    expect(a.error).toBeNull()
+    expect(a.data).toEqual([{ recommendation_id: 'a-1' }])
+    const b = await asAdminB().from(TIPS).select('recommendation_id')
+    expect(b.error).toBeNull()
+    expect(b.data).toEqual([{ recommendation_id: 'b-1' }])
+  })
+
+  it('asking for the other org by id returns nothing', async () => {
+    const { data, error } = await asAdminB().from(TIPS).select('recommendation_id').eq('org_id', orgAId)
+    expect(error).toBeNull()
+    expect(data).toEqual([])
+  })
+
+  it('a member reads none: savings are money data', async () => {
+    const { data, error } = await asUser(seed.memberA, seed.orgA.clerk_org_id, 'v2')
+      .from(TIPS)
+      .select('recommendation_id')
+    expect(error).toBeNull()
+    expect(data).toEqual([])
+  })
+
+  it('an admin token CLAIM does not open it when the column says member', async () => {
+    const { data } = await asUser(seed.memberA, seed.orgA.clerk_org_id, 'v2', 'admin')
+      .from(TIPS)
+      .select('recommendation_id')
+    expect(data).toEqual([])
+  })
+
+  it('anon is refused outright', async () => {
+    const { error } = await createAnonClient().from(TIPS).select('recommendation_id')
+    expect(error).not.toBeNull()
+    expect(`${error?.code} ${error?.message}`).toMatch(/42501|permission denied/i)
+  })
+
+  it('an admin cannot add, change or remove a recommendation', async () => {
+    const insert = await asAdminA().from(TIPS).insert(tipFor(orgAId, GUIDS.subA, 'forged'))
+    expect(insert.error).not.toBeNull()
+    expect(`${insert.error?.code} ${insert.error?.message}`).toMatch(/42501|permission denied/i)
+    await asAdminA().from(TIPS).update({ solution: 'changed' }).eq('org_id', orgAId)
+    await asAdminA().from(TIPS).delete().eq('org_id', orgAId)
+    const { data } = await service
+      .from(TIPS)
+      .select('recommendation_id, solution')
+      .eq('org_id', orgAId)
+    expect(data).toEqual([{ recommendation_id: 'a-1', solution: 'Resize it or shut it down' }])
+  })
+
+  it('the table refuses an impact it does not know and a negative saving', async () => {
+    const impact = await service
+      .from(TIPS)
+      .insert({ ...tipFor(orgAId, GUIDS.subA, 'bad-impact'), impact: 'Severe' })
+    expect(impact.error).not.toBeNull()
+    const saving = await service
+      .from(TIPS)
+      .insert({ ...tipFor(orgAId, GUIDS.subA, 'bad-saving'), savings_amount: -1 })
+    expect(saving.error).not.toBeNull()
+  })
+
+  it('disconnecting removes that subscription\'s recommendations, and no other', async () => {
+    // A second subscription in org B, connected and then disconnected by
+    // org B's own admin: the path the disconnect page takes.
+    const subC = '77777777-cccc-4777-8777-777777777777'
+    const { data: conn, error: connErr } = await service
+      .from('azure_connections')
+      .insert({
+        org_id: orgBId,
+        subscription_id: subC,
+        tenant_id: GUIDS.tenantB,
+        client_id: GUIDS.clientB,
+        encrypted_secret: encryptApiKey('FAKE-AZURE-SECRET-orgB-second'), // gitleaks:allow
+        created_by: seed.adminB,
+      })
+      .select('id')
+      .single()
+    if (connErr || !conn) throw new Error(`Seeding second connection failed: ${connErr?.message}`)
+    const { error: tipErr } = await service.from(TIPS).insert(tipFor(orgBId, subC, 'c-1'))
+    if (tipErr) throw new Error(`Seeding its recommendation failed: ${tipErr.message}`)
+
+    const { error } = await asAdminB().from('azure_connections').delete().eq('id', conn.id)
+    expect(error).toBeNull()
+
+    const { data } = await service
+      .from(TIPS)
+      .select('recommendation_id')
+      .eq('org_id', orgBId)
+      .order('recommendation_id')
+    expect(data).toEqual([{ recommendation_id: 'b-1' }])
+    const other = await service.from(TIPS).select('recommendation_id').eq('org_id', orgAId)
+    expect(other.data).toEqual([{ recommendation_id: 'a-1' }])
   })
 })
 

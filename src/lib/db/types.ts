@@ -140,6 +140,8 @@ export type Database = {
       }
       azure_connections: {
         Row: {
+          advisor_checked_at: string | null
+          advisor_status: string | null
           anomaly_alerted_for_day: string | null
           budget_alerted_for_month: string | null
           client_id: string
@@ -159,6 +161,8 @@ export type Database = {
           updated_at: string
         }
         Insert: {
+          advisor_checked_at?: string | null
+          advisor_status?: string | null
           anomaly_alerted_for_day?: string | null
           budget_alerted_for_month?: string | null
           client_id: string
@@ -178,6 +182,8 @@ export type Database = {
           updated_at?: string
         }
         Update: {
+          advisor_checked_at?: string | null
+          advisor_status?: string | null
           anomaly_alerted_for_day?: string | null
           budget_alerted_for_month?: string | null
           client_id?: string
@@ -234,6 +240,59 @@ export type Database = {
         Relationships: [
           {
             foreignKeyName: "azure_daily_costs_org_id_fkey"
+            columns: ["org_id"]
+            isOneToOne: false
+            referencedRelation: "organizations"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      azure_recommendations: {
+        Row: {
+          annual_savings_amount: number | null
+          impact: string
+          last_seen_at: string
+          org_id: string
+          problem: string
+          recommendation_id: string
+          resource_name: string | null
+          resource_type: string | null
+          savings_amount: number | null
+          savings_currency: string | null
+          solution: string
+          subscription_id: string
+        }
+        Insert: {
+          annual_savings_amount?: number | null
+          impact: string
+          last_seen_at?: string
+          org_id: string
+          problem: string
+          recommendation_id: string
+          resource_name?: string | null
+          resource_type?: string | null
+          savings_amount?: number | null
+          savings_currency?: string | null
+          solution: string
+          subscription_id: string
+        }
+        Update: {
+          annual_savings_amount?: number | null
+          impact?: string
+          last_seen_at?: string
+          org_id?: string
+          problem?: string
+          recommendation_id?: string
+          resource_name?: string | null
+          resource_type?: string | null
+          savings_amount?: number | null
+          savings_currency?: string | null
+          solution?: string
+          subscription_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "azure_recommendations_org_id_fkey"
             columns: ["org_id"]
             isOneToOne: false
             referencedRelation: "organizations"
