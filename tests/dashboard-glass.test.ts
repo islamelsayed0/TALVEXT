@@ -86,6 +86,17 @@ describe('the glass frame', () => {
     }
   })
 
+  it('still marks the current choice and the primary action in high contrast mode', () => {
+    const forced = block(css, '@media (forced-colors: active)')
+    expect(forced).toContain('.glass-seg [aria-current]:not(:focus-visible)')
+    expect(forced).toContain('.nav-item[aria-current="page"]:not(:focus-visible)')
+    expect(forced).toContain('outline: 2px solid CanvasText')
+    expect(forced).toMatch(/\.pill-primary \{\s*border: 1px solid ButtonText/)
+    // And the filled status shapes survive it.
+    const mark = readFileSync('src/components/status-mark.tsx', 'utf8')
+    expect(mark).toContain("tone === 'pending' ? '' : 'forced-colors:bg-[CanvasText]'")
+  })
+
   it('never drops the focus ring to make the glass cleaner', () => {
     expect(shell).not.toContain('outline-none')
     expect(home).not.toContain('outline-none')

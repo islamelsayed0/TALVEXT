@@ -719,6 +719,21 @@
     backdrop-filter: blur(28px) saturate(160%);
   }
   /* Someone who asked the system for less transparency gets none of it. */
+  /* High contrast mode removes fills and shadows, which is all that marked
+   * the current choice and the primary action. Both get a line it keeps.
+   * A focused control keeps the focus ring instead. */
+  @media (forced-colors: active) {
+    .glass-seg [aria-current]:not(:focus-visible),
+    .glass-rail .nav-item[aria-current="page"]:not(:focus-visible),
+    .glass-drawer .nav-item[aria-current="page"]:not(:focus-visible) {
+      outline: 2px solid CanvasText;
+      outline-offset: -2px;
+    }
+    .pill-primary {
+      border: 1px solid ButtonText;
+    }
+  }
+
   @media (prefers-reduced-transparency: reduce) {
     .glass-rail,
     .glass-drawer,
