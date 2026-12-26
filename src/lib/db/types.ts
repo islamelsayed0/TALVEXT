@@ -915,9 +915,11 @@ export type Database = {
           id: string
           incident_id: string | null
           org_id: string
+          owned_by: string | null
           resolved_at: string | null
           status: string
           submitted_by: string
+          taken_at: string | null
           title: string
           updated_at: string
         }
@@ -929,9 +931,11 @@ export type Database = {
           id?: string
           incident_id?: string | null
           org_id: string
+          owned_by?: string | null
           resolved_at?: string | null
           status?: string
           submitted_by: string
+          taken_at?: string | null
           title: string
           updated_at?: string
         }
@@ -943,9 +947,11 @@ export type Database = {
           id?: string
           incident_id?: string | null
           org_id?: string
+          owned_by?: string | null
           resolved_at?: string | null
           status?: string
           submitted_by?: string
+          taken_at?: string | null
           title?: string
           updated_at?: string
         }
@@ -971,6 +977,13 @@ export type Database = {
             referencedRelation: "organizations"
             referencedColumns: ["id"]
           },
+          {
+            foreignKeyName: "tickets_owner_is_org_member"
+            columns: ["org_id", "owned_by"]
+            isOneToOne: false
+            referencedRelation: "org_members"
+            referencedColumns: ["org_id", "clerk_user_id"]
+          },
         ]
       }
     }
@@ -981,6 +994,7 @@ export type Database = {
       clerk_active_org_id: { Args: never; Returns: string }
       clerk_is_org_admin: { Args: never; Returns: boolean }
       clerk_user_id: { Args: never; Returns: string }
+      hand_back_ticket: { Args: { p_ticket_id: string }; Returns: string }
       inventory_access_gate: { Args: never; Returns: boolean }
       is_org_admin: { Args: { p_org_id: string }; Returns: boolean }
       member_audience_tags: { Args: never; Returns: string[] }
@@ -992,6 +1006,7 @@ export type Database = {
       org_api_key_providers: { Args: never; Returns: string[] }
       org_has_api_key: { Args: never; Returns: boolean }
       status_page_is_public: { Args: { p_org_id: string }; Returns: boolean }
+      take_ticket: { Args: { p_ticket_id: string }; Returns: string }
       upsert_monitor_daily_rollups: {
         Args: { p_day: string }
         Returns: undefined
@@ -1161,6 +1176,14 @@ export type TicketEventType =
   | "auto_closed"
   | "created_from_incident"
   | "created_from_chat"
+  // Ownership (migration 031). Written by the trail trigger when owned_by
+  // changes, through take_ticket() and hand_back_ticket().
+  | "taken"
+  | "handed_back"
+/** What take_ticket() answers. already_taken is the lost race, not an error. */
+export type TakeTicketOutcome = "taken" | "already_yours" | "already_taken"
+/** What hand_back_ticket() answers. not_held means somebody got there first. */
+export type HandBackTicketOutcome = "handed_back" | "not_held"
 // BYOK vault and AI support chat (Task 5).
 export type OrgApiKey = Tables<"org_api_keys">
 export type ApiKeyEvent = Tables<"api_key_events">
@@ -1198,6 +1221,8 @@ export type AuditAction =
   | "ticket_status_changed"
   | "ticket_canceled"
   | "ticket_reopened"
+  | "ticket_taken"
+  | "ticket_handed_back"
 // Knowledge base (F14).
 export type Article = Tables<"articles">
 export type ArticleStatus = "draft" | "published"
