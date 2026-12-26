@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import { syncAzureAdvice, type AzureAdviceDeps } from '@/app/api/cron/check-monitors/azure-advice'
+import { syncAzureAdvice, type AzureAdviceDeps } from '@/app/api/cron/collect-costs/azure-advice'
 import { SAVINGS_SHOWN, savingsView } from '@/app/dashboard/_costs/lib'
 import {
   ADVISOR_MAX_KEPT,

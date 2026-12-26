@@ -23,7 +23,7 @@ import {
  * one. Runs once per connection per day, right after the pull, because that
  * is the one moment the numbers are new. Every decision is a pure function
  * in src/lib/azure/alerts.ts; this reads, sends and stamps, through three
- * functions the sweep hands in so the order of those steps can be tested
+ * functions the caller hands in so the order of those steps can be tested
  * without a database or a network.
  *
  * A ledger is stamped only when something was actually attempted on a
@@ -37,7 +37,7 @@ import {
  * summarizeCosts, the function the screen's headline uses, so the email and
  * the page it links to cannot disagree about the total.
  *
- * Never throws: it can never fail the sweep. Returns how many alerts went
+ * Never throws: it can never fail the run. Returns how many alerts went
  * out.
  *
  * AWS uses this same function (migration 030). An AWS account arrives as a

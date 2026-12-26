@@ -43,8 +43,8 @@ const FLASHES: readonly string[] = [
  * it is, apart from the words.
  *
  * The plan is read here and passed down. Without it the page explains the
- * plan instead of showing controls, and the connect action and the sweep
- * enforce the same rule on their own side.
+ * plan instead of showing controls, and the connect action and the daily
+ * collection enforce the same rule on their own side.
  */
 export default async function CostsPage({
   searchParams,

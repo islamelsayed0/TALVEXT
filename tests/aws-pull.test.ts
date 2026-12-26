@@ -5,13 +5,13 @@ import {
   type AwsDailyRow,
   type AwsPullDeps,
   type AwsPullStamp,
-} from '@/app/api/cron/check-monitors/aws-pull'
+} from '@/app/api/cron/collect-costs/aws-pull'
 import {
   evaluateAzureAlerts,
   type AzureAlertDeps,
   type AzureAlertStamp,
   type StoredCostRow,
-} from '@/app/api/cron/check-monitors/azure-alerts'
+} from '@/app/api/cron/collect-costs/azure-alerts'
 import { AwsApiError } from '@/lib/aws/errors'
 
 /**

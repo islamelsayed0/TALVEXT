@@ -10,8 +10,8 @@ import { createAdminClient } from '@/lib/db/admin'
  *
  * Why the service role: the encrypted_secret column is withheld from the
  * authenticated SELECT grant (migration 026), so no user session, not even
- * the admin who pasted it, can read the ciphertext. The cron sweep carries
- * no user session at all, so it reads here, through the narrow service role
+ * the admin who pasted it, can read the ciphertext. The scheduled cost
+ * collection carries no user session at all, so it reads here, through the narrow service role
  * exception (see the allowlist in admin.ts), by connection id, and decrypts
  * in request scope.
  *

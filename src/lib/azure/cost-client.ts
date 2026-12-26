@@ -269,7 +269,7 @@ export async function queryUsageDetailsCosts(args: {
 
 export type DailyCostPull = {
   entries: AzureCostEntry[]
-  /** Which API answered; carried into the sweep's counts, never required. */
+  /** Which API answered. Informational, never required. */
   source: 'query' | 'usage_details'
 }
 

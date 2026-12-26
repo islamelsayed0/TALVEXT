@@ -5,7 +5,7 @@ import {
   type AzureDailyRow,
   type AzurePullDeps,
   type AzurePullStamp,
-} from '@/app/api/cron/check-monitors/azure-pull'
+} from '@/app/api/cron/collect-costs/azure-pull'
 import { AzureApiError, pullDailyCostEntries } from '@/lib/azure/cost-client'
 import { AZURE_MAX_QUERY_PAGES } from '@/lib/azure/costs'
 

@@ -71,7 +71,7 @@ export type LogEvent =
   | 'cron.digest.send_failed'
   | 'cron.digest.org_failed'
   | 'cron.digest.stamp_failed'
-  // The daily Azure cost pull that rides the sweep (BRD F23). Names and
+  // The daily Azure cost pull (BRD F23). Names and
   // statuses only; never a subscription id, a tenant id, or any credential.
   | 'cron.azure.list_failed'
   | 'cron.azure.stamp_failed'
@@ -87,6 +87,14 @@ export type LogEvent =
   | 'cron.aws.stamp_failed'
   | 'aws.pull.failed'
   | 'cron.aws.alerts_failed'
+  // Cloud cost collection, the scheduled job the two pulls above run in
+  // (/api/cron/collect-costs). Counts and names only, as for the sweep.
+  | 'cron.costs.complete'
+  | 'cron.costs.steps_failed'
+  | 'cron.costs.heartbeat_stamp_failed'
+  | 'cron.costs.entitlements_failed'
+  | 'cron.costs.routing_failed'
+  | 'cron.costs.connection_failed'
   // Document suggestions on the ticket form. The name only; never a draft,
   // a term, or a result.
   | 'help.suggestions.failed'

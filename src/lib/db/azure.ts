@@ -28,7 +28,7 @@ import { OrgNotSyncedError } from './monitors'
  * returned, never logged, and never put in an error. Nothing in this module
  * can read it back: encrypted_secret is not in the authenticated SELECT
  * grant, so the selects below name their columns and leave it out. The one
- * reader is the sweep, through lib/azure/credential-vault.ts.
+ * reader is the daily cost collection, through lib/azure/credential-vault.ts.
  */
 
 export type AzureConnectionSummary = {

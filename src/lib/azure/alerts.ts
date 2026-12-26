@@ -2,7 +2,7 @@
  * The three things the daily pull can tell an admin about, as pure
  * decisions: the password is about to expire, the month passed its budget,
  * and a day cost far more than a typical one. The cert-alerts construction:
- * the sweep feeds in what it read and what the ledger remembers, and gets
+ * the cost collection run feeds in what it read and what the ledger remembers, and gets
  * back at most one thing to send plus the new ledger value. No I/O here.
  *
  * Each alert is sent once. The ledgers that remember "already sent" are

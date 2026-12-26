@@ -17,7 +17,7 @@ import type { AlertEmail } from './email'
 
 /**
  * The words of the three cloud cost alerts, for email and for Discord. Pure
- * builders, like the certificate copy beside them: the sweep decides whether
+ * builders, like the certificate copy beside them: the cost collection run decides whether
  * to send, this decides what it says.
  *
  * Two rules the copy keeps. A subscription is named by its last four

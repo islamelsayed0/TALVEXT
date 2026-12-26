@@ -9,10 +9,11 @@ import { mintFederationAssertion } from './workload-identity'
 
 /**
  * An Azure access token for one connection, by whichever way it signs in
- * (migration 029). The sweep calls this and does not care which.
+ * (migration 029). The daily cost collection calls this and does not care
+ * which.
  *
  * Null means the row vanished between the list and this call (a disconnect
- * mid sweep): nothing to pull and nothing to stamp. Every other failure
+ * mid run): nothing to pull and nothing to stamp. Every other failure
  * throws and is the pull's failure.
  *
  * The side effects are injectable so the choice between the two ways is
