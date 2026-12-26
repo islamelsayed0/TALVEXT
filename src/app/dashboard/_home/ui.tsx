@@ -2,7 +2,6 @@ import Link from 'next/link'
 
 import { StatusText } from '@/components/status-mark'
 
-import { primaryButton } from '../monitors/ui'
 import {
   moreLowSentence,
   type AttentionRow,
@@ -26,10 +25,10 @@ import {
 // Table cells. The alignment and the vertical padding are kept out of the
 // shared part, so a variant never sets one property twice.
 const HEAD =
-  'border-b border-white/8 px-3 py-[9px] first:pl-[18px] last:pr-[18px] text-[12.5px] font-medium whitespace-nowrap text-muted-foreground'
+  'border-b border-white/8 px-3 py-[9px] first:pl-[18px] last:pr-[18px] max-[359px]:px-2 max-[359px]:first:pl-3 max-[359px]:last:pr-3 text-[12.5px] font-medium whitespace-nowrap text-muted-foreground'
 const TH = `${HEAD} text-left`
 const TH_NUM = `${HEAD} text-right`
-const CELL = 'border-b border-white/8 px-3 align-middle first:pl-[18px] last:pr-[18px]'
+const CELL = 'border-b border-white/8 px-3 align-middle first:pl-[18px] last:pr-[18px] max-[359px]:px-2 max-[359px]:first:pl-3 max-[359px]:last:pr-3'
 const TD = `${CELL} py-2.5`
 const TD_NUM = `${TD} text-right whitespace-nowrap tabular-nums`
 /** The one cell of a table with nothing to list. */
@@ -37,9 +36,14 @@ const TD_EMPTY = `${CELL} text-secondary-foreground`
 const H2 = 'text-[15px] font-semibold text-foreground'
 /** The link to the full page, beside a section's title. Underlined, so it is
  * not a link by color alone. */
+// The one primary action. Not the shared primaryButton: that carries a 12px
+// radius in the utilities layer, which beat the pill and drew a rectangle.
+const PILL =
+  'pill-primary inline-flex items-center justify-center px-[18px] py-2.5 text-sm font-semibold text-primary-foreground max-lg:min-h-11'
+
 const MORE =
   // The padding and its negative margin give a thumb 44px without moving a line.
-  'text-[13px] text-secondary-foreground underline underline-offset-[3px] hover:text-foreground max-md:-my-3 max-md:py-3'
+  'text-[13px] text-secondary-foreground underline underline-offset-[3px] hover:text-foreground max-lg:-my-3 max-lg:inline-block max-lg:py-3 max-lg:leading-5'
 
 /**
  * The count strip. One bordered row; the cells are told apart by hairlines.
@@ -53,7 +57,7 @@ const MORE =
 function Strip({ cells }: { cells: StripCell[] }) {
   const five = cells.length > 4
   const columns = five
-    ? 'grid-cols-2 md:grid-cols-3 xl:grid-cols-5'
+    ? 'grid-cols-2 sm:grid-cols-3 xl:grid-cols-5'
     : 'grid-cols-2 lg:grid-cols-4'
   return (
     <nav
@@ -106,7 +110,7 @@ function Tabs({ tabs }: { tabs: AttentionTab[] }) {
           key={tab.key}
           href={tab.href}
           aria-current={tab.current ? 'true' : undefined}
-          className={`inline-flex items-center gap-1 px-[13px] py-[5px] text-[13.5px] font-medium whitespace-nowrap transition-colors duration-150 max-md:min-h-11 max-md:px-4 ${
+          className={`inline-flex items-center gap-1 px-[13px] py-[5px] text-[13.5px] font-medium whitespace-nowrap transition-colors duration-150 max-lg:min-h-11 max-lg:px-4 max-[359px]:px-3 ${
             tab.current
               ? 'text-foreground'
               : 'text-muted-foreground hover:text-foreground'
@@ -127,10 +131,10 @@ function AttentionTable({
   emptyText: string
 }) {
   return (
-    <div className="overflow-x-auto">
+    <div className="glass-panel mt-3 overflow-x-auto">
       <table
         aria-labelledby="attention-title"
-        className="glass-panel mt-3 w-full text-[14px]"
+        className="w-full border-collapse text-[14px]"
       >
         <thead>
           <tr>
@@ -242,9 +246,10 @@ function LowStockTable({ stock }: { stock: LowStock }) {
         href="/dashboard/inventory"
         more="All inventory"
       />
+      <div className="glass-panel mt-3 overflow-x-auto">
       <table
         aria-labelledby="low-title"
-        className="glass-panel mt-3 w-full text-[14px]"
+        className="w-full border-collapse text-[14px]"
       >
         <thead>
           <tr>
@@ -283,6 +288,7 @@ function LowStockTable({ stock }: { stock: LowStock }) {
           )}
         </tbody>
       </table>
+      </div>
       {more ? (
         <p className="mt-2.5 px-3 text-[13px] text-muted-foreground">{more}</p>
       ) : null}
@@ -299,9 +305,10 @@ function CloudTable({ cloud }: { cloud: CloudOverview }) {
         href="/dashboard/costs"
         more="All cloud costs"
       />
+      <div className="glass-panel mt-3 overflow-x-auto">
       <table
         aria-labelledby="cloud-title"
-        className="glass-panel mt-3 w-full text-[14px]"
+        className="w-full border-collapse text-[14px]"
       >
         <thead>
           <tr>
@@ -346,6 +353,7 @@ function CloudTable({ cloud }: { cloud: CloudOverview }) {
           ) : null}
         </tbody>
       </table>
+      </div>
     </section>
   )
 }
@@ -396,7 +404,7 @@ export function DashboardHome({
             {checked ? ` ${checked}` : null}
           </p>
         </div>
-        <Link href="/dashboard/help/ticket" className={`${primaryButton} pill-primary flex-none max-md:min-h-11`}>
+        <Link href="/dashboard/help/ticket" className={`${PILL} flex-none`}>
           New ticket
         </Link>
       </div>
@@ -420,7 +428,7 @@ export function DashboardHome({
         ) : null}
       </section>
 
-      <div className="grid gap-x-7 lg:grid-cols-2">
+      <div className="grid gap-x-7 min-[700px]:grid-cols-2">
         <LowStockTable stock={stock} />
         {cloud ? <CloudTable cloud={cloud} /> : null}
       </div>

@@ -422,8 +422,8 @@
   .glass {
     position: relative;
     background: rgba(255, 255, 255, 0.03);
-    backdrop-filter: blur(12px);
     -webkit-backdrop-filter: blur(12px);
+    backdrop-filter: blur(12px);
     box-shadow: inset 0 1px 1px rgba(255, 255, 255, 0.09);
   }
   .glass::before {
@@ -453,8 +453,8 @@
   .glass-accent {
     position: relative;
     background: rgba(61, 139, 255, 0.12);
-    backdrop-filter: blur(12px);
     -webkit-backdrop-filter: blur(12px);
+    backdrop-filter: blur(12px);
     box-shadow:
       inset 0 1px 1px rgba(255, 255, 255, 0.14),
       0 14px 34px -12px rgba(0, 0, 0, 0.7),
@@ -511,8 +511,8 @@
     position: relative;
     background: rgba(255, 255, 255, 0.01);
     background-blend-mode: luminosity;
-    backdrop-filter: blur(4px);
     -webkit-backdrop-filter: blur(4px);
+    backdrop-filter: blur(4px);
     box-shadow: inset 0 1px 1px rgba(255, 255, 255, 0.1);
     overflow: hidden;
   }
@@ -545,8 +545,8 @@
     position: relative;
     overflow: hidden;
     background: rgba(255, 255, 255, 0.035);
-    backdrop-filter: blur(14px);
     -webkit-backdrop-filter: blur(14px);
+    backdrop-filter: blur(14px);
   }
   .landing-frame {
     box-shadow:
@@ -592,8 +592,8 @@
   .glass-pane {
     position: relative;
     background: rgba(11, 10, 8, 0.42);
-    backdrop-filter: blur(26px) saturate(150%);
     -webkit-backdrop-filter: blur(26px) saturate(150%);
+    backdrop-filter: blur(26px) saturate(150%);
     box-shadow: 0 32px 80px -32px rgba(0, 0, 0, 0.75);
   }
   .glass-pane::before {
@@ -667,19 +667,18 @@
     border-radius: 16px;
     overflow: hidden;
   }
-  /* A table that is itself the pane. Separate borders, or the rounded
-   * corners clip nothing. */
-  table.glass-panel {
-    border-collapse: separate;
-    border-spacing: 0;
-  }
   .glass-rail .nav-item {
     border-radius: 10px;
   }
+  /* The current item and the current choice carry a hairline ring as well
+   * as their lift. The lift alone was 1.5 to 1 against what surrounds it,
+   * which is not enough to tell which one is chosen; the ring is over 3. */
   .glass-rail .nav-item[aria-current="page"],
   .glass-drawer .nav-item[aria-current="page"] {
     background: rgba(255, 255, 255, 0.12);
-    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.18);
+    box-shadow:
+      inset 0 0 0 1px rgba(255, 255, 255, 0.42),
+      inset 0 1px 0 rgba(255, 255, 255, 0.18);
   }
   /* The filter: one pill holding its choices, the current one raised. */
   .glass-seg,
@@ -696,6 +695,7 @@
   .glass-seg [aria-current] {
     background: rgba(255, 255, 255, 0.15);
     box-shadow:
+      inset 0 0 0 1px rgba(255, 255, 255, 0.42),
       inset 0 1px 0 rgba(255, 255, 255, 0.24),
       0 1px 2px rgba(0, 0, 0, 0.4);
   }
@@ -706,6 +706,10 @@
     box-shadow:
       inset 0 1px 0 rgba(255, 255, 255, 0.45),
       0 10px 22px -12px rgba(61, 139, 255, 0.9);
+    transition: filter 150ms;
+  }
+  .pill-primary:hover {
+    filter: brightness(1.08);
   }
   /* The drawer slides over page content, not over the lit background, so it
    * carries a darker floor under the same sheen to keep the menu readable. */
@@ -739,7 +743,9 @@
     .glass-drawer,
     .glass-bar,
     .glass-panel,
-    .glass-seg {
+    .glass-seg,
+    .dash-lit .glass,
+    .dash-lit .glass-accent {
       background: var(--card);
       -webkit-backdrop-filter: none;
       backdrop-filter: none;

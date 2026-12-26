@@ -29,6 +29,9 @@ describe('the glass frame', () => {
     expect(shell).toMatch(/<aside[\s\S]{0,160}glass-rail/)
     expect(shell).toContain('glass-drawer')
     expect(shell).toContain('glass-bar sticky top-0')
+    // Phone layout holds until 1024px: at 768 the open rail left 458px of page.
+    expect(shell).toMatch(/glass-bar sticky top-0[^"]*lg:hidden/)
+    expect(shell).not.toMatch(/\bmd:/)
   })
 
   it('lights the page behind the glass instead of leaving it flat', () => {
@@ -41,7 +44,9 @@ describe('the glass frame', () => {
   it('makes the count strip, the filter and all three tables panes of glass', () => {
     expect(home).toMatch(/aria-label="Counts"\s+className="glass-panel/)
     expect(home).toMatch(/aria-label="Filter what needs your attention"\s+className="glass-seg/)
-    expect(home.match(/<table[\s\S]{0,90}className="glass-panel /g)).toHaveLength(3)
+    // The pane is the wrapper, so its shadow is not cut and a wide table
+    // scrolls inside it.
+    expect(home.match(/<div className="glass-panel mt-3 overflow-x-auto">\s*<table/g)).toHaveLength(3)
   })
 
   it('keeps a space between a filter choice and its count', () => {
@@ -53,6 +58,12 @@ describe('the glass frame', () => {
   it('draws the one primary action as the approved pill', () => {
     expect(home).toContain('pill-primary')
     expect(block(css, '.pill-primary {')).toContain('border-radius: 999px')
+    // The shared button's own radius sits in a later layer and would win.
+    const pill = /const PILL =\s*'([^']+)'/.exec(home)?.[1] ?? ''
+    expect(pill).toContain('pill-primary')
+    expect(pill).not.toMatch(/rounded-|bg-primary/)
+    expect(home).not.toMatch(/import \{[^}]*primaryButton/)
+    expect(block(css, '.pill-primary:hover {')).toContain('brightness')
   })
 
   it('gives someone who asked for less transparency a solid frame', () => {
@@ -67,11 +78,11 @@ describe('the glass frame', () => {
   it('sizes the touch controls of the narrow layout at 44px', () => {
     // The menu button, and every row of the drawer.
     expect(shell).toMatch(/aria-label="Open menu"[\s\S]{0,220}h-11 w-11/)
-    expect(shell.match(/max-md:min-h-11/g)?.length).toBe(3)
+    expect(shell.match(/max-lg:min-h-11/g)?.length).toBe(3)
     // On the page itself: each filter choice, and the primary action.
-    expect(home.match(/max-md:min-h-11/g)?.length).toBe(2)
+    expect(home.match(/max-lg:min-h-11/g)?.length).toBe(2)
     // The two links beside a section title grow without moving a line.
-    expect(home).toContain('max-md:-my-3 max-md:py-3')
+    expect(home).toContain('max-lg:-my-3 max-lg:inline-block max-lg:py-3 max-lg:leading-5')
   })
 
   it('writes the prefixed blur before the unprefixed one, so the build keeps both', () => {
@@ -95,6 +106,29 @@ describe('the glass frame', () => {
     // And the filled status shapes survive it.
     const mark = readFileSync('src/components/status-mark.tsx', 'utf8')
     expect(mark).toContain("tone === 'pending' ? '' : 'forced-colors:bg-[CanvasText]'")
+  })
+
+  it('marks the current choice with a ring, not with lift alone', () => {
+    for (const opening of ['.glass-rail .nav-item[aria-current="page"],', '.glass-seg [aria-current] {']) {
+      expect(block(css, opening)).toContain('inset 0 0 0 1px rgba(255, 255, 255, 0.42)')
+    }
+  })
+
+  it('moves the assistant into the top bar on a narrow screen, where it covers nothing', () => {
+    const ask = readFileSync('src/app/dashboard/_shell/ask-talvext-widget.tsx', 'utf8')
+    expect(ask).toContain('max-lg:top-2 max-lg:right-3 max-lg:bottom-auto max-lg:flex-col-reverse')
+    expect(ask).toContain('bottom-[max(1.5rem,env(safe-area-inset-bottom))]')
+  })
+
+  it('opens the menu as a dialog above everything, with the page behind it inert', () => {
+    expect(shell).toMatch(/role="dialog"\s+aria-modal="true"\s+aria-label="Menu"\s+className="fixed inset-0 z-\[60\] lg:hidden"/)
+    expect(shell).toContain('inert={mobileOpen}')
+    expect(shell).toContain("if (e.key === 'Escape') setMobileOpen(false)")
+    expect(shell).toContain('{mobileOpen ? null : (')
+  })
+
+  it('lets the menu scroll inside itself on a short screen', () => {
+    expect(shell).toMatch(/aria-label="Primary"\s+className="[^"]*min-h-0[^"]*overflow-y-auto/)
   })
 
   it('never drops the focus ring to make the glass cleaner', () => {

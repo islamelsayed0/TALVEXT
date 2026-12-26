@@ -28,12 +28,32 @@ has to get past that number. Reduced transparency still falls back to solid
 surfaces, and touch controls on a narrow screen are still 44px.
 
 **Narrow screens.** The layout is checked from 320px, the width of a small
-or folded phone, up through a foldable opened flat. The floating assistant
-pill keeps clear of a phone's bottom edge.
+or folded phone, up through a foldable opened flat. The phone layout, top
+bar and menu drawer, now holds until 1024px: at 768px the open rail left
+the page 458px, narrower than on the phone it had just grown from.
+
+**The assistant on a narrow screen.** On a desktop it floats bottom right,
+as approved. Below 1024px it sits in the top bar instead. Floating over a
+phone's page it covered the filter at 320px and a table row at 390px, and
+no amount of bottom padding fixes that anywhere but the end of the scroll.
+
+**After an outside review of this look.** A second review was pointed at
+the approved look itself and told not to argue with it. What it found and
+what changed: the primary action was drawing as a rectangle because the
+shared button's radius beat the pill; the current filter choice and menu
+item were marked by lift alone at about 1.5 to 1, and now carry a hairline
+ring; the open menu is a dialog, above the assistant, with the page behind
+it inert; the menu scrolls inside itself on a short screen; a table's pane
+is its wrapper, so the shadow is no longer cut; and high contrast mode
+keeps the status shapes and the current choice. The worst case contrast
+test covers the rail at the top edge of the screen. Measured on the
+rendered page, the lowest text contrast found was 5.47 to 1.
 
 **Affects.** `src/app/globals.css`, `src/app/dashboard/_home/ui.tsx`,
-`src/app/dashboard/_shell/ask-talvext-widget.tsx`. Other signed in pages are
-not yet moved onto these classes.
+`src/app/dashboard/_shell/ask-talvext-widget.tsx`,
+`src/app/dashboard/_shell/dashboard-shell.tsx`,
+`src/components/status-mark.tsx`. Other signed in pages are not yet moved
+onto these classes.
 
 ## 2026-12-26 — The signed in frame gets a glass finish, on the navigation layer only
 

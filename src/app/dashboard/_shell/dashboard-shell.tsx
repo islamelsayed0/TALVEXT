@@ -3,7 +3,7 @@
 import { OrganizationSwitcher, UserButton } from '@clerk/nextjs'
 import Link from 'next/link'
 import { usePathname } from 'next/navigation'
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 
 import { Wordmark } from '@/components/brand/wordmark'
 
@@ -63,7 +63,7 @@ function NavRow({
       aria-current={active ? 'page' : undefined}
       aria-label={collapsed ? collapsedName : undefined}
       title={collapsed ? collapsedName : undefined}
-      className={`nav-item flex items-center gap-3 rounded-nav py-2 max-md:min-h-11 text-[13.5px] font-medium transition-colors duration-150 ${
+      className={`nav-item flex items-center gap-3 rounded-nav py-2 max-lg:min-h-11 text-[13.5px] font-medium transition-colors duration-150 ${
         collapsed ? 'justify-center px-0' : 'px-3'
       }`}
     >
@@ -102,7 +102,7 @@ function SettingsRow({
       aria-current={active ? 'page' : undefined}
       aria-label={collapsed ? 'Settings' : undefined}
       title={collapsed ? 'Settings' : undefined}
-      className={`nav-item flex items-center gap-3 rounded-nav py-2 max-md:min-h-11 text-[13.5px] font-medium transition-colors duration-150 ${
+      className={`nav-item flex items-center gap-3 rounded-nav py-2 max-lg:min-h-11 text-[13.5px] font-medium transition-colors duration-150 ${
         collapsed ? 'justify-center px-0' : 'px-3'
       }`}
     >
@@ -166,7 +166,10 @@ function SidebarBody({
       </div>
 
       {/* Middle: the role aware nav. */}
-      <nav aria-label="Primary" className="flex flex-1 flex-col gap-0.5">
+      <nav
+        aria-label="Primary"
+        className="-m-1 flex min-h-0 flex-1 flex-col gap-0.5 overflow-y-auto overscroll-contain p-1"
+      >
         {navItems.map((item) => (
           <NavRow
             key={item.href}
@@ -190,7 +193,7 @@ function SidebarBody({
             onClick={onToggleCollapse}
             aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
             title={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
-            className={`nav-item flex items-center gap-3 rounded-nav py-2 max-md:min-h-11 text-[13.5px] font-medium transition-colors duration-150 ${
+            className={`nav-item flex items-center gap-3 rounded-nav py-2 max-lg:min-h-11 text-[13.5px] font-medium transition-colors duration-150 ${
               collapsed ? 'justify-center px-0' : 'px-3'
             }`}
           >
@@ -278,6 +281,24 @@ export function DashboardShell({
 }) {
   const [collapsed, setCollapsed] = useState(false)
   const [mobileOpen, setMobileOpen] = useState(false)
+  const drawerRef = useRef<HTMLDivElement>(null)
+  const menuButtonRef = useRef<HTMLButtonElement>(null)
+
+  // The open menu behaves as a dialog: focus moves into it, Escape closes it,
+  // the page behind is inert, and focus goes back to the button that opened it.
+  useEffect(() => {
+    if (!mobileOpen) return
+    const button = menuButtonRef.current
+    drawerRef.current?.querySelector<HTMLElement>('a[href], button')?.focus()
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setMobileOpen(false)
+    }
+    document.addEventListener('keydown', onKey)
+    return () => {
+      document.removeEventListener('keydown', onKey)
+      button?.focus()
+    }
+  }, [mobileOpen])
   // The overlay closes from its own controls (scrim, and onNavigate on every
   // link inside it), so it needs no route effect.
 
@@ -286,7 +307,7 @@ export function DashboardShell({
       {/* Desktop rail: a floating glass panel, full height less its margin. */}
       <aside
         data-collapsed={collapsed}
-        className={`glass-rail my-2.5 ml-2.5 hidden flex-none rounded-[20px] transition-[width] duration-200 ease-out md:block ${
+        className={`glass-rail my-2.5 ml-2.5 hidden flex-none rounded-[20px] transition-[width] duration-200 ease-out lg:block ${
           collapsed ? RAIL_COLLAPSED : RAIL_OPEN
         }`}
       >
@@ -302,14 +323,22 @@ export function DashboardShell({
 
       {/* Narrow overlay: scrim plus off canvas rail. */}
       {mobileOpen ? (
-        <div className="fixed inset-0 z-50 md:hidden">
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Menu"
+          className="fixed inset-0 z-[60] lg:hidden"
+        >
           <button
             type="button"
             aria-label="Close menu"
             onClick={() => setMobileOpen(false)}
             className="absolute inset-0 bg-black/55"
           />
-          <div className="glass-drawer absolute inset-y-2.5 left-2.5 w-[236px] rounded-[20px]">
+          <div
+            ref={drawerRef}
+            className="glass-drawer absolute inset-y-2.5 left-2.5 w-[236px] rounded-[20px]"
+          >
             <SidebarBody
               isAdmin={isAdmin}
               navItems={navItems}
@@ -323,11 +352,15 @@ export function DashboardShell({
       ) : null}
 
       {/* Content column, scrolls on its own. */}
-      <div className="flex min-w-0 flex-1 flex-col overflow-y-auto">
+      <div
+        inert={mobileOpen}
+        className="flex min-w-0 flex-1 flex-col overflow-y-auto max-lg:scroll-pt-[72px]"
+      >
         {/* Narrow top bar with the menu button. Glass, and the page scrolls under it. */}
-        <div className="glass-bar sticky top-0 z-30 flex items-center gap-3 px-4 py-2 md:hidden">
+        <div className="glass-bar sticky top-0 z-30 flex items-center gap-3 px-4 py-2 lg:hidden">
           <button
             type="button"
+            ref={menuButtonRef}
             aria-label="Open menu"
             aria-expanded={mobileOpen}
             onClick={() => setMobileOpen(true)}
@@ -357,7 +390,10 @@ export function DashboardShell({
       </div>
 
       {/* The floating assistant, over the content, unchanged. */}
-      <AskTalvextWidget chatEntry={chatEntry} isAdmin={isAdmin} providers={providers} />
+      {/* Not while the menu is open: the menu is the only thing on screen then. */}
+      {mobileOpen ? null : (
+        <AskTalvextWidget chatEntry={chatEntry} isAdmin={isAdmin} providers={providers} />
+      )}
     </div>
   )
 }
