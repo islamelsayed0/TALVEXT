@@ -422,8 +422,8 @@
   .glass {
     position: relative;
     background: rgba(255, 255, 255, 0.03);
-    backdrop-filter: blur(12px);
     -webkit-backdrop-filter: blur(12px);
+    backdrop-filter: blur(12px);
     box-shadow: inset 0 1px 1px rgba(255, 255, 255, 0.09);
   }
   .glass::before {
@@ -453,8 +453,8 @@
   .glass-accent {
     position: relative;
     background: rgba(61, 139, 255, 0.12);
-    backdrop-filter: blur(12px);
     -webkit-backdrop-filter: blur(12px);
+    backdrop-filter: blur(12px);
     box-shadow:
       inset 0 1px 1px rgba(255, 255, 255, 0.14),
       0 14px 34px -12px rgba(0, 0, 0, 0.7),
@@ -511,8 +511,8 @@
     position: relative;
     background: rgba(255, 255, 255, 0.01);
     background-blend-mode: luminosity;
-    backdrop-filter: blur(4px);
     -webkit-backdrop-filter: blur(4px);
+    backdrop-filter: blur(4px);
     box-shadow: inset 0 1px 1px rgba(255, 255, 255, 0.1);
     overflow: hidden;
   }
@@ -545,8 +545,8 @@
     position: relative;
     overflow: hidden;
     background: rgba(255, 255, 255, 0.035);
-    backdrop-filter: blur(14px);
     -webkit-backdrop-filter: blur(14px);
+    backdrop-filter: blur(14px);
   }
   .landing-frame {
     box-shadow:
