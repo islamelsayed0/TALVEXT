@@ -63,7 +63,7 @@ function NavRow({
       aria-current={active ? 'page' : undefined}
       aria-label={collapsed ? collapsedName : undefined}
       title={collapsed ? collapsedName : undefined}
-      className={`nav-item flex items-center gap-3 rounded-nav py-2 text-[13.5px] font-medium transition-colors duration-150 ${
+      className={`nav-item flex items-center gap-3 rounded-nav py-2 max-md:min-h-11 text-[13.5px] font-medium transition-colors duration-150 ${
         collapsed ? 'justify-center px-0' : 'px-3'
       }`}
     >
@@ -102,7 +102,7 @@ function SettingsRow({
       aria-current={active ? 'page' : undefined}
       aria-label={collapsed ? 'Settings' : undefined}
       title={collapsed ? 'Settings' : undefined}
-      className={`nav-item flex items-center gap-3 rounded-nav py-2 text-[13.5px] font-medium transition-colors duration-150 ${
+      className={`nav-item flex items-center gap-3 rounded-nav py-2 max-md:min-h-11 text-[13.5px] font-medium transition-colors duration-150 ${
         collapsed ? 'justify-center px-0' : 'px-3'
       }`}
     >
@@ -190,7 +190,7 @@ function SidebarBody({
             onClick={onToggleCollapse}
             aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
             title={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
-            className={`nav-item flex items-center gap-3 rounded-nav py-2 text-[13.5px] font-medium transition-colors duration-150 ${
+            className={`nav-item flex items-center gap-3 rounded-nav py-2 max-md:min-h-11 text-[13.5px] font-medium transition-colors duration-150 ${
               collapsed ? 'justify-center px-0' : 'px-3'
             }`}
           >
@@ -282,11 +282,11 @@ export function DashboardShell({
   // link inside it), so it needs no route effect.
 
   return (
-    <div className="flex h-dvh overflow-hidden bg-background text-foreground">
-      {/* Desktop rail, fixed full height. */}
+    <div className="dash-lit flex h-dvh overflow-hidden text-foreground">
+      {/* Desktop rail: a floating glass panel, full height less its margin. */}
       <aside
         data-collapsed={collapsed}
-        className={`hidden flex-none border-r border-border transition-[width] duration-200 ease-out md:block ${
+        className={`glass-rail my-2.5 ml-2.5 hidden flex-none rounded-[20px] transition-[width] duration-200 ease-out md:block ${
           collapsed ? RAIL_COLLAPSED : RAIL_OPEN
         }`}
       >
@@ -309,7 +309,7 @@ export function DashboardShell({
             onClick={() => setMobileOpen(false)}
             className="absolute inset-0 bg-black/55"
           />
-          <div className="absolute inset-y-0 left-0 w-[236px] border-r border-border bg-background shadow-card">
+          <div className="glass-drawer absolute inset-y-2.5 left-2.5 w-[236px] rounded-[20px]">
             <SidebarBody
               isAdmin={isAdmin}
               navItems={navItems}
@@ -324,14 +324,14 @@ export function DashboardShell({
 
       {/* Content column, scrolls on its own. */}
       <div className="flex min-w-0 flex-1 flex-col overflow-y-auto">
-        {/* Narrow top bar with the menu button. */}
-        <div className="flex items-center gap-3 border-b border-border px-4 py-3 md:hidden">
+        {/* Narrow top bar with the menu button. Glass, and the page scrolls under it. */}
+        <div className="glass-bar sticky top-0 z-30 flex items-center gap-3 px-4 py-2 md:hidden">
           <button
             type="button"
             aria-label="Open menu"
             aria-expanded={mobileOpen}
             onClick={() => setMobileOpen(true)}
-            className="flex h-9 w-9 items-center justify-center rounded-nav border border-(--toggle-border) bg-(--toggle-bg) text-muted-foreground transition-colors hover:text-foreground"
+            className="flex h-11 w-11 items-center justify-center rounded-full border border-(--toggle-border) bg-(--toggle-bg) text-muted-foreground transition-colors hover:text-foreground"
           >
             <svg
               width="18"

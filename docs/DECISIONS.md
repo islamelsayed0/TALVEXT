@@ -6,6 +6,46 @@ future work; do not log routine implementation details.
 
 ---
 
+## 2026-12-26 — The signed in frame gets a glass finish, on the navigation layer only
+
+**Amends.** The 2026-12-25 entry below took the landing page's cable video
+off every signed in screen and left the frame on the plain page background.
+That stands. What changes is the frame itself: the rail, the narrow top bar
+and the menu drawer are now glass, over a page lit by two soft glows.
+
+**Why.** The owner asked for the finish after using the plainer dashboard:
+the layout was right and the surface looked unfinished. The first preview
+put the same blur on everything, tables and forms included. An independent
+review of that preview made the objection that decided this entry: one
+treatment on every surface flattens the hierarchy, and a blurred, translucent
+table is harder to read than a solid one for no gain.
+
+**Decided: glass is for chrome, solid is for content.** The rule is the one
+the operating systems this look borrows from already follow. A surface that
+holds navigation or a floating control may be glass. A surface that is read
+at length (a table, a form, a document, a ticket thread) is solid. The
+dashboard's count strip and tables are unchanged by this entry on purpose.
+
+**Decided: the page is lit, not filmed.** Glass over a flat color is a gray
+box, so the frame's root paints two fixed radial glows over the page color
+(`.dash-lit`). No image, no video, nothing that moves.
+
+**Decided: the finish has an off switch the user already owns.** Under
+`prefers-reduced-transparency: reduce` the three glass classes fall back to
+the card color with no blur. tests/dashboard-glass.test.ts holds that, and
+holds the content rule by refusing a glass class inside the dashboard body.
+
+**Decided: touch controls in the narrow layout are 44px.** The menu button
+and every row of the drawer. WCAG 2.2 AA asks for 24; 44 is the size a thumb
+hits on the first try, and this menu is used on a phone in a hallway.
+
+**What this does not decide.** Whether the panes of the staff home and the
+cloud costs screens (`.glass-pane`) keep their glass. They hold content, so
+by this rule they should not, and they are left alone until those screens
+are next touched.
+
+---
+
 ## 2026-12-25 — The home is one dashboard again, and the admin menu lists every section in plain words
 
 **Supersedes.** This replaces three rulings in the 2026-12-24 entry "The
