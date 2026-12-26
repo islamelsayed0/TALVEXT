@@ -13,10 +13,12 @@ actually deployed and what broke.
 
 **The contract.** An external scheduler (cron-job.org) sends a POST to
 `/api/cron/check-monitors` every five minutes with
-`Authorization: Bearer <CRON_SECRET>`. There is no Vercel cron entry; the
-`crons` block was removed from `vercel.json` when the external scheduler
-became the contract (decision log, 2026-07-27). GET works too and runs the same
-sweep, for manual invocation.
+`Authorization: Bearer <CRON_SECRET>`. The sweep has no Vercel cron entry; its
+`crons` entry was removed from `vercel.json` when the external scheduler
+became the contract (decision log, 2026-07-27). The one entry in that block
+today is the daily cost collection described at the end of this section, which
+is not monitoring. GET works too and runs the same sweep, for manual
+invocation.
 
 **Why this has its own section.** This has failed in production. The scheduler
 auto disabled its own job after a 405, at a time when the value it was sending
@@ -53,6 +55,77 @@ a credibility and demo feature. The GitHub workflow is the actual watcher.
 
 **Do not** point a monitor at `/api/cron/check-monitors`. Without the bearer it
 records as permanently down, and with it, every check would trigger a sweep.
+
+### Cloud cost collection, the second scheduled job
+
+**The contract.** Vercel Cron sends a GET to `/api/cron/collect-costs` once a
+day, on the schedule in `vercel.json` (`0 6 * * *`, so some time between 06:00
+and 06:59 UTC). Vercel adds `Authorization: Bearer <CRON_SECRET>` itself, from
+the project's own variable, so there is no second copy of the secret to keep in
+step. It runs on the production deployment only. POST runs the same job.
+
+**Why it is not part of the sweep.** It used to be. The Azure and AWS pulls ran
+inside the sweep, ahead of the heartbeat stamp, and a cloud that answered
+slowly could hold the sweep past its sixty seconds so that the stamp was never
+written. Monitoring would then read as dead because of a cost request. The
+sweep now makes no call to a cloud (decision log, 2026-12-26).
+
+**What one run does.** For each connection that has not been tried yet today
+(UTC) and whose plan includes cloud costs: one pull, the savings tips for
+Azure, then the cost alerts. Every attempt is stamped on the connection, so
+running the job again the same day asks no cloud a second time. That is what
+makes a manual run safe, and it is why AWS, which bills the customer about a
+cent a request, is asked once a day however often the job runs.
+
+**To run it by hand:**
+
+```
+curl -X POST -H "Authorization: Bearer $CRON_SECRET" \
+  https://talvex-chi.vercel.app/api/cron/collect-costs
+```
+
+The answer is counts only: how many were due, pulled and failed for each cloud,
+how many were left for the next run, and how many platform steps failed.
+
+**Its heartbeat.** The job stamps its own row, `costs`, in
+`platform_heartbeat`. The sweep's row is `sweep`. Neither job can move the
+other's row.
+
+```
+select id, last_run_at, last_success_at, step_failures, duration_ms
+from platform_heartbeat order by id;
+```
+
+`last_run_at` on the `costs` row should be less than a day and an hour old. A
+failed pull for one organization does not hold `last_success_at` back: that is
+the organization's stale numbers, shown to its admin on the cloud costs page.
+`last_success_at` lags only when the job could not do its own work, such as
+listing the connections, and that is also posted to the operator channel.
+
+**What watches it, and what does not:**
+
+| Layer | Catches | Does not catch |
+|---|---|---|
+| The cloud costs page, per organization | That organization's numbers going two days without a good pull | Anything while no admin is looking |
+| The operator channel | A run whose own steps failed, or whose heartbeat could not be written | **A job that never runs.** A run that does not happen reports nothing |
+| `.github/workflows/heartbeat.yml` | Nothing about this job | It polls the sweep's freshness only |
+
+Read the middle row twice. If Vercel stops calling the job, nothing pages
+anyone. The `costs` row simply stops moving, and each organization's page says
+its numbers are stale two days later. Checking that row is a manual step until
+something outside the deployment watches it.
+
+**An optional second schedule.** A connection made just after the daily run
+waits until the next one for its first numbers. To shorten that, add a job in
+cron-job.org that sends a POST to `/api/cron/collect-costs` every hour with the
+same bearer value as the sweep's job. It costs no customer anything, because a
+connection already tried today is skipped. It does make this job depend on the
+same third party scheduler and the same copied secret as the sweep, which is
+the reason it is not the default.
+
+**After the deploy that adds this job**, apply migration 032 before or with
+it. Until the `costs` row exists the pulls still run, but every run reports
+`cron.costs.heartbeat_stamp_failed` to the operator channel.
 
 ---
 
