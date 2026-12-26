@@ -21,7 +21,10 @@ export const AZURE_TOP_SERVICES_LIMIT = 10
 
 /** How many pages of a paginated cost query the pull will follow. One page
  * holds 1000 rows, a day-by-service window is rarely over two pages, and a
- * bound keeps a pathological answer from pinning the sweep. */
+ * bound keeps a pathological answer from pinning the collection run. An
+ * answer with more pages than this is refused whole (cost-client.ts): the
+ * pull fails and what was stored before stays, because the first five pages
+ * of a longer answer add up to a total that is too low and looks real. */
 export const AZURE_MAX_QUERY_PAGES = 5
 
 /** One row of the Cost Management answer, already named. */

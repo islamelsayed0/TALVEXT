@@ -1,9 +1,8 @@
 import { NextResponse } from 'next/server'
 
 import { costsWindowStart } from '@/app/dashboard/_costs/lib'
-import { acquireConnectionToken } from '@/lib/azure/connection-token'
-import { listCostRecommendations, pullDailyCostEntries } from '@/lib/azure/cost-client'
-import { azurePullDue, azurePullRange, rollupDailyCosts } from '@/lib/azure/costs'
+import { listCostRecommendations } from '@/lib/azure/cost-client'
+import { azurePullDue } from '@/lib/azure/costs'
 import { resolveEntitlements } from '@/lib/billing/entitlements'
 import { createAdminClient } from '@/lib/db/admin'
 import { isLowStock } from '@/lib/db/inventory'
@@ -50,6 +49,7 @@ import { sendAlertEmailResult } from '@/lib/notifications/email'
 import { AWS_PULL_NETWORK, pullAwsCosts } from './aws-pull'
 import { syncAzureAdvice } from './azure-advice'
 import { evaluateAzureAlerts } from './azure-alerts'
+import { AZURE_PULL_NETWORK, pullAzureCosts } from './azure-pull'
 
 /**
  * The cron sweep (architecture ruling for Phase 1 Task 1). An external
@@ -822,48 +822,43 @@ async function runAzureCostPulls(
     'cron.azure.alerts_failed',
   )
 
-  const range = azurePullRange(nowMs)
   for (const connection of entitled) {
     counts.due++
     const attemptedAt = new Date().toISOString()
-    let pulled = false
-    try {
-      // By whichever way this connection signs in: a stored secret, or the
-      // platform's identity token with this organization's audience.
-      const token = await acquireConnectionToken(connection)
-      // Disconnected between the list and the pull: nothing to do, and
-      // nothing to stamp on a row that no longer exists.
-      if (token === null) continue
-      const { entries } = await pullDailyCostEntries({
-        subscriptionId: connection.subscription_id,
-        accessToken: token,
-        from: range.from,
-        to: range.to,
-      })
-      const rollups = rollupDailyCosts(entries).map((rollup) => ({
-        org_id: connection.org_id,
-        subscription_id: connection.subscription_id,
-        ...rollup,
-      }))
-      // Zero rows is a legitimate answer (a brand new subscription with no
-      // spend yet); the pull still succeeded and stamps as ok.
-      if (rollups.length > 0) {
-        const { error: upsertError } = await db
-          .from('azure_daily_costs')
-          .upsert(rollups, { onConflict: 'org_id,subscription_id,day' })
-        if (upsertError) throw new Error(upsertError.message)
-      }
-      await stampAzurePull(db, connection.id, {
-        last_pull_at: attemptedAt,
-        last_pull_status: 'ok',
-        last_success_at: attemptedAt,
-      })
-      counts.pulled++
-      pulled = true
+    // The pull itself (./azure-pull.ts): token, the whole answer, and only
+    // then the write and the stamp. It never throws.
+    const result = await pullAzureCosts(
+      connection,
+      { nowMs, attemptedAt },
+      {
+        ...AZURE_PULL_NETWORK,
+        upsert: async (rollups) => {
+          const { error: upsertError } = await db
+            .from('azure_daily_costs')
+            .upsert(rollups, { onConflict: 'org_id,subscription_id,day' })
+          if (upsertError) throw new Error(upsertError.message)
+        },
+        stamp: async (columns) => {
+          const { error: stampError } = await db
+            .from('azure_connections')
+            .update(columns)
+            .eq('id', connection.id)
+          if (stampError) throw new Error(stampError.message)
+        },
+      },
+    )
+    // Disconnected between the list and the pull: nothing to do, and
+    // nothing to stamp on a row that no longer exists.
+    if (result.outcome === 'gone') continue
+    const pulled = result.outcome === 'pulled'
+    if (pulled) counts.pulled++
+    else counts.failed++
 
+    if (result.outcome === 'pulled') {
       // Savings tips, with the token already in hand. Extra by design: it
-      // never throws, so a refusal here cannot reach the catch below and
-      // turn a good cost pull into a failed one.
+      // never throws, so a refusal here cannot turn a good cost pull into a
+      // failed one.
+      const token = result.accessToken
       const advice = await syncAzureAdvice(attemptedAt, {
         fetchRecommendations: () =>
           listCostRecommendations({
@@ -909,16 +904,6 @@ async function runAzureCostPulls(
         },
       })
       counts.tips += advice.kept
-    } catch (err) {
-      // Swallowed on purpose: one connection's refusal affects no other
-      // connection and never the sweep. Name only, never a tenant or
-      // subscription identifier (the log.ts rule).
-      counts.failed++
-      logError('azure.pull.failed', 'failed', { error: errorName(err) })
-      await stampAzurePull(db, connection.id, {
-        last_pull_at: attemptedAt,
-        last_pull_status: 'failed',
-      })
     }
 
     // The alerts, after the pull and whatever it did. The expiry warning is
@@ -955,22 +940,6 @@ async function runAzureCostPulls(
     }
   }
   return counts
-}
-
-/** The pull ledger write. Service role only; no user session holds a write
- * grant on any of these columns (migration 026). */
-async function stampAzurePull(
-  db: Db,
-  connectionId: string,
-  columns: { last_pull_at: string; last_pull_status: 'ok' | 'failed'; last_success_at?: string },
-): Promise<void> {
-  const { error } = await db
-    .from('azure_connections')
-    .update(columns)
-    .eq('id', connectionId)
-  if (error) {
-    logError('cron.azure.stamp_failed', 'failed', { error: error.message })
-  }
 }
 
 /**
