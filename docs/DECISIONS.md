@@ -6,6 +6,100 @@ future work; do not log routine implementation details.
 
 ---
 
+## 2026-12-26 — A ticket can have one owner: taken, never assigned, and the take is the database's
+
+**Decided: assignment, deferred on 2026-07-30, now exists as one narrow
+slice.** A ticket has at most one owner. An admin takes a free ticket for
+themselves ("Take ticket"), and the owner or any admin of the org can hand it
+back to nobody ("Hand it back"). The admin queue gains a "Who has it" column
+and a "Nobody yet" view; the ticket page says who has it to everyone who can
+see the ticket, the person who asked included. Migration 031, two columns on
+`public.tickets`: `owned_by`, a Clerk user id stored as text exactly as
+`submitted_by` is, and `taken_at`.
+
+The 2026-07-30 ruling said priority and assignment wait for a queue long
+enough to need triage, and that they land together with the technician tier.
+That reasoning still holds for triage, and none of it is being built. What
+changed is noticing that "who has this" is not triage. A team of three does
+not need a priority field, but it does lose an afternoon when two people fix
+the same printer, or when each assumes the other did. That is a visibility
+problem, it exists at any queue length, and it has a fix that needs no new
+role and no new workflow.
+
+**Decided: what this deliberately is not.**
+
+- *Not assignment to somebody else.* Nobody can put a ticket on another
+  person. `take_ticket()` accepts a ticket id and nothing more, so there is
+  no argument to name an owner with. A manager handing out work is a
+  different feature with a different trust question, and it is not here.
+- *Not reassignment.* A ticket never passes straight from one person to
+  another, for any caller including the service role; a trigger refuses it.
+  Changing hands is a hand back and then a take: two events, two actors, both
+  in the trail. One click fewer was not worth a record that says a ticket
+  moved without saying who let go of it.
+- *Not teams, routing rules, priority, or a board.* All still deferred, for
+  the reasons already written down.
+- *Not the technician tier.* Admin grade means owner or admin, read from
+  `org_members.role` through `is_org_admin()`, as everywhere else.
+  Technician stays unactivated and cannot take.
+- *Not coupled to status.* Taking a ticket does not move it to in progress,
+  resolving it does not clear the owner, and an owned ticket's status is
+  changed exactly as before by any admin or by its requester. Two facts, two
+  controls. The screens do not offer Take on a resolved or canceled ticket,
+  and "Nobody yet" lists only tickets still in play, because every ticket
+  settled before this shipped has no owner and never will.
+
+**Decided: the take is enforced in the database, as functions rather than a
+policy.** User sessions hold no grant on `owned_by` or `taken_at`, for insert
+or update. The whole write path is `take_ticket()` and `hand_back_ticket()`,
+SECURITY DEFINER in the migration 019 shape. Row level security could not
+carry this, for three reasons the migration spells out. Policies are per
+command and not per column, and the admin update policy must keep working on
+an owned ticket because that is how its status changes, so no policy can say
+"only when nobody has it" about one column. A policy sees the old row or the
+new row and never both, so it cannot tell a take from a steal. And the loser
+of a race deserves an answer: under a policy, losing looks exactly like a
+ticket that does not exist.
+
+*Why not in the UI or the server action.* Two admins pressing Take at the
+same moment is the entire feature. A check in application code is a read
+followed by a write, and both readers see "free". Inside `take_ticket()` the
+take is one statement, `update ... where owned_by is null`, so the second
+caller waits on the first one's row lock, reads the row again, and updates
+nothing. There is no window to close because there was never a second
+statement. The function returns `already_taken` to the loser as a value, and
+the screen says "Someone else just took this one" instead of showing an
+error.
+
+**Decided: the owner is a foreign key into `org_members`.** `(org_id,
+owned_by)` references `(org_id, clerk_user_id)`, so an owner from another
+organization is not refused by a check, it is unrepresentable. The key is
+`on delete set null (owned_by)`: when the Clerk webhook removes a membership,
+that person's tickets go back to nobody and the trail records it as the
+system's doing. `submitted_by` has no such key and does not need one; a
+ticket should outlive its requester's membership, and should not stay parked
+on an owner who has left.
+
+**Decided: both records, no new mechanism.** `ticket_events` gains `taken`
+and `handed_back`, written by the same trail trigger as everything else.
+`audit_log` gains `ticket_taken` and `ticket_handed_back` through a fanout
+trigger in the migration 013 pattern. One departure from habit: the audit
+vocabulary constraint is extended from what it holds when the migration runs
+instead of being restated in full. Other unmerged work restates that same
+list, and of two restated lists the later one silently drops the earlier
+one's actions.
+
+**Affects.** Any future assignment work starts from these rules or reverses
+them here. A demoted admin keeps a ticket they already hold until they or an
+admin hands it back; they cannot take another. Deleting an organization
+clears owners on the way down, and the trail and audit triggers skip that
+case by the migration 013 guard, proved in
+`tests/isolation/ticket-owner-isolation.test.ts`. BRD F5 is now met for
+ownership in this narrow sense, and still not for priority or assignment by
+others.
+
+---
+
 ## 2026-08-07 — No single click moves money: the add on change confirms first, with Stripe's own numbers
 
 **Decided.** The add on button on the billing screen is a link, not a
