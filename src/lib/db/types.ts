@@ -1466,8 +1466,12 @@ export type ArticleStatus = "draft" | "published"
 // Inventory (F15).
 export type InventoryItem = Tables<"inventory_items">
 
-// The sweep heartbeat. Platform state, one row, not scoped to any org.
+// The job heartbeats. Platform state, one row per scheduled job, not scoped
+// to any org.
 export type PlatformHeartbeat = Tables<"platform_heartbeat">
+/** The jobs that have a row, pinned by a check constraint (migration 032):
+ * the five minute monitoring sweep, and the daily cloud cost collection. */
+export type PlatformHeartbeatJob = "sweep" | "costs"
 
 // Billing (F13).
 export type OrgBilling = Tables<"org_billing">
