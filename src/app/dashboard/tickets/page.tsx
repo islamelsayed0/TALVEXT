@@ -22,8 +22,14 @@ import { STATUS_LABEL, TicketStatusBadge } from './ui'
 
 export const metadata = { title: 'Tickets — Talvext' }
 
+// Five columns need about 900px of card. Below that the row stacks: the
+// ticket on its own line, then who has it and the status under it. The fixed
+// columns used to squeeze the title to nothing on a phone, which left a
+// queue of statuses with no tickets named.
 const ROW =
-  'grid grid-cols-[minmax(0,1fr)_150px_140px_200px_118px] gap-3.5'
+  'grid grid-cols-[minmax(0,1fr)_auto] gap-x-3.5 gap-y-2.5 xl:grid-cols-[minmax(0,1fr)_150px_140px_200px_118px] xl:gap-3.5'
+/** Cells that only fit the wide table. */
+const WIDE_ONLY = 'max-xl:hidden'
 
 /**
  * The ticket queue (Phase 1 Task 3 data), restyled to the handoff. RLS applies
@@ -153,7 +159,7 @@ export default async function TicketsPage({
       ) : (
         <Card className="pb-2">
           <div
-            className={`${ROW} px-[22px] py-3.5 text-column text-quiet uppercase`}
+            className={`${ROW} ${WIDE_ONLY} px-[22px] py-3.5 text-column text-quiet uppercase`}
           >
             <span>Ticket</span>
             <span>Source</span>
@@ -164,9 +170,9 @@ export default async function TicketsPage({
           {rows.map((t) => (
             <div
               key={t.id}
-              className={`${ROW} items-center border-t border-divider px-[22px] py-3.5`}
+              className={`${ROW} items-center border-t border-divider px-[22px] py-3.5 max-xl:first:border-t-0`}
             >
-              <div className="min-w-0">
+              <div className="min-w-0 max-xl:col-span-2">
                 <Link
                   href={`/dashboard/tickets/${t.id}`}
                   className="block truncate text-sm font-medium text-foreground hover:text-accent-text"
@@ -176,8 +182,13 @@ export default async function TicketsPage({
                 <div className="mt-0.5 truncate text-[12px] text-quiet">
                   {t.description} · {shortAge(t.created_at, nowMs)} ago
                 </div>
+                {/* The stacked row has no Requested by column, so the name
+                    rides here. Hidden where the column shows it. */}
+                <div className="mt-0.5 truncate text-[12px] text-quiet xl:hidden">
+                  From {t.requesterName}
+                </div>
               </div>
-              <div className="flex min-w-0 flex-col gap-1">
+              <div className={`flex min-w-0 flex-col gap-1 ${WIDE_ONLY}`}>
                 <span className="truncate text-[12px] text-muted-foreground">
                   {ticketSource(t)}
                 </span>
@@ -187,7 +198,9 @@ export default async function TicketsPage({
                   </span>
                 ) : null}
               </div>
-              <div className="min-w-0 truncate text-[13px] text-muted-foreground">
+              <div
+                className={`min-w-0 truncate text-[13px] text-muted-foreground ${WIDE_ONLY}`}
+              >
                 {t.requesterName}
               </div>
               <div className="min-w-0">

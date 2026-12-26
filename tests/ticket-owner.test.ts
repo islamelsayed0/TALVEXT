@@ -1,3 +1,6 @@
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
+
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
@@ -546,5 +549,38 @@ describe('the copy', () => {
       expect(cell(ownership, { kind: 'all' }, settled)).not.toContain('user_')
       expect(panel(ownership, { settled })).not.toContain('user_')
     }
+  })
+})
+
+// ---------------------------------------------------------------------------
+// The queue on a narrow screen. Five fixed columns once squeezed the ticket
+// title to zero width on a phone: a list of statuses with nothing named.
+
+describe('the queue on a narrow screen', () => {
+  const page = readFileSync(
+    join(process.cwd(), 'src/app/dashboard/tickets/page.tsx'),
+    'utf8',
+  )
+  const row = /const ROW =\s*'([^']+)'/.exec(page)?.[1] ?? ''
+
+  it('keeps the five column table for wide screens only', () => {
+    expect(row).toContain(
+      'xl:grid-cols-[minmax(0,1fr)_150px_140px_200px_118px]',
+    )
+    // Unprefixed, the row is two columns: one that flexes and one that fits.
+    expect(row).toContain(' grid-cols-[minmax(0,1fr)_auto] ')
+  })
+
+  it('gives the ticket the full first line when stacked', () => {
+    expect(page).toContain('min-w-0 max-xl:col-span-2')
+  })
+
+  it('still says who asked when the Requested by column is gone', () => {
+    expect(page).toMatch(/xl:hidden">\s*From \{t\.requesterName\}/)
+  })
+
+  it('hides the header and the two extra columns, never who has it or the status', () => {
+    expect(page.match(/\$\{WIDE_ONLY\}/g)).toHaveLength(3)
+    expect(page).toContain("const WIDE_ONLY = 'max-xl:hidden'")
   })
 })
