@@ -143,6 +143,19 @@ describe('auditDetailSummary', () => {
   })
 })
 
+describe('ticket ownership in the audit log', () => {
+  it('never prints the owner id as text: a person is resolved to a name by the screen', () => {
+    for (const action of ['ticket_taken', 'ticket_handed_back']) {
+      const summary = auditDetailSummary({
+        action,
+        detail: { ticket_id: 't1', owner: 'user_7', actor_kind: 'admin' },
+      })
+      expect(summary).not.toContain('user_7')
+      expect(summary).not.toContain('t1')
+    }
+  })
+})
+
 describe('auditTargetUserId', () => {
   it('extracts the target of a role change', () => {
     expect(
@@ -160,6 +173,26 @@ describe('auditTargetUserId', () => {
         detail: { target_user_id: 'user_3', tags: [] },
       }),
     ).toBe('user_3')
+  })
+
+  it('names whose ticket a hand back gave up', () => {
+    // An admin can hand back somebody else's ticket, so the actor alone does
+    // not say whose it was. The owner in the detail does.
+    expect(
+      auditTargetUserId({
+        action: 'ticket_handed_back',
+        detail: { ticket_id: 't1', owner: 'user_7', actor_kind: 'admin' },
+      }),
+    ).toBe('user_7')
+  })
+
+  it('gives a take no target: the taker and the new owner are one person', () => {
+    expect(
+      auditTargetUserId({
+        action: 'ticket_taken',
+        detail: { ticket_id: 't1', owner: 'user_7', actor_kind: 'admin' },
+      }),
+    ).toBeNull()
   })
 
   it('is null for actions without a target and for malformed detail', () => {
