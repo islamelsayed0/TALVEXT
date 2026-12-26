@@ -543,7 +543,7 @@ export function costsHero(input: {
   return {
     title: `Waiting on ${name}`,
     accent: name,
-    subtitle: `The connection is saved. The first numbers arrive within a few minutes. A brand new ${cloud === 'aws' ? 'account' : 'subscription'} can take a day to have any.`,
+    subtitle: `The connection is saved. Talvext reads costs once a day, so the first numbers arrive within a day. A brand new ${cloud === 'aws' ? 'account' : 'subscription'} can take a day longer to have any.`,
     note: null,
   }
 }
@@ -786,7 +786,8 @@ export function defaultExpiry(nowMs: number): string {
 
 /**
  * Whether an alert has anywhere to go: a notification email or a Discord
- * webhook in the org's settings. The sweep sends to exactly these.
+ * webhook in the org's settings. The daily cost collection sends to exactly
+ * these.
  */
 export function alertsCanReach(
   settings: { notification_email: string | null; discord_webhook: string | null } | null,
@@ -799,7 +800,7 @@ export function alertsCanReach(
 }
 
 /** What the budget pane promises about being told, and it promises only
- * what the sweep does. */
+ * what the daily cost collection does. */
 export function budgetAlertSentence(canReach: boolean): string {
   return canReach
     ? 'One alert goes out the day a month passes the budget.'

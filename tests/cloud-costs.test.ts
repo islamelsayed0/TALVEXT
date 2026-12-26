@@ -571,6 +571,17 @@ describe('costsHero', () => {
     expect(costsHero({ ...base, pull: { kind: 'waiting' } }).title).toBe('Waiting on Azure')
   })
 
+  it('promises the first numbers within a day, which is how often costs are read', () => {
+    // Costs are collected by a daily job, so a connection made just after
+    // today's run waits for tomorrow's. The sentence used to say a few
+    // minutes, which was true only while the pull rode the five minute sweep.
+    const h = costsHero({ ...base, pull: { kind: 'waiting' } })
+    expect(h.subtitle).toContain('once a day')
+    expect(h.subtitle).toContain('within a day')
+    expect(h.subtitle).not.toMatch(/minutes/)
+    expect(h.subtitle).not.toContain('-')
+  })
+
   it('says so when the first pull was refused', () => {
     const h = costsHero({ ...base, pull: { kind: 'failed-first' } })
     expect(h.title).toBe('Azure said no')
