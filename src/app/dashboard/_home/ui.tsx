@@ -26,10 +26,10 @@ import {
 // Table cells. The alignment and the vertical padding are kept out of the
 // shared part, so a variant never sets one property twice.
 const HEAD =
-  'border-b border-border px-3 py-[9px] text-[12.5px] font-medium whitespace-nowrap text-muted-foreground'
+  'border-b border-white/8 px-3 py-[9px] first:pl-[18px] last:pr-[18px] text-[12.5px] font-medium whitespace-nowrap text-muted-foreground'
 const TH = `${HEAD} text-left`
 const TH_NUM = `${HEAD} text-right`
-const CELL = 'border-b border-border px-3 align-middle'
+const CELL = 'border-b border-white/8 px-3 align-middle first:pl-[18px] last:pr-[18px]'
 const TD = `${CELL} py-2.5`
 const TD_NUM = `${TD} text-right whitespace-nowrap tabular-nums`
 /** The one cell of a table with nothing to list. */
@@ -38,7 +38,8 @@ const H2 = 'text-[15px] font-semibold text-foreground'
 /** The link to the full page, beside a section's title. Underlined, so it is
  * not a link by color alone. */
 const MORE =
-  'text-[13px] text-secondary-foreground underline underline-offset-[3px] hover:text-foreground'
+  // The padding and its negative margin give a thumb 44px without moving a line.
+  'text-[13px] text-secondary-foreground underline underline-offset-[3px] hover:text-foreground max-md:-my-3 max-md:py-3'
 
 /**
  * The count strip. One bordered row; the cells are told apart by hairlines.
@@ -57,19 +58,19 @@ function Strip({ cells }: { cells: StripCell[] }) {
   return (
     <nav
       aria-label="Counts"
-      className="mt-5 overflow-hidden rounded-mini border border-border bg-card"
+      className="glass-panel mt-5"
     >
       <ul className={`-mt-px -ml-px grid ${columns}`}>
         {cells.map((cell) => (
           <li
             key={cell.key}
-            className={`border-t border-l border-border ${
+            className={`border-t border-l border-white/8 ${
               five ? 'last:col-span-2 xl:last:col-span-1' : ''
             }`}
           >
             <Link
               href={cell.href}
-              className="block h-full px-4 py-3 transition-colors duration-150 hover:bg-(--ghost-hover-bg)"
+              className="block h-full px-4 py-3 -outline-offset-3 transition-colors duration-150 hover:bg-white/5"
             >
               <span className="block text-[12.5px] text-muted-foreground">
                 {cell.label}
@@ -98,17 +99,17 @@ function Tabs({ tabs }: { tabs: AttentionTab[] }) {
   return (
     <nav
       aria-label="Filter what needs your attention"
-      className="mt-2.5 flex gap-0.5 border-b border-border"
+      className="glass-seg mt-3 inline-flex max-w-full gap-0.5 p-[3px]"
     >
       {tabs.map((tab) => (
         <Link
           key={tab.key}
           href={tab.href}
           aria-current={tab.current ? 'true' : undefined}
-          className={`-mb-px border-b-2 px-3 py-2 text-[13.5px] font-medium transition-colors duration-150 ${
+          className={`inline-flex items-center gap-1 px-[13px] py-[5px] text-[13.5px] font-medium whitespace-nowrap transition-colors duration-150 max-md:min-h-11 max-md:px-4 ${
             tab.current
-              ? 'border-primary text-foreground'
-              : 'border-transparent text-muted-foreground hover:text-foreground'
+              ? 'text-foreground'
+              : 'text-muted-foreground hover:text-foreground'
           }`}
         >
           {tab.label} <span className="tabular-nums">{tab.count}</span>
@@ -129,7 +130,7 @@ function AttentionTable({
     <div className="overflow-x-auto">
       <table
         aria-labelledby="attention-title"
-        className="w-full border-collapse text-[14px]"
+        className="glass-panel mt-3 w-full text-[14px]"
       >
         <thead>
           <tr>
@@ -150,7 +151,7 @@ function AttentionTable({
             </th>
           </tr>
         </thead>
-        <tbody>
+        <tbody className="[&>tr:last-child>*]:border-b-0">
           {rows.length === 0 ? (
             <tr>
               <td colSpan={5} className={`${TD_EMPTY} py-6`}>
@@ -243,7 +244,7 @@ function LowStockTable({ stock }: { stock: LowStock }) {
       />
       <table
         aria-labelledby="low-title"
-        className="mt-1 w-full border-collapse text-[14px]"
+        className="glass-panel mt-3 w-full text-[14px]"
       >
         <thead>
           <tr>
@@ -258,7 +259,7 @@ function LowStockTable({ stock }: { stock: LowStock }) {
             </th>
           </tr>
         </thead>
-        <tbody>
+        <tbody className="[&>tr:last-child>*]:border-b-0">
           {stock.rows.length === 0 ? (
             <tr>
               <td colSpan={3} className={`${TD_EMPTY} py-5`}>
@@ -300,7 +301,7 @@ function CloudTable({ cloud }: { cloud: CloudOverview }) {
       />
       <table
         aria-labelledby="cloud-title"
-        className="mt-1 w-full border-collapse text-[14px]"
+        className="glass-panel mt-3 w-full text-[14px]"
       >
         <thead>
           <tr>
@@ -315,7 +316,7 @@ function CloudTable({ cloud }: { cloud: CloudOverview }) {
             </th>
           </tr>
         </thead>
-        <tbody>
+        <tbody className="[&>tr:last-child>*]:border-b-0">
           {cloud.rows.map((row) => (
             <tr key={row.key}>
               <td className={TD}>
@@ -389,13 +390,13 @@ export function DashboardHome({
     >
       <div className="flex flex-wrap items-start justify-between gap-x-5 gap-y-3">
         <div className="min-w-0">
-          <h1 className="text-title text-foreground">{greeting}</h1>
+          <h1 className="text-[26px] leading-[1.15] font-bold tracking-[-0.022em] text-foreground">{greeting}</h1>
           <p className="mt-1 text-[14px] text-pretty text-muted-foreground">
             {sentence}
             {checked ? ` ${checked}` : null}
           </p>
         </div>
-        <Link href="/dashboard/help/ticket" className={`${primaryButton} flex-none`}>
+        <Link href="/dashboard/help/ticket" className={`${primaryButton} pill-primary flex-none max-md:min-h-11`}>
           New ticket
         </Link>
       </div>

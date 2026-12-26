@@ -32,7 +32,7 @@ describe('role aware nav', () => {
       ['Documents', '/dashboard/articles'],
       ['Inventory', '/dashboard/inventory'],
       ['Cloud costs', '/dashboard/costs'],
-      ['Help', '/dashboard/help'],
+      ['Get support', '/dashboard/help'],
     ])
   })
 
@@ -129,9 +129,9 @@ describe('each admin item lights on its own pages and nowhere else', () => {
       ['/dashboard/costs', 'Cloud costs'],
       ['/dashboard/costs/connect', 'Cloud costs'],
       ['/dashboard/costs/aws/connect', 'Cloud costs'],
-      ['/dashboard/help', 'Help'],
-      ['/dashboard/help/ticket', 'Help'],
-      ['/dashboard/help/articles', 'Help'],
+      ['/dashboard/help', 'Get support'],
+      ['/dashboard/help/ticket', 'Get support'],
+      ['/dashboard/help/articles', 'Get support'],
     ] as const) {
       expect(lit(path), path).toEqual([label])
     }

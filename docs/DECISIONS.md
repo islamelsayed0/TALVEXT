@@ -6,6 +6,35 @@ future work; do not log routine implementation details.
 
 ---
 
+## 2026-12-26 — The dashboard is glass throughout, as approved on the preview
+
+**Amends.** The entry below, written hours earlier, put glass on the
+navigation layer only and kept every table solid. That followed an outside
+review's advice and it changed a look the owner had already approved on the
+local preview. The owner's ruling: the approved look is the one to build.
+
+**Decided.** The rail, the count strip, the filter and the three dashboard
+tables are panes of glass over a softly lit page. The filter is one pill
+holding its choices. The primary action is a pill. These are the preview's
+own values, moved into `globals.css` as `.glass-panel`, `.glass-seg` and
+`.pill-primary`.
+
+**What keeps it readable.** The review's worry was legibility, and it was a
+fair one, so it is now a test instead of a restriction.
+`tests/dashboard-glass.test.ts` works out the brightest the page can be
+under a pane, with the palest fill a pane has, and fails if the dimmest text
+a pane carries drops under 4.5 to 1 there. A stronger glow or a thicker fill
+has to get past that number. Reduced transparency still falls back to solid
+surfaces, and touch controls on a narrow screen are still 44px.
+
+**Narrow screens.** The layout is checked from 320px, the width of a small
+or folded phone, up through a foldable opened flat. The floating assistant
+pill keeps clear of a phone's bottom edge.
+
+**Affects.** `src/app/globals.css`, `src/app/dashboard/_home/ui.tsx`,
+`src/app/dashboard/_shell/ask-talvext-widget.tsx`. Other signed in pages are
+not yet moved onto these classes.
+
 ## 2026-12-26 — The signed in frame gets a glass finish, on the navigation layer only
 
 **Amends.** The 2026-12-25 entry below took the landing page's cable video

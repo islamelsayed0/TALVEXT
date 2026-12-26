@@ -25,7 +25,7 @@ export const ADMIN_NAV: readonly NavItem[] = [
   { label: 'Documents', href: '/dashboard/articles' },
   { label: 'Inventory', href: '/dashboard/inventory' },
   { label: 'Cloud costs', href: '/dashboard/costs' },
-  { label: 'Help', href: '/dashboard/help' },
+  { label: 'Get support', href: '/dashboard/help' },
 ]
 
 // Members never see Monitors, Incidents, Inventory, the admin Tickets queue,

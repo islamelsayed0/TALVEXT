@@ -2,9 +2,11 @@ import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 
 /**
- * The glass finish on the signed in frame. The rule these tests hold is the
- * one in docs/DECISIONS.md (2026-12-26): glass is for the navigation layer,
- * never for a surface that is read at length.
+ * The glass finish on the signed in screens. The look these tests hold is the
+ * one the owner approved on the local preview (docs/DECISIONS.md, 2026-12-26,
+ * newest entry): the rail, the count strip, the filter and the tables are
+ * panes of glass over a softly lit page. What keeps that honest is the
+ * contrast test at the bottom, not a rule about where glass may go.
  */
 const shell = readFileSync('src/app/dashboard/_shell/dashboard-shell.tsx', 'utf8')
 const css = readFileSync('src/app/globals.css', 'utf8')
@@ -36,14 +38,26 @@ describe('the glass frame', () => {
     expect(block(css, '.dash-lit {')).toContain('var(--background)')
   })
 
-  it('keeps what is read at length on solid surfaces', () => {
-    expect(home).not.toMatch(/glass-(rail|drawer|bar|pane)/)
-    expect(home).not.toContain('backdrop-blur')
+  it('makes the count strip, the filter and all three tables panes of glass', () => {
+    expect(home).toMatch(/aria-label="Counts"\s+className="glass-panel/)
+    expect(home).toMatch(/aria-label="Filter what needs your attention"\s+className="glass-seg/)
+    expect(home.match(/<table[\s\S]{0,90}className="glass-panel /g)).toHaveLength(3)
+  })
+
+  it('keeps a space between a filter choice and its count', () => {
+    // The choice is a flex row, which swallows the space typed between the
+    // word and the number. Without a gap it reads All4.
+    expect(home).toMatch(/inline-flex items-center gap-1 px-\[13px\]/)
+  })
+
+  it('draws the one primary action as the approved pill', () => {
+    expect(home).toContain('pill-primary')
+    expect(block(css, '.pill-primary {')).toContain('border-radius: 999px')
   })
 
   it('gives someone who asked for less transparency a solid frame', () => {
     const reduced = block(css, '@media (prefers-reduced-transparency: reduce)')
-    for (const name of ['.glass-rail', '.glass-drawer', '.glass-bar']) {
+    for (const name of ['.glass-rail', '.glass-drawer', '.glass-bar', '.glass-panel', '.glass-seg']) {
       expect(reduced).toContain(name)
     }
     expect(reduced).toContain('backdrop-filter: none')
@@ -54,12 +68,16 @@ describe('the glass frame', () => {
     // The menu button, and every row of the drawer.
     expect(shell).toMatch(/aria-label="Open menu"[\s\S]{0,220}h-11 w-11/)
     expect(shell.match(/max-md:min-h-11/g)?.length).toBe(3)
+    // On the page itself: each filter choice, and the primary action.
+    expect(home.match(/max-md:min-h-11/g)?.length).toBe(2)
+    // The two links beside a section title grow without moving a line.
+    expect(home).toContain('max-md:-my-3 max-md:py-3')
   })
 
   it('writes the prefixed blur before the unprefixed one, so the build keeps both', () => {
     // The production minifier drops whichever of the pair comes first when
     // the prefixed one is last, which leaves Chrome with no blur.
-    for (const opening of ['.glass-rail,', '.glass-bar {', '@media (prefers-reduced-transparency: reduce)']) {
+    for (const opening of ['.glass-rail,', '.glass-seg {', '.glass-bar {', '@media (prefers-reduced-transparency: reduce)']) {
       const rule = block(css, opening)
       const prefixed = rule.indexOf('-webkit-backdrop-filter')
       const plain = rule.search(/[^-]backdrop-filter/)
@@ -70,5 +88,55 @@ describe('the glass frame', () => {
 
   it('never drops the focus ring to make the glass cleaner', () => {
     expect(shell).not.toContain('outline-none')
+    expect(home).not.toContain('outline-none')
+  })
+})
+
+/**
+ * Glass is only allowed because text on it stays readable. This works the
+ * worst case out from the stylesheet's own numbers: the brightest the page
+ * gets under a pane, with the palest fill a pane has, under the dimmest text
+ * a pane carries. Raise a glow or thicken the fill past the limit and this
+ * fails before a person has to squint.
+ */
+describe('text on glass', () => {
+  const hex = (name: string) => {
+    const m = new RegExp(`--${name}:\\s*#([0-9a-f]{6})`).exec(css)
+    if (!m) throw new Error(`no ${name} token`)
+    return [0, 2, 4].map((i) => parseInt(m[1].slice(i, i + 2), 16))
+  }
+  const over = (base: number[], top: number[], alpha: number) =>
+    base.map((c, i) => c + (top[i] - c) * alpha)
+  const luminance = (rgb: number[]) => {
+    const [r, g, b] = rgb.map((c) => {
+      const v = c / 255
+      return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4
+    })
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b
+  }
+  const contrast = (a: number[], b: number[]) => {
+    const [hi, lo] = [luminance(a), luminance(b)].sort((x, y) => y - x)
+    return (hi + 0.05) / (lo + 0.05)
+  }
+
+  it('keeps the dimmest text on a pane at 4.5 to 1 where the page is brightest', () => {
+    const lit = block(css, '.dash-lit {')
+    // The strongest glow: its color, its strength, and how far above the
+    // screen its center sits. It can never be seen at full strength.
+    const glow = /at 6% -8%, rgba\((\d+), (\d+), (\d+), ([\d.]+)\), transparent (\d+)%/.exec(lit)
+    expect(glow).not.toBeNull()
+    const [r, g, b, strength, stop] = glow!.slice(1).map(Number)
+    const height = Number(/radial-gradient\(\d+vw (\d+)vh at 6% -8%/.exec(lit)![1])
+    const atTopEdge = strength * (1 - 8 / height / (stop / 100))
+
+    const pane = block(css, '.glass-rail,')
+    const gradient = /background: linear-gradient\(([\s\S]*?)\);/.exec(pane)![1]
+    const fill = Math.max(...[...gradient.matchAll(/rgba\(255, 255, 255, ([\d.]+)\)/g)].map((m) => Number(m[1])))
+    expect(fill).toBeLessThanOrEqual(0.08)
+
+    const page = over(hex('background'), [r, g, b], atTopEdge)
+    const surface = over(page, [255, 255, 255], fill)
+    expect(contrast(hex('muted-foreground'), surface)).toBeGreaterThanOrEqual(4.5)
+    expect(contrast(hex('foreground'), surface)).toBeGreaterThanOrEqual(7)
   })
 })

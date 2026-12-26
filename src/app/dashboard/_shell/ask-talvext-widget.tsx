@@ -101,7 +101,7 @@ export function AskTalvextWidget({
 
 
   return (
-    <div className="fixed right-6 bottom-6 z-50 flex flex-col items-end gap-3">
+    <div className="fixed right-6 bottom-[max(1.5rem,env(safe-area-inset-bottom))] z-50 flex flex-col items-end gap-3 max-md:right-4">
       {open ? (
         <section
           id={panelId}

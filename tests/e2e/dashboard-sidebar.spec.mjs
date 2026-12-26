@@ -101,7 +101,7 @@ async function navLabels(page) {
       'Documents',
       'Inventory',
       'Cloud costs',
-      'Help',
+      'Get support',
     ].every((l) => labels.some((x) => x.includes(l))),
     JSON.stringify(labels),
   )
