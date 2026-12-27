@@ -28,12 +28,22 @@ export type SweepFreshness =
   | { state: 'fresh' | 'stale'; ageSeconds: number }
 
 /**
- * Freshness from the stored timestamp. `never` is deliberately its own state
- * rather than an infinitely stale one: a deployment that has not run the sweep
- * yet and a deployment whose sweep died need different wording, and treating
- * the first as an outage would cry wolf on every fresh environment.
+ * Freshness of any scheduled job from its stored timestamp, against that
+ * job's own threshold. The sweep and the daily cost collection each keep a
+ * row in platform_heartbeat (migration 032) and run at very different
+ * cadences, so the threshold is the caller's; the reading of the timestamp
+ * is the same for both and lives here once.
+ *
+ * `never` is deliberately its own state rather than an infinitely stale one:
+ * a deployment that has not run the job yet and a deployment whose job died
+ * need different wording, and treating the first as an outage would cry wolf
+ * on every fresh environment.
  */
-export function sweepFreshness(lastRunAtIso: string | null, nowMs: number): SweepFreshness {
+export function jobFreshness(
+  lastRunAtIso: string | null,
+  nowMs: number,
+  staleAfterSeconds: number,
+): SweepFreshness {
   if (lastRunAtIso === null) return { state: 'never' }
   const lastMs = Date.parse(lastRunAtIso)
   if (Number.isNaN(lastMs)) return { state: 'never' }
@@ -41,9 +51,14 @@ export function sweepFreshness(lastRunAtIso: string | null, nowMs: number): Swee
   // should read as brand new, never as a negative age.
   const ageSeconds = Math.max(0, Math.floor((nowMs - lastMs) / 1000))
   return {
-    state: ageSeconds >= SWEEP_STALE_AFTER_SECONDS ? 'stale' : 'fresh',
+    state: ageSeconds >= staleAfterSeconds ? 'stale' : 'fresh',
     ageSeconds,
   }
+}
+
+/** Freshness of the monitoring sweep, against the sweep's own threshold. */
+export function sweepFreshness(lastRunAtIso: string | null, nowMs: number): SweepFreshness {
+  return jobFreshness(lastRunAtIso, nowMs, SWEEP_STALE_AFTER_SECONDS)
 }
 
 /** True when the platform should stop making claims about system health. */

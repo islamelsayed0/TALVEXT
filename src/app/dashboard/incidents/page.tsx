@@ -8,7 +8,7 @@ import { Card } from '../_overview/ui'
 import { formatUtc } from '../monitors/ui'
 import { elapsedSince, formatDuration, resolvedWithin } from './ui'
 
-export const metadata = { title: 'Incidents — Talvext' }
+export const metadata = { title: 'Outages — Talvext' }
 
 /**
  * The incidents screen, restyled to the handoff (Phase 1 Task 2 data). Server
@@ -29,7 +29,7 @@ export default async function IncidentsPage() {
   return (
     <main id="main-content" className="mx-auto w-full max-w-[1360px] flex-1 animate-fade-up px-8 pt-[30px] pb-[72px]">
       <div className="mb-[22px]">
-        <h1 className="text-title text-foreground">Incidents</h1>
+        <h1 className="text-title text-foreground">Outages</h1>
         <p className="mt-1.5 text-[14px] text-quiet">
           {open.length} open · {resolvedWeek.length} resolved this week
         </p>

@@ -200,6 +200,21 @@ export async function listInventoryItems(
   return sortInventory(filterLowStock(data, filter.lowOnly === true))
 }
 
+/**
+ * How many items are at or below their minimum, for the count beside
+ * Inventory in the menu. Only the two numbers are read, and the comparison
+ * happens here for the same reason as in the list: PostgREST cannot compare
+ * two columns.
+ */
+export async function countLowStockItems(): Promise<number> {
+  const { client } = await createOrgScopedClient()
+  const { data, error } = await client
+    .from('inventory_items')
+    .select('quantity, min_stock')
+  if (error) throw error
+  return data.filter(isLowStock).length
+}
+
 /** One item by id, or null when this session cannot see it. */
 export async function getInventoryItem(id: string): Promise<InventoryItem | null> {
   const { client } = await createOrgScopedClient()

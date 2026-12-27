@@ -19,7 +19,7 @@ import {
   primaryButton,
 } from './ui'
 
-export const metadata = { title: 'Monitors — Talvext' }
+export const metadata = { title: 'Systems — Talvext' }
 
 const GRID = 'grid grid-cols-[minmax(0,1fr)_200px_148px_88px_96px] gap-3.5'
 
@@ -54,7 +54,7 @@ export default async function MonitorsPage() {
     <main id="main-content" className="mx-auto w-full max-w-[1360px] flex-1 animate-fade-up px-8 pt-[30px] pb-[72px]">
       <div className="mb-[22px] flex flex-wrap items-end justify-between gap-5">
         <div>
-          <h1 className="text-title text-foreground">Monitors</h1>
+          <h1 className="text-title text-foreground">Systems</h1>
           <p className="mt-1.5 text-[14px] text-quiet">
             {up} up · {down} down · {paused} paused · updated just now
           </p>

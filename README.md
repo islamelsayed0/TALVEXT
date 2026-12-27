@@ -230,7 +230,7 @@ the template, and if a `NEXT_PUBLIC_` name ever contains `SECRET`,
 | `NEXT_PUBLIC_SUPABASE_URL` | yes | The project API endpoint. |
 | `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` | yes | Safe: every request it makes is still filtered by row level security. |
 | `SUPABASE_SERVICE_ROLE_KEY` | no | **Bypasses row level security.** Webhooks, cron, and migrations only. |
-| `CRON_SECRET` | no | Bearer token the scheduler presents to the sweep. The route fails closed without it. |
+| `CRON_SECRET` | no | Bearer token the schedulers present to the sweep and to the daily cost collection. Both routes fail closed without it. |
 | `API_KEY_ENCRYPTION_SECRET` | no | 32 bytes of hex. Encrypts each organization's provider key. Never stored in the database. |
 | `RESEND_API_KEY` | no | Sends alert emails. Unset means email alerts are skipped and said once. |
 | `RESEND_FROM` | no | The verified From address for those emails. |

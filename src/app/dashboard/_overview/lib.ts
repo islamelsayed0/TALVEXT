@@ -1,24 +1,11 @@
 /**
- * Pure Overview logic, kept apart from the server component so it renders from
- * real data deterministically and a test can exercise it without a database.
- * Nothing here invents a value: every function maps data the page already
- * fetched. Where the design shows a number with no source yet (SLA, blast
- * radius, recurrence window, last fix), the page leaves an honest gap, not a
- * call into here.
+ * Pure helpers the dashboard pages share, kept apart from the server
+ * components so a test can exercise them without a database. They were written
+ * for the first Overview; the dashboard home has its own logic in
+ * ../_home/lib.ts, and what is left here is what the other pages import.
+ * Nothing here invents a value: every function maps data the calling page
+ * already fetched.
  */
-
-export function partOfDay(hour: number): 'morning' | 'afternoon' | 'evening' {
-  if (hour < 12) return 'morning'
-  if (hour < 18) return 'afternoon'
-  return 'evening'
-}
-
-/** Server rendered, so the hour is the server's (UTC on Vercel). A per user
- * timezone would sharpen this; it is a preference, not one of the 8 open
- * questions, so it stays server time for now. */
-export function greeting(now: Date, name: string): string {
-  return `Good ${partOfDay(now.getUTCHours())}, ${name}`
-}
 
 /** Join names the way the sentence reads: "A", "A and B", "A, B and C". */
 export function joinNames(names: string[]): string {
@@ -26,79 +13,6 @@ export function joinNames(names: string[]): string {
   if (names.length === 1) return names[0]
   if (names.length === 2) return `${names[0]} and ${names[1]}`
   return `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`
-}
-
-function plural(n: number, word: string): string {
-  return n === 1 ? word : `${word}s`
-}
-
-export type Verdict = {
-  tone: 'down' | 'clear' | 'unknown'
-  title: string
-  subtitle: string
-}
-
-/**
- * The Overview headline. Note the order of the branches: staleness is checked
- * before anything else, and it suppresses the verdict rather than stacking a
- * warning on top of it.
- *
- * That is deliberate and it is the lesson of a real outage. When the sweep
- * stopped, every monitor kept its last_status of up, so this function would
- * have said "All systems are operational" in confident large type while
- * nothing had been checked for hours. A claim computed from data that stopped
- * updating is not a weaker claim, it is a false one. With no fresh sweep the
- * only honest headline is that we do not know.
- */
-export function deriveVerdict(input: {
-  downNames: string[]
-  openIncidents: number
-  openTickets: number
-  upCount: number
-  sweepStale?: boolean
-}): Verdict {
-  const { downNames, openIncidents, openTickets, upCount } = input
-
-  if (input.sweepStale) {
-    return {
-      tone: 'unknown',
-      title: 'System health is unknown',
-      subtitle:
-        'Monitoring has not run recently, so these numbers are stale. Nothing here reflects the last few minutes.',
-    }
-  }
-
-  const down = downNames.length
-
-  if (down > 0) {
-    const title =
-      down === 1 ? 'One system is down' : `${down} systems are down`
-    const openParts: string[] = []
-    if (openIncidents > 0) {
-      openParts.push(`${openIncidents} ${plural(openIncidents, 'incident')}`)
-    }
-    if (openTickets > 0) {
-      openParts.push(`${openTickets} ${plural(openTickets, 'ticket')}`)
-    }
-    const tail = openParts.length
-      ? ` ${joinNames(openParts)} ${openParts.length === 1 && openIncidents + openTickets === 1 ? 'is' : 'are'} open.`
-      : ''
-    return {
-      tone: 'down',
-      title,
-      subtitle: `${joinNames(downNames)} ${down === 1 ? 'needs' : 'need'} attention.${tail}`,
-    }
-  }
-
-  const ticketLine =
-    openTickets > 0
-      ? `${openTickets} ${plural(openTickets, 'ticket')} ${openTickets === 1 ? 'is' : 'are'} waiting on you.`
-      : 'Nothing is waiting on you.'
-  return {
-    tone: 'clear',
-    title: 'All systems are operational',
-    subtitle: `${upCount} ${plural(upCount, 'monitor')} up. No open incidents. ${ticketLine}`,
-  }
 }
 
 export function ticketSource(t: {
@@ -186,62 +100,4 @@ export function sparklineGeometry(
   const line =
     'M' + coords.map((c) => `${c[0].toFixed(1)},${c[1].toFixed(1)}`).join(' L')
   return { line, area: `${line} L${w},${h} L0,${h} Z` }
-}
-
-export type ActivityItem = {
-  key: string
-  text: string
-  tone: 'up' | 'down' | 'accent'
-  at: string
-}
-
-/** The activity feed, built from incidents and tickets the page already has.
- * No new query and nothing synthesized: each row is a real event with a real
- * timestamp. */
-export function buildActivity(
-  input: {
-    openIncidents: Array<{ id: string; monitorName: string; opened_at: string }>
-    resolvedIncidents: Array<{
-      id: string
-      monitorName: string
-      resolved_at: string | null
-    }>
-    tickets: Array<{
-      id: string
-      title: string
-      created_at: string
-      incident_id: string | null
-    }>
-  },
-  limit = 6,
-): ActivityItem[] {
-  const items: ActivityItem[] = []
-  for (const i of input.openIncidents) {
-    items.push({
-      key: `inc-open-${i.id}`,
-      text: `${i.monitorName} went down`,
-      tone: 'down',
-      at: i.opened_at,
-    })
-  }
-  for (const i of input.resolvedIncidents) {
-    if (!i.resolved_at) continue
-    items.push({
-      key: `inc-res-${i.id}`,
-      text: `${i.monitorName} recovered`,
-      tone: 'up',
-      at: i.resolved_at,
-    })
-  }
-  for (const t of input.tickets) {
-    items.push({
-      key: `tkt-${t.id}`,
-      text: `Ticket opened: ${t.title}${t.incident_id ? ' (from an incident)' : ''}`,
-      tone: 'accent',
-      at: t.created_at,
-    })
-  }
-  return items
-    .sort((a, b) => Date.parse(b.at) - Date.parse(a.at))
-    .slice(0, limit)
 }

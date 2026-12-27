@@ -108,7 +108,12 @@ export function StatusMark({
     <span
       aria-hidden
       style={statusBox(tone, size)}
-      className={`inline-block flex-none ${statusShapeClass(tone)} ${TONE_BG[tone]} ${TONE_TEXT[tone]}`}
+      // High contrast mode strips background colors, which erased every
+      // filled mark and left the ring as the only shape. A system color
+      // survives it, so the four filled shapes are drawn in the text color.
+      className={`inline-block flex-none ${statusShapeClass(tone)} ${TONE_BG[tone]} ${TONE_TEXT[tone]} ${
+        tone === 'pending' ? '' : 'forced-colors:bg-[CanvasText]'
+      }`}
     />
   )
 }

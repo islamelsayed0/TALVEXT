@@ -112,3 +112,13 @@ export const STEPS = [
 ]
 
 export const REPO_URL = 'https://github.com/islamelsayed0/TALVEXT'
+
+/** The section links in the header, on a wide screen and in the phone menu. */
+export const NAV = [
+  { href: '#product', label: 'Product' },
+  { href: '#problem', label: 'The problem' },
+  { href: '#what', label: 'What it is' },
+  { href: '#features', label: 'Features' },
+  { href: '#built', label: 'How it’s built' },
+  { href: '#who', label: 'Who it’s for' },
+] as const

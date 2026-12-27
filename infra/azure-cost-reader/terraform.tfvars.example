@@ -1,0 +1,9 @@
+# Copy to terraform.tfvars and fill in. Nothing in this file is a secret,
+# but terraform.tfvars is gitignored anyway so no real ids get committed.
+
+subscription_id = "00000000-0000-0000-0000-000000000000"
+
+# From the Talvext connect page, under "Without a password".
+issuer   = "https://issuer.example/your-team"
+subject  = "owner:your-team:project:talvext:environment:production"
+audience = "api://talvext/org/00000000-0000-0000-0000-000000000000"

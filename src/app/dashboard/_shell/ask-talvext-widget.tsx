@@ -12,7 +12,10 @@ import { DisclosureLine, fullChatHref, type ProviderOption } from '../chat/ui'
 import { useChat } from '../chat/use-chat'
 
 /**
- * The floating AI entry point, fixed bottom right. The trigger is the accent
+ * The floating AI entry point, fixed bottom right on every screen, a phone
+ * included. On a narrow screen it sits clear of the phone's own bottom edge
+ * (the safe area inset), and the shell leaves room under the last row of
+ * every page so the pill never ends up covering it. The trigger is the accent
  * glass pill; clicking it opens a compact chat popup in place, so anyone can ask
  * the assistant from any screen without leaving it. It reuses the full chat
  * backend (/api/chat) and message styling; the conversation is the same model,
@@ -64,7 +67,13 @@ export function AskTalvextWidget({
   useEffect(() => {
     if (!open) return
     requestAnimationFrame(() =>
-      endRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' }),
+      endRef.current?.scrollIntoView({
+        // Someone who asked for less motion gets the jump, not the glide.
+        behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches
+          ? 'auto'
+          : 'smooth',
+        block: 'end',
+      }),
     )
   }, [messages, sending, open])
 
@@ -101,13 +110,13 @@ export function AskTalvextWidget({
 
 
   return (
-    <div className="fixed right-6 bottom-6 z-50 flex flex-col items-end gap-3">
+    <div className="fixed right-6 bottom-[max(1.5rem,env(safe-area-inset-bottom))] z-50 flex flex-col items-end gap-3 max-lg:right-[max(1rem,env(safe-area-inset-right))] max-lg:bottom-[calc(1rem+env(safe-area-inset-bottom))]">
       {open ? (
         <section
           id={panelId}
           role="dialog"
           aria-label="Talvext AI assistant"
-          className="flex h-[min(70vh,560px)] w-[min(380px,calc(100vw-3rem))] flex-col overflow-hidden rounded-card border border-card-border bg-card shadow-card"
+          className="flex h-[min(70dvh,560px)] w-[min(380px,calc(100vw-1.5rem))] flex-col overflow-hidden rounded-card border border-card-border bg-card shadow-card"
         >
           {/* Header */}
           <header className="flex items-center justify-between gap-3 border-b border-divider px-4 py-3">
@@ -212,7 +221,7 @@ export function AskTalvextWidget({
                     rows={1}
                     maxLength={8000}
                     placeholder="Ask a question…"
-                    className="max-h-28 min-h-[42px] w-full resize-y rounded-field border border-input bg-field px-3 py-2.5 text-sm leading-relaxed text-field-text transition-colors placeholder:text-placeholder focus:border-(--ring) focus:bg-field-focus"
+                    className="max-h-28 min-h-[42px] w-full resize-y rounded-field border border-input bg-field px-3 py-2.5 text-sm leading-relaxed max-lg:text-base text-field-text transition-colors placeholder:text-placeholder focus:border-(--ring) focus:bg-field-focus"
                     disabled={sending}
                   />
                   <button
@@ -294,7 +303,7 @@ export function AskTalvextWidget({
         onClick={() => setOpen((v) => !v)}
         aria-expanded={open}
         aria-controls={panelId}
-        className="glass-accent flex items-center gap-2.5 rounded-full px-[19px] py-[13px] text-sm font-semibold text-accent-text transition-transform duration-150 hover:-translate-y-0.5"
+        className="glass-accent flex items-center gap-2.5 rounded-full px-[19px] py-[13px] text-sm font-semibold max-lg:min-h-11 max-lg:px-4 max-lg:py-2.5 text-accent-text transition-transform duration-150 hover:-translate-y-0.5"
       >
         <svg
           width="17"

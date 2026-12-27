@@ -5,12 +5,14 @@ import { UNKNOWN_MEMBER, resolveUserNames } from '@/lib/auth/user-names'
 import { getConversation } from '@/lib/db/chat'
 import { getIncident } from '@/lib/db/incidents'
 import {
+  describeOwnership,
   getTicket,
   getTicketViewer,
   interleaveTrail,
   listTicketComments,
   isTerminalTicketStatus,
   listTicketEvents,
+  ownerNameFrom,
   TICKET_STATUSES,
 } from '@/lib/db/tickets'
 import type { TicketStatus } from '@/lib/db/types'
@@ -23,6 +25,7 @@ import {
   memberSetTicketStatusAction,
   updateTicketStatusAction,
 } from '../actions'
+import { OwnerPanel } from '../owner-ui'
 import {
   FormError,
   InternalChip,
@@ -43,6 +46,11 @@ export const metadata = { title: 'Ticket — Talvext' }
  *
  * The status control renders for admins only, but that is presentation:
  * RLS is what makes a non admin status change match zero rows.
+ *
+ * Who has it (migration 031) is shown to everyone who can see the ticket. An
+ * admin also gets Take ticket or Hand it back; the person who asked gets the
+ * sentence and nothing to press. That too is presentation: take_ticket and
+ * hand_back_ticket are what refuse anyone else.
  */
 export default async function TicketDetailPage({
   params,
@@ -64,8 +72,10 @@ export default async function TicketDetailPage({
     listTicketComments(ticket.id),
     listTicketEvents(ticket.id),
   ])
+  // One lookup for every person on the page, the owner included.
   const names = await resolveUserNames([
     ticket.submitted_by,
+    ticket.owned_by,
     ...comments.map((c) => c.author),
     ...events.map((e) => e.actor),
   ])
@@ -95,6 +105,11 @@ export default async function TicketDetailPage({
   // one obvious set of actions rather than two overlapping ones.
   const isRequester = !viewer.isAdmin && ticket.submitted_by === viewer.userId
   const settled = isTerminalTicketStatus(status)
+  const ownership = describeOwnership(
+    ticket,
+    viewer,
+    ownerNameFrom(ticket, names),
+  )
 
   return (
     <main id="main-content" className="flex flex-1 flex-col gap-6 p-8">
@@ -162,6 +177,14 @@ export default async function TicketDetailPage({
           <span className="text-sm text-accent-text">Open →</span>
         </Link>
       ) : null}
+
+      <OwnerPanel
+        ticketId={ticket.id}
+        ownership={ownership}
+        settled={settled}
+        since={ticket.taken_at ? formatUtc(ticket.taken_at) : undefined}
+        lostRace={asString(sp.notice) === 'already_taken'}
+      />
 
       {viewer.isAdmin ? (
         <>

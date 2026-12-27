@@ -68,6 +68,12 @@ const Inventory: Icon = (p) => (
   </svg>
 )
 
+const CloudCosts: Icon = (p) => (
+  <svg {...base(p)}>
+    <path d="M6.5 19a4.5 4.5 0 0 1-.5-8.97 6.5 6.5 0 0 1 12.6 1.57A3.75 3.75 0 0 1 17.75 19z" />
+  </svg>
+)
+
 const Help: Icon = (p) => (
   <svg {...base(p)}>
     <circle cx="12" cy="12" r="9" />
@@ -85,5 +91,6 @@ export const NAV_ICON: Record<string, Icon> = {
   '/dashboard/articles': Articles,
   '/dashboard/help/articles': Articles,
   '/dashboard/inventory': Inventory,
+  '/dashboard/costs': CloudCosts,
   '/dashboard/help': Help,
 }

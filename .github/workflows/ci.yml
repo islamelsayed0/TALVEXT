@@ -89,6 +89,14 @@ jobs:
       - name: Run tests
         run: npm test
 
+      # Chore 8: does the app actually build for production?
+      # Typecheck and lint never read a stylesheet, so a broken CSS rule
+      # passes both and then fails every page. The real build is the only
+      # step that catches it. It needs no secrets: the build runs with the
+      # same empty environment a fresh clone has.
+      - name: Build for production
+        run: npm run build
+
   # ===========================================================
   # JOB 2: secret-scan
   # Did anyone accidentally commit a password or API key?
@@ -132,6 +140,57 @@ jobs:
           # run. You do NOT create it or store it anywhere.
           # It lets gitleaks write its findings onto the PR.
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  # ===========================================================
+  # JOB: dependency-audit
+  # Does anything we depend on have a KNOWN security hole?
+  #
+  # secret-scan (above) looks at OUR code for leaked keys. This job
+  # looks at OTHER people's code: the packages in package-lock.json.
+  # npm keeps a public list of known vulnerabilities, and "npm audit"
+  # compares the lock file against it. It needs no install and no
+  # secret, so it finishes in seconds.
+  #
+  # What blocks a merge: a HIGH or CRITICAL advisory in a package
+  # that ships to users (--omit=dev leaves out test and lint tools).
+  # What is only reported: everything else, in the run summary.
+  # The fix is usually one command, "npm audit fix", or a version
+  # bump in package.json.
+  # ===========================================================
+  dependency-audit:
+    runs-on: ubuntu-latest
+
+    # Read the code, nothing else.
+    permissions:
+      contents: read
+
+    steps:
+      - name: Get the code
+        uses: actions/checkout@v4
+
+      - name: Install Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      # The gate. Exit code 1 here means a real, known hole ships
+      # to production, and the red X is the point.
+      - name: Audit what ships to users
+        run: npm audit --omit=dev --audit-level=high
+
+      # The report. Dev tools never reach a customer, so their
+      # advisories do not block a merge, but they are still written
+      # to the run summary where a reviewer will see them. "|| true"
+      # is deliberate and is ONLY on this report step.
+      - name: Report on everything, dev tools included
+        if: always()
+        run: |
+          {
+            echo '### npm audit, all dependencies'
+            echo '```'
+            npm audit || true
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
 
   # ===========================================================
   # JOB 3: migration-drift
@@ -188,6 +247,85 @@ jobs:
           # ref, every migration in the checkout is held to the merged standard.
           MIGRATION_GUARD_BASE_REF: ${{ github.base_ref && format('origin/{0}', github.base_ref) || '' }}
         run: node scripts/check-migration-drift.mjs
+
+  # ===========================================================
+  # JOB 4: terraform
+  # Is the infrastructure code (infra/) well formed, valid, and
+  # still least privilege?
+  #
+  # infra/azure-cost-reader and infra/aws-cost-reader are what a
+  # customer applies in THEIR Azure tenant or AWS account so Talvext
+  # can read costs with no password. A mistake there is a mistake in
+  # someone else's cloud, so it gets the same treatment as
+  # application code: checked on every PR.
+  #
+  # The job runs once for each module, side by side (the "matrix"
+  # below). In the checks list on a pull request it shows up as
+  # "terraform (azure-cost-reader)" and "terraform (aws-cost-reader)".
+  #
+  # No cloud credentials are used anywhere in this job. Nothing is
+  # planned against a real tenant or account and nothing is applied:
+  #   - fmt and validate only read the files
+  #   - init -backend=false downloads the providers and stops
+  #   - test runs against MOCKED providers
+  # ===========================================================
+  terraform:
+    runs-on: ubuntu-latest
+
+    # Read the code, nothing else. This job never writes to the repo
+    # or to the pull request.
+    permissions:
+      contents: read
+
+    # One run of this job for each module. fail-fast is off so a
+    # problem in one module does not hide the result for the other.
+    strategy:
+      fail-fast: false
+      matrix:
+        module:
+          - azure-cost-reader
+          - aws-cost-reader
+
+    # Every "run" below happens inside that module's folder.
+    defaults:
+      run:
+        working-directory: infra/${{ matrix.module }}
+
+    steps:
+      - name: Get the code
+        uses: actions/checkout@v4
+
+      # Pinned to an exact version so CI and a laptop agree. The
+      # wrapper is off because it rewrites command output, and plain
+      # output is easier to read in a failed run.
+      - name: Install Terraform
+        uses: hashicorp/setup-terraform@v4
+        with:
+          terraform_version: "1.9.8"
+          terraform_wrapper: false
+
+      # Chore 1: is every file formatted the standard way?
+      # -diff prints what would change, so the fix is one command away.
+      - name: Check formatting
+        run: terraform fmt -check -recursive -diff
+
+      # Chore 2: download the providers, with no state backend.
+      # -lockfile=readonly means: use EXACTLY the provider versions in
+      # the committed lock file, and fail if they would change. Same
+      # idea as "npm ci" in the quality job.
+      - name: Download providers
+        run: terraform init -backend=false -input=false -lockfile=readonly
+
+      # Chore 3: do the resources and arguments exist and fit together?
+      - name: Validate
+        run: terraform validate -no-color
+
+      # Chore 4: the least privilege tests. They fail the build if the
+      # role is ever widened past read only, if the scope grows past
+      # one subscription or one read action, or if a shared audience
+      # is accepted.
+      - name: Run Terraform tests
+        run: terraform test -no-color
 
 # =============================================================
 # WHAT WE WILL ADD LATER (not yet, on purpose):

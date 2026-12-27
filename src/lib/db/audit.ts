@@ -39,6 +39,14 @@ export const AUDIT_ACTIONS: readonly AuditAction[] = [
   'ticket_status_changed',
   'ticket_canceled',
   'ticket_reopened',
+  'azure_connected',
+  'azure_disconnected',
+  'azure_budget_changed',
+  'aws_connected',
+  'aws_disconnected',
+  'aws_budget_changed',
+  'ticket_taken',
+  'ticket_handed_back',
 ]
 
 const ACTION_LABELS: Record<AuditAction, string> = {
@@ -64,6 +72,14 @@ const ACTION_LABELS: Record<AuditAction, string> = {
   ticket_status_changed: 'Ticket status changed',
   ticket_canceled: 'Ticket canceled',
   ticket_reopened: 'Ticket reopened',
+  azure_connected: 'Azure subscription connected',
+  azure_disconnected: 'Azure subscription disconnected',
+  azure_budget_changed: 'Azure budget changed',
+  aws_connected: 'AWS account connected',
+  aws_disconnected: 'AWS account disconnected',
+  aws_budget_changed: 'AWS budget changed',
+  ticket_taken: 'Ticket taken',
+  ticket_handed_back: 'Ticket handed back',
 }
 
 /** Human label for an action. Unknown values (a newer vocabulary than this
@@ -169,6 +185,35 @@ export function auditDetailSummary(entry: {
       const by = kind === 'member' ? 'by the requester' : kind === 'system' ? 'by Talvext' : ''
       return [move, by].filter(Boolean).join(', ')
     }
+    // The subscription id is an identifier the connections screen already
+    // shows. The budget change carries the field name alone, never the
+    // amount: values are configuration, not audit facts (migration 026).
+    case 'azure_connected':
+    case 'azure_disconnected':
+      return detailString(entry.detail, 'subscription_id') ?? ''
+    case 'azure_budget_changed': {
+      const subscription = detailString(entry.detail, 'subscription_id')
+      const changed = changedFieldsSummary(entry.detail)
+      if (!subscription) return changed
+      return changed ? `${subscription} (${changed})` : subscription
+    }
+    // The same for AWS, where the identifier is the account id.
+    case 'aws_connected':
+    case 'aws_disconnected':
+      return detailString(entry.detail, 'account_id') ?? ''
+    case 'aws_budget_changed': {
+      const account = detailString(entry.detail, 'account_id')
+      const changed = changedFieldsSummary(entry.detail)
+      if (!account) return changed
+      return changed ? `${account} (${changed})` : account
+    }
+    // Ownership (migration 031) has no supporting line. The label says what
+    // happened and the row's actor says who did it; the one extra fact, whose
+    // ticket a hand back gave up, is a person and so is resolved to a name by
+    // the screen through auditTargetUserId rather than printed here as an id.
+    case 'ticket_taken':
+    case 'ticket_handed_back':
+      return ''
     case 'member_tags_changed': {
       const tags = detailStrings(entry.detail, 'tags')
       if (!tags) return ''
@@ -180,11 +225,17 @@ export function auditDetailSummary(entry: {
 }
 
 /** The Clerk user id of the person an action was done TO, when the action has
- * a target (today: role changes). The screen resolves it to a name. */
+ * a target: role and tag changes, and a ticket hand back, whose target is the
+ * person who had the ticket (an admin can hand back somebody else's, so the
+ * actor alone does not say whose it was). A take has no target: the taker and
+ * the new owner are always the same person. The screen resolves it to a name. */
 export function auditTargetUserId(entry: {
   action: string
   detail: AuditEntry['detail']
 }): string | null {
+  if (entry.action === 'ticket_handed_back') {
+    return detailString(entry.detail, 'owner')
+  }
   if (entry.action !== 'member_role_changed' && entry.action !== 'member_tags_changed') {
     return null
   }

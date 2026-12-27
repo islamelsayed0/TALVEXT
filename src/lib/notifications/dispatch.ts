@@ -262,3 +262,55 @@ export async function notifyCertExpiry(
 
   return { attempted }
 }
+
+/**
+ * Fans one cloud cost alert (budget, password expiry, unusual day) out to
+ * the configured channels. Dedup lives in the azure_connections ledgers,
+ * written by the caller, so there is no cooldown logic here.
+ *
+ * Gating, by what the admin asked for. A budget alert is `always`: setting a
+ * budget is the opt in, so it goes to the notification email whenever there
+ * is one. The other two are warnings nobody asked for by name, so they ride
+ * emailOnOpen like a certificate warning does: an org that silenced problem
+ * emails is not surprised by a new kind of them. Discord fires whenever a
+ * webhook is configured, the standing channel contract. Never throws.
+ */
+export async function notifyCostAlert(
+  settings: NotifyChannelSettings,
+  message: { email: { subject: string; text: string }; embed: DiscordEmbed },
+  gate: 'always' | 'emailOnOpen',
+  senders: NotifySenders = REAL_SENDERS,
+): Promise<{ attempted: boolean }> {
+  let attempted = false
+
+  const email = settings.notificationEmail?.trim()
+  if (email && (gate === 'always' || settings.emailOnOpen)) {
+    attempted = true
+    try {
+      await senders.sendEmail({
+        to: email,
+        subject: message.email.subject,
+        text: message.email.text,
+      })
+    } catch {
+      logError('notifications.dispatch.cost_email_failed', 'failed')
+    }
+  }
+
+  const webhook = settings.discordWebhook?.trim()
+  if (webhook) {
+    attempted = true
+    try {
+      const result = await senders.postDiscord(webhook, message.embed)
+      if (!result.ok) {
+        logError('notifications.dispatch.cost_discord_rejected', 'rejected', {
+          reason: result.error,
+        })
+      }
+    } catch {
+      logError('notifications.dispatch.cost_discord_failed', 'failed')
+    }
+  }
+
+  return { attempted }
+}

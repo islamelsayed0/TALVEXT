@@ -73,6 +73,13 @@ import { sendAlertEmailResult } from '@/lib/notifications/email'
  * sweep. No new scheduler and no new cron entry: the 5 minute cadence is what
  * makes a 07:30 setting land at 07:30 or a few minutes after.
  *
+ * Cloud costs: this sweep no longer touches them either. The daily Azure and
+ * AWS pulls rode it the way the digest does until a slow cloud call turned
+ * out to be able to delay or kill the heartbeat stamp at the end. They run
+ * in /api/cron/collect-costs on their own schedule with their own heartbeat
+ * row (decision log 2026-12-26). This route imports nothing from the cloud
+ * clients, and tests/cost-collection-separation.test.ts fails if it does.
+ *
  * Tickets: this sweep no longer touches them. It used to close anything left
  * resolved for 7 days, and migration 019 retired both that step and the closed
  * state it produced, because a closed ticket was final and a requester now has
@@ -1090,6 +1097,13 @@ async function runSweep(request: Request) {
   // The daily digest, last: it reads what the work above has just settled, and
   // it can never fail the sweep. Its own errors are counted and logged inside.
   const digests = await runDailyDigests(db, now, requestBaseUrl(request))
+
+  // No cloud cost step here any more. The Azure and AWS pulls used to run at
+  // this point, between the digest and the heartbeat, and a slow cloud could
+  // hold the sweep until the platform stopped it with the heartbeat still
+  // unwritten. They are their own scheduled job now, with their own
+  // heartbeat (/api/cron/collect-costs, decision log 2026-12-26). Nothing
+  // between here and the stamp below leaves the platform.
 
   if (failures.length > 0) {
     // Reported to the operator channel: this is the platform failing, not one

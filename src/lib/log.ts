@@ -71,6 +71,33 @@ export type LogEvent =
   | 'cron.digest.send_failed'
   | 'cron.digest.org_failed'
   | 'cron.digest.stamp_failed'
+  // The daily Azure cost pull (BRD F23). Names and
+  // statuses only; never a subscription id, a tenant id, or any credential.
+  | 'cron.azure.list_failed'
+  | 'cron.azure.stamp_failed'
+  | 'azure.pull.failed'
+  // The alerts that follow a pull (budget, password expiry, unusual day).
+  // The name only; never an amount, an address or an identifier.
+  | 'cron.azure.alerts_failed'
+  // The savings tips step (Azure Advisor). The name only.
+  | 'cron.azure.advice_failed'
+  // The daily AWS cost pull and the alerts that follow it. Names and
+  // statuses only; never an account id, a role, a token or a credential.
+  | 'cron.aws.list_failed'
+  | 'cron.aws.stamp_failed'
+  | 'aws.pull.failed'
+  | 'cron.aws.alerts_failed'
+  // Cloud cost collection, the scheduled job the two pulls above run in
+  // (/api/cron/collect-costs). Counts and names only, as for the sweep.
+  | 'cron.costs.complete'
+  | 'cron.costs.steps_failed'
+  | 'cron.costs.heartbeat_stamp_failed'
+  | 'cron.costs.entitlements_failed'
+  | 'cron.costs.routing_failed'
+  | 'cron.costs.connection_failed'
+  // The pull made the moment a cloud connection is saved. The cloud's name
+  // and the error's name; never a tenant, a subscription or an account.
+  | 'costs.first_pull_failed'
   // Document suggestions on the ticket form. The name only; never a draft,
   // a term, or a result.
   | 'help.suggestions.failed'
@@ -85,6 +112,9 @@ export type LogEvent =
   | 'notifications.dispatch.cert_email_failed'
   | 'notifications.dispatch.cert_discord_failed'
   | 'notifications.dispatch.cert_discord_rejected'
+  | 'notifications.dispatch.cost_email_failed'
+  | 'notifications.dispatch.cost_discord_failed'
+  | 'notifications.dispatch.cost_discord_rejected'
   // The operator error sink itself.
   | 'ops.report.not_configured'
 

@@ -81,10 +81,15 @@ function itemRow(page) {
   const page = await ctx.newPage()
   await signIn(page, ADMIN)
 
-  await page.goto(`${BASE}/dashboard`, { waitUntil: 'domcontentloaded' })
+  // Inventory has its own item in the admin menu.
+  await page.goto(`${BASE}/dashboard/monitors`, { waitUntil: 'domcontentloaded' })
   check(
-    'admin sees Inventory in the sidebar',
+    'admin reaches Inventory from the sidebar',
     (await page.locator('nav[aria-label="Primary"] a[href="/dashboard/inventory"]').count()) === 1,
+  )
+  check(
+    'the Computers tab strip is gone',
+    (await page.locator('nav[aria-label="Computers sections"]').count()) === 0,
   )
 
   await page.goto(`${BASE}/dashboard/inventory/new`, { waitUntil: 'domcontentloaded' })

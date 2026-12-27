@@ -92,8 +92,17 @@ async function navLabels(page) {
 
   const labels = await navLabels(page)
   check(
-    'admin nav has Overview/Monitors/Incidents/Tickets/Documents/Inventory/Help',
-    ['Overview', 'Monitors', 'Incidents', 'Tickets', 'Documents', 'Inventory', 'Help'].every((l) => labels.some((x) => x.includes(l))),
+    'admin nav lists every section by name',
+    [
+      'Dashboard',
+      'Systems',
+      'Outages',
+      'Tickets',
+      'Documents',
+      'Inventory',
+      'Cloud costs',
+      'Get support',
+    ].every((l) => labels.some((x) => x.includes(l))),
     JSON.stringify(labels),
   )
   check('admin sees Settings entry', (await page.locator('a[href="/dashboard/settings/api-keys"]').count()) > 0)
@@ -125,12 +134,12 @@ async function navLabels(page) {
   // Navigate the way the app does: a client-side Link click, which keeps the
   // Next layout (and its collapse state) mounted. A full page load would reset
   // it, which is expected and not what "persists within the session" means.
-  await page.locator('aside nav[aria-label="Primary"] a[href="/dashboard/incidents"]').click()
-  await page.waitForURL('**/dashboard/incidents')
+  await page.locator('aside nav[aria-label="Primary"] a[href="/dashboard/monitors"]').click()
+  await page.waitForURL('**/dashboard/monitors')
   await page.waitForTimeout(300)
   const stillCollapsed = await page.locator('aside').evaluate((el) => el.getBoundingClientRect().width)
   check('collapse persists across navigation', stillCollapsed <= 80, `w=${Math.round(stillCollapsed)}`)
-  await shot(page, 'admin-14-collapsed-persisted-incidents')
+  await shot(page, 'admin-14-collapsed-persisted-monitors')
 
   await page.goto(`${BASE}/dashboard`, { waitUntil: 'domcontentloaded' })
   await page.waitForTimeout(300)
@@ -172,8 +181,8 @@ async function navLabels(page) {
   const labels = await navLabels(page)
   check('member nav has Home + My requests + Documents',
     ['Home', 'My requests', 'Documents'].every((l) => labels.some((x) => x.includes(l))), JSON.stringify(labels))
-  check('member nav omits admin items (Monitors/Incidents/Inventory)',
-    !labels.some((x) => x.includes('Monitors') || x.includes('Incidents') || x.includes('Inventory')), JSON.stringify(labels))
+  check('member nav omits admin items (Systems/Outages/Inventory/Cloud costs)',
+    !labels.some((x) => ['Systems', 'Outages', 'Inventory', 'Cloud costs'].some((l) => x.includes(l))), JSON.stringify(labels))
   check('member does NOT see Settings entry',
     (await page.locator('a[href="/dashboard/settings/api-keys"]').count()) === 0)
 

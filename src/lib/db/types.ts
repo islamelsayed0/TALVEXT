@@ -138,6 +138,262 @@ export type Database = {
           },
         ]
       }
+      aws_connections: {
+        Row: {
+          account_id: string
+          anomaly_alerted_for_day: string | null
+          budget_alerted_for_month: string | null
+          created_at: string
+          created_by: string
+          id: string
+          last_pull_at: string | null
+          last_pull_status: string | null
+          last_success_at: string | null
+          monthly_budget: number | null
+          org_id: string
+          role_arn: string
+          updated_at: string
+        }
+        Insert: {
+          account_id: string
+          anomaly_alerted_for_day?: string | null
+          budget_alerted_for_month?: string | null
+          created_at?: string
+          created_by: string
+          id?: string
+          last_pull_at?: string | null
+          last_pull_status?: string | null
+          last_success_at?: string | null
+          monthly_budget?: number | null
+          org_id: string
+          role_arn: string
+          updated_at?: string
+        }
+        Update: {
+          account_id?: string
+          anomaly_alerted_for_day?: string | null
+          budget_alerted_for_month?: string | null
+          created_at?: string
+          created_by?: string
+          id?: string
+          last_pull_at?: string | null
+          last_pull_status?: string | null
+          last_success_at?: string | null
+          monthly_budget?: number | null
+          org_id?: string
+          role_arn?: string
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "aws_connections_org_id_fkey"
+            columns: ["org_id"]
+            isOneToOne: false
+            referencedRelation: "organizations"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      aws_daily_costs: {
+        Row: {
+          account_id: string
+          by_service: Json
+          currency: string
+          day: string
+          org_id: string
+          total_cost: number
+        }
+        Insert: {
+          account_id: string
+          by_service?: Json
+          currency: string
+          day: string
+          org_id: string
+          total_cost: number
+        }
+        Update: {
+          account_id?: string
+          by_service?: Json
+          currency?: string
+          day?: string
+          org_id?: string
+          total_cost?: number
+        }
+        Relationships: [
+          {
+            foreignKeyName: "aws_daily_costs_org_id_fkey"
+            columns: ["org_id"]
+            isOneToOne: false
+            referencedRelation: "organizations"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      azure_connections: {
+        Row: {
+          advisor_checked_at: string | null
+          advisor_status: string | null
+          anomaly_alerted_for_day: string | null
+          auth_kind: string
+          budget_alerted_for_month: string | null
+          client_id: string
+          created_at: string
+          created_by: string
+          credential_alerted_threshold: string | null
+          credential_expires_at: string | null
+          encrypted_secret: string | null
+          id: string
+          last_pull_at: string | null
+          last_pull_status: string | null
+          last_success_at: string | null
+          monthly_budget: number | null
+          org_id: string
+          subscription_id: string
+          tenant_id: string
+          updated_at: string
+        }
+        Insert: {
+          advisor_checked_at?: string | null
+          advisor_status?: string | null
+          anomaly_alerted_for_day?: string | null
+          auth_kind?: string
+          budget_alerted_for_month?: string | null
+          client_id: string
+          created_at?: string
+          created_by: string
+          credential_alerted_threshold?: string | null
+          credential_expires_at?: string | null
+          encrypted_secret?: string | null
+          id?: string
+          last_pull_at?: string | null
+          last_pull_status?: string | null
+          last_success_at?: string | null
+          monthly_budget?: number | null
+          org_id: string
+          subscription_id: string
+          tenant_id: string
+          updated_at?: string
+        }
+        Update: {
+          advisor_checked_at?: string | null
+          advisor_status?: string | null
+          anomaly_alerted_for_day?: string | null
+          auth_kind?: string
+          budget_alerted_for_month?: string | null
+          client_id?: string
+          created_at?: string
+          created_by?: string
+          credential_alerted_threshold?: string | null
+          credential_expires_at?: string | null
+          encrypted_secret?: string | null
+          id?: string
+          last_pull_at?: string | null
+          last_pull_status?: string | null
+          last_success_at?: string | null
+          monthly_budget?: number | null
+          org_id?: string
+          subscription_id?: string
+          tenant_id?: string
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "azure_connections_org_id_fkey"
+            columns: ["org_id"]
+            isOneToOne: false
+            referencedRelation: "organizations"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      azure_daily_costs: {
+        Row: {
+          by_service: Json
+          currency: string
+          day: string
+          org_id: string
+          subscription_id: string
+          total_cost: number
+        }
+        Insert: {
+          by_service?: Json
+          currency: string
+          day: string
+          org_id: string
+          subscription_id: string
+          total_cost: number
+        }
+        Update: {
+          by_service?: Json
+          currency?: string
+          day?: string
+          org_id?: string
+          subscription_id?: string
+          total_cost?: number
+        }
+        Relationships: [
+          {
+            foreignKeyName: "azure_daily_costs_org_id_fkey"
+            columns: ["org_id"]
+            isOneToOne: false
+            referencedRelation: "organizations"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      azure_recommendations: {
+        Row: {
+          annual_savings_amount: number | null
+          impact: string
+          last_seen_at: string
+          org_id: string
+          problem: string
+          recommendation_id: string
+          resource_name: string | null
+          resource_type: string | null
+          savings_amount: number | null
+          savings_currency: string | null
+          solution: string
+          subscription_id: string
+        }
+        Insert: {
+          annual_savings_amount?: number | null
+          impact: string
+          last_seen_at?: string
+          org_id: string
+          problem: string
+          recommendation_id: string
+          resource_name?: string | null
+          resource_type?: string | null
+          savings_amount?: number | null
+          savings_currency?: string | null
+          solution: string
+          subscription_id: string
+        }
+        Update: {
+          annual_savings_amount?: number | null
+          impact?: string
+          last_seen_at?: string
+          org_id?: string
+          problem?: string
+          recommendation_id?: string
+          resource_name?: string | null
+          resource_type?: string | null
+          savings_amount?: number | null
+          savings_currency?: string | null
+          solution?: string
+          subscription_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "azure_recommendations_org_id_fkey"
+            columns: ["org_id"]
+            isOneToOne: false
+            referencedRelation: "organizations"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       chat_conversations: {
         Row: {
           created_at: string
@@ -915,9 +1171,11 @@ export type Database = {
           id: string
           incident_id: string | null
           org_id: string
+          owned_by: string | null
           resolved_at: string | null
           status: string
           submitted_by: string
+          taken_at: string | null
           title: string
           updated_at: string
         }
@@ -929,9 +1187,11 @@ export type Database = {
           id?: string
           incident_id?: string | null
           org_id: string
+          owned_by?: string | null
           resolved_at?: string | null
           status?: string
           submitted_by: string
+          taken_at?: string | null
           title: string
           updated_at?: string
         }
@@ -943,9 +1203,11 @@ export type Database = {
           id?: string
           incident_id?: string | null
           org_id?: string
+          owned_by?: string | null
           resolved_at?: string | null
           status?: string
           submitted_by?: string
+          taken_at?: string | null
           title?: string
           updated_at?: string
         }
@@ -971,6 +1233,13 @@ export type Database = {
             referencedRelation: "organizations"
             referencedColumns: ["id"]
           },
+          {
+            foreignKeyName: "tickets_owner_is_org_member"
+            columns: ["org_id", "owned_by"]
+            isOneToOne: false
+            referencedRelation: "org_members"
+            referencedColumns: ["org_id", "clerk_user_id"]
+          },
         ]
       }
     }
@@ -981,6 +1250,7 @@ export type Database = {
       clerk_active_org_id: { Args: never; Returns: string }
       clerk_is_org_admin: { Args: never; Returns: boolean }
       clerk_user_id: { Args: never; Returns: string }
+      hand_back_ticket: { Args: { p_ticket_id: string }; Returns: string }
       inventory_access_gate: { Args: never; Returns: boolean }
       is_org_admin: { Args: { p_org_id: string }; Returns: boolean }
       member_audience_tags: { Args: never; Returns: string[] }
@@ -992,6 +1262,7 @@ export type Database = {
       org_api_key_providers: { Args: never; Returns: string[] }
       org_has_api_key: { Args: never; Returns: boolean }
       status_page_is_public: { Args: { p_org_id: string }; Returns: boolean }
+      take_ticket: { Args: { p_ticket_id: string }; Returns: string }
       upsert_monitor_daily_rollups: {
         Args: { p_day: string }
         Returns: undefined
@@ -1161,6 +1432,14 @@ export type TicketEventType =
   | "auto_closed"
   | "created_from_incident"
   | "created_from_chat"
+  // Ownership (migration 031). Written by the trail trigger when owned_by
+  // changes, through take_ticket() and hand_back_ticket().
+  | "taken"
+  | "handed_back"
+/** What take_ticket() answers. already_taken is the lost race, not an error. */
+export type TakeTicketOutcome = "taken" | "already_yours" | "already_taken"
+/** What hand_back_ticket() answers. not_held means somebody got there first. */
+export type HandBackTicketOutcome = "handed_back" | "not_held"
 // BYOK vault and AI support chat (Task 5).
 export type OrgApiKey = Tables<"org_api_keys">
 export type ApiKeyEvent = Tables<"api_key_events">
@@ -1198,14 +1477,26 @@ export type AuditAction =
   | "ticket_status_changed"
   | "ticket_canceled"
   | "ticket_reopened"
+  | "azure_connected"
+  | "azure_disconnected"
+  | "azure_budget_changed"
+  | "aws_connected"
+  | "aws_disconnected"
+  | "aws_budget_changed"
+  | "ticket_taken"
+  | "ticket_handed_back"
 // Knowledge base (F14).
 export type Article = Tables<"articles">
 export type ArticleStatus = "draft" | "published"
 // Inventory (F15).
 export type InventoryItem = Tables<"inventory_items">
 
-// The sweep heartbeat. Platform state, one row, not scoped to any org.
+// The job heartbeats. Platform state, one row per scheduled job, not scoped
+// to any org.
 export type PlatformHeartbeat = Tables<"platform_heartbeat">
+/** The jobs that have a row, pinned by a check constraint (migration 032):
+ * the five minute monitoring sweep, and the daily cloud cost collection. */
+export type PlatformHeartbeatJob = "sweep" | "costs"
 
 // Billing (F13).
 export type OrgBilling = Tables<"org_billing">

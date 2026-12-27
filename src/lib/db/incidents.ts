@@ -20,7 +20,9 @@ export type IncidentWithMonitor = Incident & {
   monitorUrl: string
 }
 
-const RESOLVED_LIMIT = 25
+/** How many resolved incidents listIncidents returns. Exported so a caller that
+ * counts them can tell a complete answer from a full page. */
+export const RESOLVED_LIMIT = 25
 
 type EmbeddedRow = Incident & {
   monitors: { name: string } | null

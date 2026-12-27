@@ -1,0 +1,7 @@
+# Copy to terraform.tfvars and fill in. Nothing in this file is a secret,
+# but terraform.tfvars is gitignored anyway so no real ids get committed.
+
+# From the Talvext connect page for AWS, inside the commands it prints.
+issuer   = "https://issuer.example/your-team"
+subject  = "owner:your-team:project:talvext:environment:production"
+audience = "api://talvext/org/00000000-0000-0000-0000-000000000000"

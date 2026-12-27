@@ -1,361 +1,193 @@
 import { currentUser } from '@clerk/nextjs/server'
-import Link from 'next/link'
 
 import { requireAdmin } from '@/lib/auth/org-viewer'
+import { resolveUserNames } from '@/lib/auth/user-names'
+import { listAwsConnections, listAwsDailyCosts } from '@/lib/db/aws'
+import { listAzureConnections, listAzureDailyCosts } from '@/lib/db/azure'
 import { readSweepHeartbeat } from '@/lib/db/heartbeat'
-import { listIncidents } from '@/lib/db/incidents'
-import {
-  listMonitorsWithRecentChecks,
-  responseTrend,
-} from '@/lib/db/monitors'
+import { listIncidents, RESOLVED_LIMIT } from '@/lib/db/incidents'
+import { listInventoryItems } from '@/lib/db/inventory'
+import { listMonitorsWithStats } from '@/lib/db/monitors'
 import { listTickets } from '@/lib/db/tickets'
-import type { TicketStatus } from '@/lib/db/types'
+import { getOrgTimezone } from '@/lib/db/usage'
 import { sweepIsStale } from '@/lib/monitoring/heartbeat'
 
-import { monitorStatus } from './monitors/ui'
+import { localDay, pullState, summarizeCosts } from './_costs/lib'
 import {
-  buildActivity,
-  deriveVerdict,
+  attentionEmpty,
+  attentionRows,
+  attentionTabs,
+  buildAttention,
+  buildStrip,
+  checkedLabel,
+  cloudOverview,
+  filterAttention,
   greeting,
-  shortAge,
-  summarizeTickets,
-  ticketSource,
-} from './_overview/lib'
-import {
-  ActivityRow,
-  Card,
-  IncidentItem,
-  KpiCard,
-  MonitorRow,
-  NoIncidents,
-  SegBar,
-  Sparkline,
-  TicketRow,
-  TicketTile,
-  VerdictBanner,
-} from './_overview/ui'
+  lowStock,
+  parseShow,
+  recoveredToday,
+  statusSentence,
+  unconfirmedDown,
+  type CloudAccount,
+} from './_home/lib'
+import { DashboardHome } from './_home/ui'
+import { summarizeTickets } from './_overview/lib'
+import { monitorStatus } from './monitors/ui'
 
-export const metadata = { title: 'Overview — Talvext' }
+export const metadata = { title: 'Dashboard — Talvext' }
 
 /**
- * The admin Overview: five second triage. Every number, bar, and line here is
- * real data from the org scoped layer. Where the design shows a value with no
- * source yet (SLA countdown, blast radius, recurrence window, last fix, the
- * Notify / Assign / Acknowledge actions), the surrounding UI is built and the
- * value is left out with a marked TODO, never faked. The prototype's scenario
- * switcher is a demo control and is not shipped.
+ * The dashboard: the admin home. One sentence says whether anything is
+ * wrong, one strip counts what there is, and one table lists what needs a
+ * person: systems that are down, then requests nobody has picked up. Under
+ * that, what is running low, and what the cloud has cost this month when a
+ * cloud account is connected.
+ *
+ * Everything is real data from the org scoped layer, so RLS has filtered
+ * every row before this component sees it. Nothing here has a value without
+ * a source. Search, who a ticket belongs to and a board of who has what are
+ * not on this page because they do not exist yet, and they are left out
+ * rather than drawn empty.
+ *
+ * The pages this screen draws from are unchanged and one link away.
  */
-export default async function OverviewPage() {
+export default async function DashboardPage({
+  searchParams,
+}: {
+  searchParams: Promise<Record<string, string | string[] | undefined>>
+}) {
   await requireAdmin()
 
-  const now = new Date()
-  const nowMs = now.getTime()
+  const nowMs = new Date().getTime()
 
-  const [user, monitors, trend, incidents, tickets, sweep] = await Promise.all([
+  const [
+    sp,
+    user,
+    monitors,
+    incidents,
+    tickets,
+    items,
+    azure,
+    aws,
+    sweep,
+    { timezone: timeZone },
+  ] = await Promise.all([
+    searchParams,
     currentUser(),
-    listMonitorsWithRecentChecks(),
-    responseTrend(),
+    listMonitorsWithStats(),
     listIncidents(),
-    listTickets(),
+    // Only unfinished tickets, asked for by status. The whole table would
+    // be cut off at the API row limit for a long lived organization, and an
+    // open ticket lost that way would let this page say nobody is waiting.
+    Promise.all([listTickets('open'), listTickets('in_progress')]).then(
+      ([open, inProgress]) => [...open, ...inProgress],
+    ),
+    listInventoryItems(),
+    listAzureConnections(),
+    listAwsConnections(),
     readSweepHeartbeat(nowMs),
+    getOrgTimezone(),
   ])
 
-  const withStatus = monitors.map((m) => ({ m, status: monitorStatus(m) }))
-  const up = withStatus.filter((x) => x.status === 'up')
-  const down = withStatus.filter((x) => x.status === 'down')
-  const paused = withStatus.filter((x) => x.status === 'paused')
+  const attention = buildAttention({ openIncidents: incidents.open, tickets })
+  const show = parseShow(sp.show)
+  const shown = filterAttention(attention, show)
 
-  const responders = up
-    .map((x) => x.m.lastResponseMs)
-    .filter((n): n is number => n !== null)
-  const avgMs = responders.length
-    ? Math.round(responders.reduce((a, b) => a + b, 0) / responders.length)
-    : null
-
-  const counts = summarizeTickets(tickets, nowMs)
-  const openTickets = counts.open + counts.inProgress
-  const openIncidentCount = incidents.open.length
-
-  // Staleness suppresses the verdict rather than decorating it. Every monitor
-  // below keeps its last known status when the sweep dies, so without this the
-  // page would report "All systems are operational" from data hours old.
-  const verdict = deriveVerdict({
-    downNames: down.map((x) => x.m.name),
-    openIncidents: openIncidentCount,
-    openTickets,
-    upCount: up.length,
-    sweepStale: sweepIsStale(sweep),
+  const statuses = monitors.map((m) => ({
+    id: m.id,
+    name: m.name,
+    status: monitorStatus(m),
+  }))
+  const watching = unconfirmedDown({
+    monitors: statuses,
+    openIncidentMonitorIds: incidents.open.map((i) => i.monitor_id),
+  })
+  const recovered = recoveredToday({
+    resolvedIncidents: incidents.resolved,
+    nowMs,
+    timeZone,
+    fetchLimit: RESOLVED_LIMIT,
   })
 
-  const oldestOpen = incidents.open[incidents.open.length - 1]
-  const lastResolvedAt = incidents.resolved[0]?.resolved_at ?? null
-
-  const activity = buildActivity({
-    openIncidents: incidents.open.map((i) => ({
-      id: i.id,
-      monitorName: i.monitorName,
-      opened_at: i.opened_at,
+  // The cloud tables are read only once an account is connected, and only
+  // from the first of this month: the dashboard shows the month so far and
+  // nothing older. An organization with no cloud account asks for nothing.
+  const monthStart = `${localDay(nowMs, timeZone).slice(0, 7)}-01`
+  const [azureRows, awsRows, names] = await Promise.all([
+    azure.length > 0 ? listAzureDailyCosts(monthStart) : [],
+    aws.length > 0 ? listAwsDailyCosts(monthStart) : [],
+    // Who asked, for the requests on the page. A name that cannot be
+    // resolved is said as "A member".
+    resolveUserNames(
+      shown.map((i) => (i.kind === 'ticket' ? i.submittedBy : null)),
+    ),
+  ])
+  const accounts: CloudAccount[] = [
+    ...azure.map((c) => ({
+      cloud: 'azure' as const,
+      id: c.subscriptionId,
+      connection: c,
+      rows: azureRows.filter((r) => r.subscription_id === c.subscriptionId),
     })),
-    resolvedIncidents: incidents.resolved.map((i) => ({
-      id: i.id,
-      monitorName: i.monitorName,
-      resolved_at: i.resolved_at,
+    ...aws.map((c) => ({
+      cloud: 'aws' as const,
+      id: c.accountId,
+      connection: c,
+      rows: awsRows.filter((r) => r.account_id === c.accountId),
     })),
-    tickets: tickets.map((t) => ({
-      id: t.id,
-      title: t.title,
-      created_at: t.created_at,
-      incident_id: t.incident_id,
-    })),
+  ].map(({ cloud, id, connection, rows }) => {
+    const summary = summarizeCosts({ rows, nowMs, timeZone })
+    return {
+      cloud,
+      id,
+      currency: summary.currency,
+      // No row for this month is "not reported yet", never zero.
+      monthToDate: summary.latestDay === null ? null : summary.monthToDate,
+      budget: connection.monthlyBudget,
+      pull: pullState(connection, nowMs),
+    }
   })
+  const cloud = cloudOverview(accounts, timeZone)
 
-  const queueTickets = [...tickets]
-    .sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at))
-    .slice(0, 4)
+  const stock = lowStock(items)
+  const ticketCounts = summarizeTickets(tickets, nowMs)
 
-  const dateStr = now.toLocaleDateString('en-US', {
-    weekday: 'long',
-    month: 'long',
-    day: 'numeric',
-    timeZone: 'UTC',
-  })
+  // Staleness suppresses the sentence rather than decorating it. Every
+  // monitor keeps its last known status when the sweep dies, so without this
+  // the page would say nothing is down from data hours old.
+  const stale = sweepIsStale(sweep)
+  const down = attention.filter((i) => i.kind === 'incident').length
 
   return (
-    <main id="main-content" className="mx-auto w-full max-w-[1360px] flex-1 animate-fade-up px-8 pt-[30px] pb-[72px]">
-      {/* Greeting. No scenario switcher: that was a prototype demo control. */}
-      <div className="mb-[22px]">
-        <h1 className="text-title text-foreground">
-          {greeting(now, user?.firstName ?? 'there')}
-        </h1>
-        <p className="mt-1.5 text-[14.5px] text-quiet">
-          {dateStr} · Updated just now
-        </p>
-      </div>
-
-      <div className="mb-[18px]">
-        <VerdictBanner verdict={verdict} actionHref="/dashboard/incidents" />
-      </div>
-
-      {/* KPI strip. */}
-      <div className="mb-5 grid grid-cols-2 gap-4 lg:grid-cols-4">
-        <KpiCard
-          label="Monitors"
-          value={down.length > 0 ? String(down.length) : String(up.length)}
-          unit={down.length > 0 ? 'down' : 'up'}
-          valueClass={down.length > 0 ? 'text-status-down' : 'text-status-up'}
-          sub={`${up.length} up · ${paused.length} paused`}
-          viz={
-            <SegBar
-              segments={[
-                { value: up.length, className: 'bg-status-up' },
-                { value: down.length, className: 'bg-status-down' },
-                { value: paused.length, className: 'bg-quiet/50' },
-              ]}
-            />
-          }
-        />
-        <KpiCard
-          label="Open incidents"
-          value={String(openIncidentCount)}
-          valueClass={openIncidentCount > 0 ? 'text-status-down' : 'text-foreground'}
-          sub={
-            openIncidentCount > 0 && oldestOpen
-              ? `oldest opened ${shortAge(oldestOpen.opened_at, nowMs)} ago`
-              : lastResolvedAt
-                ? `last one ${shortAge(lastResolvedAt, nowMs)} ago`
-                : 'none yet'
-          }
-          viz={
-            <SegBar
-              segments={[
-                { value: openIncidentCount, className: 'bg-status-down' },
-                { value: Math.max(up.length, 1), className: 'bg-status-up' },
-              ]}
-            />
-          }
-        />
-        <KpiCard
-          label="Open tickets"
-          value={String(openTickets)}
-          sub={`${counts.inProgress} in progress`}
-          viz={
-            <SegBar
-              segments={[
-                { value: counts.open, className: 'bg-status-pending' },
-                { value: counts.inProgress, className: 'bg-accent-text' },
-                { value: counts.resolvedToday, className: 'bg-status-up' },
-              ]}
-            />
-          }
-        />
-        <KpiCard
-          label="Avg response"
-          value={avgMs !== null ? String(avgMs) : '—'}
-          unit={avgMs !== null ? 'ms' : undefined}
-          sub={
-            responders.length
-              ? `across ${responders.length} up ${responders.length === 1 ? 'monitor' : 'monitors'}`
-              : 'no responses yet'
-          }
-          viz={<Sparkline points={trend} />}
-        />
-      </div>
-
-      {/* Two column body. */}
-      <div className="grid grid-cols-1 gap-5 lg:grid-cols-[minmax(0,1.9fr)_minmax(320px,1fr)] lg:items-start">
-        {/* Monitors panel. */}
-        <Card className="pb-2">
-          <div className="flex items-center justify-between px-[22px] pt-[18px] pb-3.5">
-            <div>
-              <h2 className="text-base font-semibold text-foreground">Monitors</h2>
-              <p className="mt-0.5 text-[12.5px] text-quiet">
-                {up.length} up · {down.length} down · {monitors.length} total
-              </p>
-            </div>
-            <Link
-              href="/dashboard/monitors"
-              className="text-[13px] font-medium text-accent-text"
-            >
-              View all
-            </Link>
-          </div>
-          {monitors.length === 0 ? (
-            <div className="border-t border-divider px-[22px] py-8 text-center">
-              <div className="text-sm font-medium text-foreground">
-                No monitors yet
-              </div>
-              <Link
-                href="/dashboard/monitors/new"
-                className="mt-1 inline-block text-[13px] font-semibold text-accent-text"
-              >
-                Add your first monitor
-              </Link>
-            </div>
-          ) : (
-            /* A scrollable region needs to be reachable by keyboard, or the
-               rows below the fold cannot be read without a mouse (WCAG 2.1.1,
-               axe scrollable-region-focusable). tabIndex makes it a tab stop
-               that responds to arrow keys; the group role and label say what
-               the stop is when it gets focus. */
-            <div
-              className="max-h-[296px] overflow-y-auto"
-              tabIndex={0}
-              role="group"
-              aria-label="Monitors"
-            >
-              {withStatus.map(({ m }) => (
-                <MonitorRow key={m.id} m={m} nowMs={nowMs} />
-              ))}
-            </div>
-          )}
-        </Card>
-
-        {/* Right column. */}
-        <div className="flex min-w-0 flex-col gap-5">
-          <Card className="px-5 py-[18px]">
-            <div className="mb-3.5 flex items-center justify-between">
-              <h2 className="text-base font-semibold text-foreground">
-                Open incidents
-              </h2>
-              <span
-                className={`rounded-full px-2.5 py-1 text-[12px] font-semibold ${
-                  openIncidentCount > 0
-                    ? 'bg-wash-down text-status-down'
-                    : 'bg-wash-up text-status-up'
-                }`}
-              >
-                {openIncidentCount}
-              </span>
-            </div>
-            {openIncidentCount > 0 ? (
-              <div className="flex flex-col">
-                {incidents.open.map((i) => (
-                  <IncidentItem key={i.id} i={i} nowMs={nowMs} />
-                ))}
-              </div>
-            ) : (
-              <NoIncidents lastResolvedAt={lastResolvedAt} nowMs={nowMs} />
-            )}
-          </Card>
-
-          <Card className="px-5 py-[18px]">
-            <div className="mb-3.5 flex items-center justify-between">
-              <h2 className="text-base font-semibold text-foreground">
-                Ticket queue
-              </h2>
-              <Link
-                href="/dashboard/tickets"
-                className="text-[13px] font-medium text-accent-text"
-              >
-                View all
-              </Link>
-            </div>
-            <div className="mb-1.5 grid grid-cols-3 gap-2.5">
-              <TicketTile
-                value={counts.open}
-                label="Open"
-                valueClass="text-status-pending"
-              />
-              <TicketTile
-                value={counts.inProgress}
-                label="In progress"
-                valueClass="text-accent-text"
-              />
-              <TicketTile
-                value={counts.resolvedToday}
-                label="Resolved today"
-                valueClass="text-status-up"
-              />
-            </div>
-            {queueTickets.length === 0 ? (
-              <p className="border-t border-divider pt-3 text-[13px] text-quiet">
-                No tickets yet.
-              </p>
-            ) : (
-              queueTickets.map((t) => (
-                <TicketRow
-                  key={t.id}
-                  title={t.title}
-                  meta={`${ticketSource(t)} · ${shortAge(t.created_at, nowMs)} ago`}
-                  status={t.status as TicketStatus}
-                />
-              ))
-            )}
-          </Card>
-
-          <Card className="px-5 py-[18px]">
-            <h2 className="mb-1.5 text-base font-semibold text-foreground">
-              Activity
-            </h2>
-            {activity.length === 0 ? (
-              <p className="border-t border-divider pt-3 text-[13px] text-quiet">
-                Nothing has happened yet.
-              </p>
-            ) : (
-              activity.map((item) => (
-                <ActivityRow key={item.key} item={item} nowMs={nowMs} />
-              ))
-            )}
-          </Card>
-
-          <Link
-            href="/dashboard/help"
-            className="flex items-center gap-3 rounded-button border border-(--accent-outline) bg-field px-4 py-[13px] transition-colors hover:bg-card-hover"
-          >
-            <span className="flex h-[26px] w-[26px] flex-none items-center justify-center rounded-[8px] bg-accent-gradient">
-              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="var(--primary-foreground)" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
-                <path d="M12 3l1.5 5.1L18.5 9.5 13.5 11 12 16l-1.5-5L5.5 9.5 10.5 8.1z" />
-              </svg>
-            </span>
-            <span className="flex-1 text-sm text-quiet">
-              Ask Talvext about anything on your systems
-            </span>
-            <span className="flex-none text-[13px] font-semibold text-accent-text">
-              Open
-            </span>
-          </Link>
-        </div>
-      </div>
-    </main>
+    <DashboardHome
+      greeting={greeting(nowMs, timeZone, user?.firstName ?? null)}
+      sentence={statusSentence({
+        down,
+        waiting: attention.length - down,
+        recovered: recovered.count,
+        recoveredCapped: recovered.capped,
+        watching,
+        monitors: monitors.length,
+        sweepStale: stale,
+      })}
+      checked={monitors.length === 0 ? null : checkedLabel(sweep)}
+      strip={buildStrip({
+        monitors: monitors.length,
+        monitorsDown: statuses.filter((m) => m.status === 'down').length,
+        openOutages: incidents.open.length,
+        recovered,
+        ticketsWaiting: ticketCounts.open,
+        ticketsInProgress: ticketCounts.inProgress,
+        items: stock.total,
+        itemsLow: stock.low,
+        cloud,
+      })}
+      tabs={attentionTabs(attention, show)}
+      rows={attentionRows(shown, { names, nowMs, timeZone })}
+      emptyText={attentionEmpty(show, stale)}
+      addSystem={monitors.length === 0}
+      stock={stock}
+      cloud={cloud}
+    />
   )
 }

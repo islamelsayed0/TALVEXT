@@ -2,7 +2,7 @@ import { requireAdmin } from '@/lib/auth/org-viewer'
 import { collectAudienceTags, collectCategories, listArticles } from '@/lib/db/articles'
 
 import { createArticleAction } from '../actions'
-import { ArticleForm } from '../ui'
+import { NewArticleScreen } from '../ui'
 
 export const metadata = { title: 'New document — Talvext' }
 
@@ -26,27 +26,17 @@ export default async function NewArticlePage({
   const all = await listArticles()
 
   return (
-    <main id="main-content" className="flex flex-1 flex-col gap-6 p-8">
-      <div>
-        <h1 className="text-title text-foreground">New document</h1>
-        <p className="mt-1.5 text-sm text-muted-foreground">
-          Drafts stay private to admins until you publish.
-        </p>
-      </div>
-      <ArticleForm
-        action={createArticleAction}
-        submitLabel="Save draft"
-        cancelHref="/dashboard/articles"
-        error={asString(sp.error) || undefined}
-        defaults={{
-          title: asString(sp.title),
-          category: asString(sp.category),
-          audienceTags: asString(sp.audience),
-          body: asString(sp.body),
-        }}
-        categorySuggestions={collectCategories(all)}
-        tagSuggestions={collectAudienceTags(all)}
-      />
-    </main>
+    <NewArticleScreen
+      action={createArticleAction}
+      error={asString(sp.error) || undefined}
+      defaults={{
+        title: asString(sp.title),
+        category: asString(sp.category),
+        audienceTags: asString(sp.audience),
+        body: asString(sp.body),
+      }}
+      categorySuggestions={collectCategories(all)}
+      tagSuggestions={collectAudienceTags(all)}
+    />
   )
 }

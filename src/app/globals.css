@@ -128,6 +128,11 @@
   --wash-accent: rgba(61, 139, 255, 0.1);
   /* Amber wash for the maintenance window banner: attention, not outage. */
   --wash-pending: rgba(251, 191, 36, 0.12);
+  /* Ambient light: the one warm glow in the corner of the signed in
+   * background, approved with the glass look. It lights the page and is never
+   * put on text, a control or a mark, so it says nothing about state. Named
+   * here so tests/design-tokens.test.ts allows it by name and nowhere else. */
+  --ambient-warm: rgba(255, 176, 102, 0.1);
 
   /* Theme toggle */
   --toggle-bg: rgba(255, 255, 255, 0.05);
@@ -422,8 +427,8 @@
   .glass {
     position: relative;
     background: rgba(255, 255, 255, 0.03);
-    backdrop-filter: blur(12px);
     -webkit-backdrop-filter: blur(12px);
+    backdrop-filter: blur(12px);
     box-shadow: inset 0 1px 1px rgba(255, 255, 255, 0.09);
   }
   .glass::before {
@@ -453,8 +458,8 @@
   .glass-accent {
     position: relative;
     background: rgba(61, 139, 255, 0.12);
-    backdrop-filter: blur(12px);
     -webkit-backdrop-filter: blur(12px);
+    backdrop-filter: blur(12px);
     box-shadow:
       inset 0 1px 1px rgba(255, 255, 255, 0.14),
       0 14px 34px -12px rgba(0, 0, 0, 0.7),
@@ -511,8 +516,8 @@
     position: relative;
     background: rgba(255, 255, 255, 0.01);
     background-blend-mode: luminosity;
-    backdrop-filter: blur(4px);
     -webkit-backdrop-filter: blur(4px);
+    backdrop-filter: blur(4px);
     box-shadow: inset 0 1px 1px rgba(255, 255, 255, 0.1);
     overflow: hidden;
   }
@@ -545,8 +550,8 @@
     position: relative;
     overflow: hidden;
     background: rgba(255, 255, 255, 0.035);
-    backdrop-filter: blur(14px);
     -webkit-backdrop-filter: blur(14px);
+    backdrop-filter: blur(14px);
   }
   .landing-frame {
     box-shadow:
@@ -581,6 +586,177 @@
     pointer-events: none;
   }
 
+  /* ------------------------------------------------------------------
+   * The panes of the staff home and the cloud costs screens (the glass
+   * kit, src/app/dashboard/_shell/glass.tsx). The landing page's glass,
+   * scaled up for panes that hold content rather than a nav pill. They were
+   * drawn to sit over the landing page's cable video; since 2026-12-25 no
+   * signed in screen has that video (docs/DECISIONS.md), so they sit on the
+   * plain page background and are held apart from it by their hairline edge.
+   * ------------------------------------------------------------------ */
+  .glass-pane {
+    position: relative;
+    background: rgba(11, 10, 8, 0.42);
+    -webkit-backdrop-filter: blur(26px) saturate(150%);
+    backdrop-filter: blur(26px) saturate(150%);
+    box-shadow: 0 32px 80px -32px rgba(0, 0, 0, 0.75);
+  }
+  .glass-pane::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+    padding: 1.4px;
+    background: linear-gradient(
+      180deg,
+      rgba(255, 255, 255, 0.45) 0%,
+      rgba(255, 255, 255, 0.15) 20%,
+      rgba(255, 255, 255, 0) 40%,
+      rgba(255, 255, 255, 0) 60%,
+      rgba(255, 255, 255, 0.15) 80%,
+      rgba(255, 255, 255, 0.45) 100%
+    );
+    -webkit-mask:
+      linear-gradient(#fff 0 0) content-box,
+      linear-gradient(#fff 0 0);
+    -webkit-mask-composite: xor;
+    mask-composite: exclude;
+    pointer-events: none;
+  }
+  /* The primary pill on a pane: the one blue thing on the card. */
+  .pill-go {
+    box-shadow:
+      0 12px 30px -14px rgba(61, 139, 255, 0.7),
+      inset 0 1px 0 rgba(255, 255, 255, 0.3);
+  }
+
+  /* ------------------------------------------------------------------
+   * The signed in frame (src/app/dashboard/_shell/dashboard-shell.tsx).
+   * The owner approved one look on the local preview and that is the look
+   * built here: the rail, the count strip, the filter pill and the tables
+   * are all panes of glass over a softly lit page (docs/DECISIONS.md,
+   * 2026-12-26, second entry). The fill is thin enough that text on a pane
+   * keeps the contrast it has on the page; tests/dashboard-glass.test.ts
+   * holds the numbers.
+   *
+   * Order matters in these rules: the prefixed backdrop-filter is written
+   * first. Written second, the production CSS minifier keeps only the
+   * prefixed one, and Chrome, which reads only the unprefixed property, then
+   * draws no blur at all. tests/dashboard-glass.test.ts holds the order.
+   * ------------------------------------------------------------------ */
+  .dash-lit {
+    background-color: var(--background);
+    background-image:
+      radial-gradient(62vw 54vh at 6% -8%, rgba(61, 139, 255, 0.24), transparent 68%),
+      radial-gradient(48vw 44vh at 104% 108%, var(--ambient-warm), transparent 70%),
+      radial-gradient(40vw 30vh at 58% 34%, rgba(120, 170, 255, 0.055), transparent 70%);
+  }
+  .glass-rail,
+  .glass-drawer,
+  .glass-panel {
+    border: 1px solid rgba(255, 255, 255, 0.11);
+    background: linear-gradient(
+      180deg,
+      rgba(255, 255, 255, 0.08),
+      rgba(255, 255, 255, 0.035) 38%,
+      rgba(255, 255, 255, 0.045)
+    );
+    -webkit-backdrop-filter: blur(28px) saturate(160%);
+    backdrop-filter: blur(28px) saturate(160%);
+    box-shadow:
+      inset 0 1px 0 rgba(255, 255, 255, 0.17),
+      inset 0 -1px 0 rgba(255, 255, 255, 0.03),
+      0 22px 50px -28px rgba(0, 0, 0, 0.85);
+  }
+  .glass-panel {
+    border-radius: 16px;
+    overflow: hidden;
+  }
+  .glass-rail .nav-item {
+    border-radius: 10px;
+  }
+  /* The current item and the current choice carry a hairline ring as well
+   * as their lift. The lift alone was 1.5 to 1 against what surrounds it,
+   * which is not enough to tell which one is chosen; the ring is over 3. */
+  .glass-rail .nav-item[aria-current="page"],
+  .glass-drawer .nav-item[aria-current="page"] {
+    background: rgba(255, 255, 255, 0.12);
+    box-shadow:
+      inset 0 0 0 1px rgba(255, 255, 255, 0.42),
+      inset 0 1px 0 rgba(255, 255, 255, 0.18);
+  }
+  /* The filter: one pill holding its choices, the current one raised. */
+  .glass-seg,
+  .glass-seg > * {
+    border-radius: 999px;
+  }
+  .glass-seg {
+    border: 1px solid rgba(255, 255, 255, 0.11);
+    background: rgba(255, 255, 255, 0.05);
+    -webkit-backdrop-filter: blur(28px) saturate(160%);
+    backdrop-filter: blur(28px) saturate(160%);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.1);
+  }
+  .glass-seg [aria-current] {
+    background: rgba(255, 255, 255, 0.15);
+    box-shadow:
+      inset 0 0 0 1px rgba(255, 255, 255, 0.42),
+      inset 0 1px 0 rgba(255, 255, 255, 0.24),
+      0 1px 2px rgba(0, 0, 0, 0.4);
+  }
+  /* The one primary action on a signed in page. */
+  .pill-primary {
+    border-radius: 999px;
+    background: linear-gradient(180deg, #66a6ff, #3d8bff);
+    box-shadow:
+      inset 0 1px 0 rgba(255, 255, 255, 0.45),
+      0 10px 22px -12px rgba(61, 139, 255, 0.9);
+    transition: filter 150ms;
+  }
+  .pill-primary:hover {
+    filter: brightness(1.08);
+  }
+  /* The drawer slides over page content, not over the lit background, so it
+   * carries a darker floor under the same sheen to keep the menu readable. */
+  .glass-drawer {
+    background-color: rgba(11, 10, 8, 0.72);
+  }
+  .glass-bar {
+    border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+    background: rgba(11, 10, 8, 0.55);
+    -webkit-backdrop-filter: blur(28px) saturate(160%);
+    backdrop-filter: blur(28px) saturate(160%);
+  }
+  /* Someone who asked the system for less transparency gets none of it. */
+  /* High contrast mode removes fills and shadows, which is all that marked
+   * the current choice and the primary action. Both get a line it keeps.
+   * A focused control keeps the focus ring instead. */
+  @media (forced-colors: active) {
+    .glass-seg [aria-current]:not(:focus-visible),
+    .glass-rail .nav-item[aria-current="page"]:not(:focus-visible),
+    .glass-drawer .nav-item[aria-current="page"]:not(:focus-visible) {
+      outline: 2px solid CanvasText;
+      outline-offset: -2px;
+    }
+    .pill-primary {
+      border: 1px solid ButtonText;
+    }
+  }
+
+  @media (prefers-reduced-transparency: reduce) {
+    .glass-rail,
+    .glass-drawer,
+    .glass-bar,
+    .glass-panel,
+    .glass-seg,
+    .dash-lit .glass,
+    .dash-lit .glass-accent {
+      background: var(--card);
+      -webkit-backdrop-filter: none;
+      backdrop-filter: none;
+    }
+  }
+
   /* Fixed vignette painted over the background video so text stays legible. */
   .landing-hero-overlay {
     position: fixed;
@@ -611,6 +787,22 @@
    * first ~340px, and stays solid to the footer. */
   .landing-body {
     background: linear-gradient(180deg, transparent, var(--background) 340px);
+  }
+
+  /* The landing header. Clear over the hero so the video shows through, then
+   * solid once the page has moved under it or the phone menu is open
+   * (data-solid, set in landing-header.tsx), so section text never runs
+   * through the menu. Fully opaque on purpose: at 92% with a blur, bright
+   * text and status colors still ghosted through behind the links. */
+  .landing-header {
+    border-bottom: 1px solid transparent;
+    transition:
+      background-color 200ms ease,
+      border-color 200ms ease;
+  }
+  .landing-header[data-solid] {
+    background-color: var(--background);
+    border-bottom-color: var(--border);
   }
 
   /* Scroll entrance for landing sections: the same fadeUp the app uses on
