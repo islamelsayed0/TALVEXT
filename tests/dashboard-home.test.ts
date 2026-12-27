@@ -16,7 +16,6 @@ import {
   dayOrClockLabel,
   filterAttention,
   greeting,
-  latencyPath,
   lowStock,
   moreLowSentence,
   moreSystemsSentence,
@@ -784,36 +783,6 @@ describe('the recent checks strip', () => {
       'Paused, so it is not being checked.',
     )
   })
-
-  it('draws no response time line below two timed checks', () => {
-    expect(latencyPath([])).toBeNull()
-    expect(latencyPath([120])).toBeNull()
-    expect(latencyPath([120, null, null])).toBeNull()
-  })
-
-  it('puts each response time under its own mark, starting at the left edge', () => {
-    // Two checks sit in the first two of the forty slots, where their marks
-    // are: x is 0 + 1.5 and 5 + 1.5. A short history starts where the column
-    // starts and leaves its room on the right, not a gap on the left. The
-    // slower one is drawn higher, which is a smaller y.
-    expect(latencyPath([100, 300])).toBe('M1.5,10.0 L6.5,2.0')
-    // A full history still ends against the right edge.
-    const full = latencyPath(Array.from({ length: STRIP_SLOTS }, (_, i) => 100 + i))
-    expect(full).toMatch(/^M1\.5,/)
-    expect(full).toMatch(/ L196\.5,2\.0$/)
-  })
-
-  it('breaks the line where a check has no time, and keeps a lone point', () => {
-    const path = latencyPath([100, 200, null, 300])
-    expect(path).not.toBeNull()
-    // Two pen strokes: the pair before the failed check, and a dash after it.
-    expect(path!.match(/M/g)).toHaveLength(2)
-    expect(path).toMatch(/M15\.5,2\.0 L17\.5,2\.0$/)
-  })
-
-  it('draws a flat history through the middle', () => {
-    expect(latencyPath([150, 150])).toBe('M1.5,6.0 L6.5,6.0')
-  })
 })
 
 describe('the systems on the dashboard', () => {
@@ -871,7 +840,6 @@ describe('the systems on the dashboard', () => {
       word: 'Down',
       marks: ['up', 'down'],
       checks: '1 of 2 recent checks answered. The latest one failed.',
-      latency: [120, null],
       uptime: '97.50%',
     })
   })
@@ -883,12 +851,12 @@ describe('the systems on the dashboard', () => {
     expect(rows.map((r) => r.word).sort()).toEqual(['Down', 'Paused', 'Pending', 'Up'])
   })
 
-  it('draws no response time line for a paused system, and invents no uptime', () => {
+  it('draws every mark of a paused system as paused, and invents no uptime', () => {
     const [row] = systemsOverview([
       system('a', 'paused', { uptimePercent30d: null }),
     ])!.rows
     expect(row.marks).toEqual(['paused', 'paused'])
-    expect(row.latency).toEqual([])
+    expect(row.checks).toBe('Paused, so it is not being checked.')
     expect(row.uptime).toBe('Nothing yet')
   })
 

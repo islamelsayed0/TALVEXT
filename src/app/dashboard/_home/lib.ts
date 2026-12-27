@@ -608,19 +608,21 @@ export function attentionRows(
 // Systems: the recent checks strip, and the short table on the dashboard.
 
 /** How many checks the strip has room for. The oldest sits against the left
- * edge, so a history shorter than this leaves its room on the right. */
+ * edge, so a history shorter than this starts there, and the places it has
+ * not used yet are drawn faint on its right. */
 export const STRIP_SLOTS = 40
 /** The width of one mark and the step from one mark to the next, in pixels. */
-export const STRIP_MARK = 3
+export const STRIP_MARK = 3.5
 export const STRIP_PITCH = 5
 export const STRIP_WIDTH = STRIP_SLOTS * STRIP_PITCH - (STRIP_PITCH - STRIP_MARK)
-/** The height of the response time line drawn under the strip. */
-export const SPARK_HEIGHT = 12
+/** The height of the strip, in pixels. Every mark stands in this height. */
+export const STRIP_HEIGHT = 16
 
 /**
  * One mark of the strip. Each kind is drawn as its own shape, so the strip
- * reads with the color taken away: up is a tall mark, down a short one,
- * paused a flat line, and a check with any other outcome a hollow mark.
+ * reads with the color taken away: up is a solid pill, down a hollow one of
+ * the same height, paused a flat line, and a check with any other outcome a
+ * hollow mark half as tall.
  */
 export type CheckMark = 'up' | 'down' | 'unknown' | 'paused'
 
@@ -671,51 +673,6 @@ export function checksWords(
   return latestFailed && answered > 0 ? `${count} The latest one failed.` : count
 }
 
-/**
- * The response time line under the strip, as an SVG path. Each value sits
- * under its own mark, counted from the left edge as the marks are, so the
- * line and the strip share one clock. A check with
- * no response time (it never connected) breaks the line instead of being
- * drawn through. Null below two timed checks: one point is not a line.
- */
-export function latencyPath(values: Array<number | null>): string | null {
-  const recent = values.slice(-STRIP_SLOTS)
-  const timed = recent.filter((v): v is number => v !== null)
-  if (timed.length < 2) return null
-  const min = Math.min(...timed)
-  const max = Math.max(...timed)
-  const x = (i: number) => i * STRIP_PITCH + STRIP_MARK / 2
-  // A flat history is a line through the middle, not one along the floor.
-  const y = (v: number) =>
-    max === min
-      ? SPARK_HEIGHT / 2
-      : SPARK_HEIGHT - 2 - ((v - min) / (max - min)) * (SPARK_HEIGHT - 4)
-
-  const runs: Array<Array<[number, number]>> = []
-  let run: Array<[number, number]> = []
-  recent.forEach((v, i) => {
-    if (v === null) {
-      if (run.length > 0) runs.push(run)
-      run = []
-      return
-    }
-    run.push([x(i), y(v)])
-  })
-  if (run.length > 0) runs.push(run)
-
-  const at = ([px, py]: [number, number]) => `${px.toFixed(1)},${py.toFixed(1)}`
-  return runs
-    .map((points) => {
-      // A timed check alone between two failures is still shown, as a dash.
-      if (points.length === 1) {
-        const [px, py] = points[0]
-        return `M${at([px - 1, py])} L${at([px + 1, py])}`
-      }
-      return `M${points.map(at).join(' L')}`
-    })
-    .join(' ')
-}
-
 /** Each state in a word, as the Systems page says it. */
 export const SYSTEM_WORD: Record<SystemStatus, string> = {
   up: 'Up',
@@ -746,8 +703,6 @@ export type SystemRow = {
   marks: CheckMark[]
   /** The strip in words. */
   checks: string
-  /** Response times under the marks, or empty for a paused system. */
-  latency: Array<number | null>
   /** Uptime over the last 30 days. */
   uptime: string
 }
@@ -809,7 +764,6 @@ export function systemsOverview(
         word: SYSTEM_WORD[s.status],
         marks: checkMarks(s.recentChecks, paused),
         checks: checksWords(s.recentChecks, paused),
-        latency: paused ? [] : s.recentChecks.map((c) => c.responseMs),
         uptime: uptimeWords(s.uptimePercent30d),
       }
     }),

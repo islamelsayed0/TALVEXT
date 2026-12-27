@@ -31,7 +31,7 @@ Three things were wrong at the start.
 | Tickets | Six filters with counts, one table, and the owner control inside the row |
 | Documents | A file organizer. A folder is the document's category and opens in place |
 | Inventory | A plain table. The search box is always wide enough to show its whole hint |
-| Systems | Filters by state, and a strip of recent checks with the response time under it |
+| Systems | Filters by state, and a strip of recent checks for each system |
 | Outages | Open and fixed this week, with how long each has lasted |
 | Dashboard | A new Systems section that carries the same strip of recent checks |
 | Ticket, system, outage | The same look, with a response time chart on the system page |
@@ -90,7 +90,7 @@ These are the real components rendered with sample data for a made up law office
 
 ![The Systems list with a strip of recent checks and the response time for each system](screens/systems.jpg)
 
-A tall mark is a check that answered. A short mark is one that failed. The strip does not depend on color, and a hidden sentence gives the same checks in words.
+A solid mark is a check that answered. A hollow mark of the same height is one that failed. A history that is still short keeps the full width, with a faint mark for each check that has not happened yet. The strip does not depend on color, and a hidden sentence gives the same checks in words.
 
 ### Tickets
 

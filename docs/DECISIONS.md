@@ -41,8 +41,10 @@ What was done:
   categories; an address that carries `category` still narrows the list.
 - **The recent checks strip stays, and says more.** The owner asked to keep
   it on Systems and to add it to the dashboard. A check that answered is a
-  tall mark and one that failed is a short one, so the strip no longer relies
-  on color, and a hidden sentence gives the same checks in words.
+  solid mark and one that failed is a hollow mark of the same height, so the
+  strip no longer relies on color, and a hidden sentence gives the same
+  checks in words. A short history keeps the full width, with a faint mark
+  for each check that has not happened yet.
 - **Sentences only claim what the data supports.** "Your one system is not
   down" was wrong for a system that had never been checked or was paused. The
   sentences on Systems and on the dashboard are now built from all four
@@ -1480,10 +1482,11 @@ lands the org cost ceiling the August audit called M4 and the 2026-08-06
 entry below deferred to this design: the ceiling is the entitlement, enforced
 in F13 PR 3 against the F11 counters, authoritative in the database.
 
-**Decided: the Stripe account.** Talvext bills under the Simsim agency Stripe
+**Decided: the Stripe account.** Talvext bills under the owner's existing Stripe
 account rather than a fresh one. What makes that presentable is the statement
 descriptor: it is set to TALVEXT in the Stripe dashboard by hand, so a
-customer's card statement names the product they bought, not the agency. That
+customer's card statement names the product they bought, not the account
+holder. That
 dashboard click is a human act and one of the live gates below.
 
 **Decided: live mode is a human switch, and everything in this repo is test

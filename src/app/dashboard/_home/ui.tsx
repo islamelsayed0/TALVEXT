@@ -2,7 +2,7 @@ import Link from 'next/link'
 
 import { StatusText } from '@/components/status-mark'
 
-import { MiniSpark, UptimeStrip } from '../_overview/ui'
+import { UptimeStrip } from '../_overview/ui'
 import {
   H2,
   MORE,
@@ -23,7 +23,6 @@ import {
   type CloudOverview,
   type LowStock,
   type StripCell,
-  type SystemRow,
   type SystemsOverview,
 } from './lib'
 
@@ -227,25 +226,9 @@ function SectionHead({
 }
 
 /**
- * A system's recent checks: the strip, and the response time line under it.
- * The box is the height of both, 16px and 4px and 12px, whether or not there
- * is a line to draw. A system whose checks all failed, or that has none yet,
- * has no line, and without the fixed height its row would be shorter than
- * its neighbours.
- */
-function RecentChecks({ row }: { row: SystemRow }) {
-  return (
-    <div className="h-8">
-      <UptimeStrip marks={row.marks} label={row.checks} />
-      <MiniSpark values={row.latency} />
-    </div>
-  )
-}
-
-/**
  * The systems, the ones that are down first, each with its recent checks:
- * one mark per check and the response time line under them. The strip is a
- * drawing, so it carries its own words for a reader who cannot see it.
+ * one mark per check. The strip is a drawing, so it carries its own words
+ * for a reader who cannot see it.
  */
 function SystemsTable({ systems }: { systems: SystemsOverview }) {
   const more = moreSystemsSentence(systems.more)
@@ -299,11 +282,11 @@ function SystemsTable({ systems }: { systems: SystemsOverview }) {
                 {/* On a phone the strip sits under the name, where it has
                     room for itself. Only one of the two is ever displayed. */}
                 <div className="mt-2 sm:hidden">
-                  <RecentChecks row={row} />
+                  <UptimeStrip marks={row.marks} label={row.checks} />
                 </div>
               </td>
               <td className={`${TD} max-sm:hidden`}>
-                <RecentChecks row={row} />
+                <UptimeStrip marks={row.marks} label={row.checks} />
               </td>
               <td className={`${TD_NUM} text-secondary-foreground max-lg:hidden`}>
                 {row.uptime}

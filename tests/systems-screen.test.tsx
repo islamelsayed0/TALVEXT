@@ -2,6 +2,11 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
 
 import {
+  STRIP_HEIGHT,
+  STRIP_MARK,
+  STRIP_PITCH,
+  STRIP_SLOTS,
+  STRIP_WIDTH,
   SYSTEM_WORD,
   systemsOverview,
   systemsSentence,
@@ -79,6 +84,55 @@ const render = (systems: SystemsScreenItem[], tab = parseSystemsTab(undefined)) 
 
 /** The text of a rendered page, tags removed, as a reader meets it. */
 const text = (html: string) => html.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ')
+
+/** Every recent checks strip drawn in a piece of a page. */
+const stripsIn = (html: string) =>
+  html.match(new RegExp(`<svg[^>]*height="${STRIP_HEIGHT}"[^>]*>[\\s\\S]*?</svg>`, 'g')) ?? []
+
+/** The first of them. */
+const stripIn = (html: string) => {
+  const [first] = stripsIn(html)
+  if (first === undefined) throw new Error('No recent checks strip is drawn here.')
+  return first
+}
+
+/** The classes of the box the first strip sits in. */
+const boxOf = (html: string) =>
+  new RegExp(`<span class="([^"]*)"><svg[^>]*height="${STRIP_HEIGHT}"`).exec(html)![1]
+
+/** To a thousandth of a pixel, so sums of decimals compare as the numbers they are. */
+const px = (n: number) => Math.round(n * 1000) / 1000
+
+/**
+ * The marks of one strip, in the order they are drawn, each with the room it
+ * takes up on screen. A hollow mark is an outline, and an outline is drawn
+ * half inside and half outside its rectangle, so its room is the rectangle
+ * and half the line on every side.
+ */
+const marksOf = (strip: string) =>
+  [...strip.matchAll(/<rect\b[^>]*>/g)].map(([rect]) => {
+    const num = (name: string) => Number(new RegExp(` ${name}="([\\d.]+)"`).exec(rect)![1])
+    const className = / class="([^"]*)"/.exec(rect)![1]
+    const names = className.split(' ')
+    const drawnLine = names.some((name) => name.startsWith('stroke-'))
+    const line = drawnLine ? Number(/\[stroke-width:([\d.]+)\]/.exec(className)?.[1] ?? 1) : 0
+    return {
+      /** A place for a check that has not happened yet. */
+      empty: rect.includes('data-empty'),
+      /** Not filled in: only its outline is drawn. */
+      hollow: names.includes('fill-none'),
+      /** The thickness of the outline, or 0 for a mark with none. */
+      line,
+      /** The rectangle itself, without its outline. */
+      width: num('width'),
+      className,
+      rect,
+      left: px(num('x') - line / 2),
+      right: px(num('x') + num('width') + line / 2),
+      top: px(num('y') - line / 2),
+      bottom: px(num('y') + num('height') + line / 2),
+    }
+  })
 
 /** Counts for the sentence. Anything not named is none. */
 const counts = (over: Partial<SystemCounts> = {}): SystemCounts => ({
@@ -401,51 +455,140 @@ describe('the recent checks strip on a row', () => {
   const portal = /<tr[^>]*>(?:(?!<\/tr>)[\s\S])*Client portal[\s\S]*?<\/tr>/.exec(html)![0]
 
   it('draws one mark per check and hides the drawing from a screen reader', () => {
-    const strip = /<svg[^>]*height="16"[^>]*>[\s\S]*?<\/svg>/.exec(portal)![0]
+    const strip = stripIn(portal)
     expect(strip).toContain('aria-hidden="true"')
     expect(strip.match(/<rect\b/g)).toHaveLength(40)
   })
 
   it('tells a failed check from a good one by shape, not by color alone', () => {
-    const strip = /<svg[^>]*height="16"[^>]*>[\s\S]*?<\/svg>/.exec(portal)![0]
-    const up = /<rect[^>]*fill-status-up[^>]*>/.exec(strip)![0]
-    const down = /<rect[^>]*fill-status-down[^>]*>/.exec(strip)![0]
-    const height = (rect: string) => Number(/ height="([\d.]+)"/.exec(rect)![1])
-    expect(height(up)).toBeGreaterThan(height(down) * 2)
-    expect(strip.match(/fill-status-down/g)).toHaveLength(2)
+    const marks = marksOf(stripIn(portal))
+    const up = marks.filter((m) => m.className.includes('status-up'))
+    const down = marks.filter((m) => m.className.includes('status-down'))
+    expect(up).toHaveLength(38)
+    expect(down).toHaveLength(2)
+    // Solid against hollow. A check that answered is filled in and has no
+    // outline; one that failed is an outline with nothing inside it.
+    for (const m of up) {
+      expect(m.hollow).toBe(false)
+      expect(m.line).toBe(0)
+    }
+    for (const m of down) {
+      expect(m.hollow).toBe(true)
+      expect(m.line).toBeGreaterThan(0)
+      // Never the failed color as a fill: that would be a solid mark again.
+      expect(m.className).not.toContain('fill-status-down')
+    }
+    // Take the names of the two colors away and the two are still drawn
+    // differently, so the difference is not the color.
+    const colorless = (className: string) => className.replace(/status-(up|down)/g, 'status')
+    expect(colorless(down[0].className)).not.toBe(colorless(up[0].className))
+  })
+
+  it('keeps the middle of a hollow mark open, in both widths of the box', () => {
+    // A hollow mark only reads as hollow while there is a gap between the
+    // two sides of its outline. The outline keeps its thickness when the
+    // drawing is squeezed, so the gap is what narrows: it is the squeezed
+    // width of the rectangle less one thickness of the line.
+    const box = boxOf(portal)
+    const widths = [...box.matchAll(/\bw-\[(\d+)px\]/g)].map((m) => Number(m[1]))
+    expect(widths).toEqual([198, 168])
+    const down = marksOf(stripIn(portal)).filter((m) => m.hollow)
+    expect(down).toHaveLength(2)
+    for (const m of down) {
+      expect(m.rect).toContain('vector-effect="non-scaling-stroke"')
+      for (const width of widths) {
+        expect(m.width * (width / STRIP_WIDTH) - m.line, `${width}px`).toBeGreaterThan(0)
+      }
+    }
+  })
+
+  it('gives a failed mark and an answered mark one silhouette: the same top and the same height', () => {
+    const marks = marksOf(stripIn(portal))
+    const up = marks.find((m) => m.className.includes('status-up'))!
+    const down = marks.find((m) => m.className.includes('status-down'))!
+    // Both stand from the top of the strip to its floor, and are as wide as
+    // each other, so the strip has one even edge whatever happened.
+    expect([up.top, up.bottom]).toEqual([0, STRIP_HEIGHT])
+    expect([down.top, down.bottom]).toEqual([up.top, up.bottom])
+    expect(down.right - down.left).toBe(up.right - up.left)
+    // What tells them apart is the fill: one has it and the other does not.
+    expect(up.hollow).toBe(false)
+    expect(down.hollow).toBe(true)
   })
 
   it('never cuts a mark off: on the narrowest phone the drawing is squeezed into its box', () => {
     // The box is narrower below 360px. The drawing fills whatever box it is
     // given, so all 40 marks get thinner there and none is clipped away,
     // and the words that count 40 checks describe the 40 marks on screen.
-    for (const height of ['16', '12']) {
-      const boxed = new RegExp(
-        `<span class="([^"]*)"><svg([^>]*height="${height}"[^>]*)>`,
-      ).exec(portal)!
-      expect(boxed, height).not.toBeNull()
-      expect(boxed[1]).toContain('w-[198px]')
-      expect(boxed[1]).toContain('max-[359px]:w-[168px]')
-      expect(boxed[1]).not.toContain('overflow-hidden')
-      expect(boxed[2]).toContain('preserveAspectRatio="none"')
-      expect(boxed[2]).toMatch(/class="[^"]*\bw-full\b/)
-      expect(boxed[2]).toContain('viewBox="0 0 198 ')
+    const boxed = new RegExp(
+      `<span class="([^"]*)"><svg([^>]*height="${STRIP_HEIGHT}"[^>]*)>`,
+    ).exec(portal)!
+    expect(boxed).not.toBeNull()
+    expect(boxed[1]).toContain('w-[198px]')
+    expect(boxed[1]).toContain('max-[359px]:w-[168px]')
+    expect(boxed[1]).not.toContain('overflow-hidden')
+    expect(boxed[2]).toContain('preserveAspectRatio="none"')
+    expect(boxed[2]).toMatch(/class="[^"]*\bw-full\b/)
+    // The whole drawing is what gets squeezed: its frame is its own size.
+    expect(boxed[2]).toContain(`viewBox="0 0 ${STRIP_WIDTH} ${STRIP_HEIGHT}"`)
+    // And every mark lies inside that frame, outline included. The last two
+    // checks here failed, so the mark against the right edge is a hollow one.
+    const marks = marksOf(stripIn(portal))
+    expect(marks).toHaveLength(40)
+    expect(marks.at(-1)!.hollow).toBe(true)
+    for (const m of marks) {
+      expect(m.left).toBeGreaterThanOrEqual(0)
+      expect(m.right).toBeLessThanOrEqual(STRIP_WIDTH)
+      expect(m.top).toBeGreaterThanOrEqual(0)
+      expect(m.bottom).toBeLessThanOrEqual(STRIP_HEIGHT)
     }
-    const strip = /<svg[^>]*height="16"[^>]*>[\s\S]*?<\/svg>/.exec(portal)![0]
-    expect(strip.match(/<rect\b/g)).toHaveLength(40)
     expect(portal).toContain('38 of 40 recent checks answered.')
   })
 
   it('starts a short history at the left edge of its column, not hugging the right', () => {
     const short = render([system({ recentChecks: checks('up', 'down', 'up') })])
-    const strip = /<svg[^>]*height="16"[^>]*>[\s\S]*?<\/svg>/.exec(short)![0]
-    const xs = [...strip.matchAll(/<rect x="([\d.]+)"/g)].map((m) => Number(m[1]))
-    expect(xs).toEqual([0, 5, 10])
-    // The same mark width as a full strip.
-    expect(strip.match(/ width="3"/g)).toHaveLength(3)
+    const marks = marksOf(stripIn(short))
+    // The three checks that happened are drawn first and stand in the first
+    // three places, the oldest against the left edge.
+    const real = marks.filter((m) => !m.empty)
+    expect(real.map((m) => m.left)).toEqual([0, STRIP_PITCH, STRIP_PITCH * 2])
+    expect(marks.slice(0, 3)).toEqual(real)
+    // The same mark width as a full strip, solid or hollow.
+    for (const m of real) expect(px(m.right - m.left)).toBe(STRIP_MARK)
     // The box does not push its drawing to the right either.
-    const box = /<span class="([^"]*)"><svg[^>]*height="16"/.exec(short)![1]
+    const box = boxOf(short)
     expect(box).not.toMatch(/justify-end|text-right|ml-auto/)
+  })
+
+  it('keeps a short history the full width, with a faint place for each check that has not happened yet', () => {
+    const short = render([system({ recentChecks: checks('up', 'down', 'up') })])
+    const marks = marksOf(stripIn(short))
+    // Forty places in all: the real marks first, and the rest are faint.
+    expect(marks).toHaveLength(STRIP_SLOTS)
+    expect(stripIn(short).match(/<rect\b/g)).toHaveLength(40)
+    expect(marks.map((m) => m.empty)).toEqual([
+      false,
+      false,
+      false,
+      ...Array.from({ length: 37 }, () => true),
+    ])
+    // The faint places carry on from the last real mark, one to a place, up
+    // to the right edge, so every strip in the column is the same length.
+    const faint = marks.slice(3)
+    expect(faint.map((m) => m.left)).toEqual(
+      Array.from({ length: 37 }, (_, i) => (3 + i) * STRIP_PITCH),
+    )
+    expect(faint.at(-1)!.right).toBe(STRIP_WIDTH)
+    // A faint place is not a check. It wears no status color, and the words
+    // count only the checks that happened.
+    for (const m of faint) expect(m.className).not.toMatch(/status-|fill-quiet/)
+    expect(short).toContain('<span class="sr-only">2 of 3 recent checks answered.</span>')
+
+    // A full history has no place left over, so it draws no faint one.
+    const full = marksOf(stripIn(portal))
+    expect(full).toHaveLength(STRIP_SLOTS)
+    expect(full.some((m) => m.empty)).toBe(false)
+    expect(portal).not.toContain('data-empty')
   })
 
   it('says the same thing in words built from the real checks', () => {
@@ -463,24 +606,34 @@ describe('the recent checks strip on a row', () => {
     expect(html).toMatch(/<th scope="col" class="[^"]*max-sm:hidden[^"]*">Recent checks<\/th>/)
   })
 
-  it('draws the response time line under the marks, also hidden', () => {
-    const line = /<svg[^>]*height="12"[^>]*>[\s\S]*?<\/svg>/.exec(portal)![0]
-    expect(line).toContain('aria-hidden="true"')
-    expect(line).toMatch(/<path d="M/)
-  })
-
-  it('draws a paused system as flat lines, with no response time line', () => {
+  it('draws a paused system as flat lines on the floor of the strip', () => {
     const backup = /<tr[^>]*>(?:(?!<\/tr>)[\s\S])*Backup drive[\s\S]*?<\/tr>/.exec(html)![0]
     expect(backup).toContain('Paused, so it is not being checked.')
-    // Two copies of the strip, one per layout, and no line under either.
+    // Two copies of the strip, one per layout, and nothing else drawn.
     expect(backup.match(/<svg\b/g)).toHaveLength(2)
-    expect(backup).not.toMatch(/<svg[^>]*height="12"/)
-    expect(backup).toMatch(/<rect[^>]*height="2"[^>]*fill-quiet/)
-    expect(backup).not.toContain('fill-status-up')
+    expect(stripsIn(backup)).toHaveLength(2)
+    for (const strip of stripsIn(backup)) {
+      const real = marksOf(strip).filter((m) => !m.empty)
+      expect(real).toHaveLength(3)
+      for (const m of real) {
+        // A solid line lying on the floor, a fraction of the strip's height.
+        expect(m.className).toContain('fill-quiet')
+        expect(m.hollow).toBe(false)
+        expect(m.bottom).toBe(STRIP_HEIGHT)
+        expect(m.bottom - m.top).toBeLessThanOrEqual(STRIP_HEIGHT / 4)
+      }
+    }
+    expect(backup).not.toMatch(/status-up|status-down/)
   })
 
   it('explains the strip once, under the table', () => {
-    expect(text(html)).toContain('Each mark is one check, oldest on the left.')
+    const words = text(html)
+    expect(words.split('Each mark is one check, oldest on the left.')).toHaveLength(2)
+    // It names the shapes, not the colors.
+    expect(words).toContain(
+      'A solid mark is a check that answered and a hollow mark is one that failed.',
+    )
+    expect(words).toContain('Faint marks are checks that have not happened yet.')
   })
 })
 
@@ -590,9 +743,18 @@ describe('the systems on the dashboard', () => {
       '<span class="sr-only">38 of 40 recent checks answered. The latest one failed.</span>',
     )
     expect(section).not.toMatch(/<svg(?![^>]*aria-hidden="true")/)
-    expect(section).toMatch(/<rect[^>]*height="12"[^>]*fill-status-up/)
-    expect(section).toMatch(/<rect[^>]*height="5"[^>]*fill-status-down/)
-    expect(section).toMatch(/<path d="M/)
+    // The strip of the system that is down is the very drawing the Systems
+    // page gives it.
+    const onSystems = /<tr[^>]*>(?:(?!<\/tr>)[\s\S])*Client portal[\s\S]*?<\/tr>/.exec(render(nine))![0]
+    expect(stripsIn(section)).toContain(stripIn(onSystems))
+    // Solid for a check that answered and hollow for one that failed, both
+    // standing in the same height.
+    const marks = stripsIn(section).flatMap(marksOf)
+    const up = marks.find((m) => m.className.includes('status-up'))!
+    const down = marks.find((m) => m.className.includes('status-down'))!
+    expect(up.hollow).toBe(false)
+    expect(down.hollow).toBe(true)
+    expect([down.top, down.bottom]).toEqual([up.top, up.bottom])
   })
 
   it('gives each system name the shared row link, with its 44px reach on a narrow screen', () => {
@@ -637,10 +799,11 @@ describe('the systems on the dashboard', () => {
     expect(html).toMatch(/<h1 class="[^"]*\[overflow-wrap:anywhere\][^"]*">Good afternoon, Dana<\/h1>/)
   })
 
-  it('gives every row the same height, with a response time line or without one', () => {
-    // A system whose checks all failed, and one never checked, have no line
-    // to draw. The box the strip sits in is one fixed height, so those rows
-    // are not shorter than the rest.
+  it('draws every strip at one height, whether its checks answered or failed', () => {
+    // The strip is the only thing drawn for a row's checks, and every mark
+    // stands in the same height, so a system whose checks all failed gets
+    // the same drawing, as tall and as long, as one whose checks all
+    // answered.
     const mixed = home([
       system({ id: 'ok', name: 'Answers' }),
       system({ id: 'bad', name: 'Fails', last_status: 'down', recentChecks: checks('down', 'down') }),
@@ -648,14 +811,23 @@ describe('the systems on the dashboard', () => {
     ])
     const rows = [...mixed.matchAll(/<tr[^>]*>(?:(?!<\/tr>)[\s\S])*href="\/dashboard\/monitors\/(\w+)"[\s\S]*?<\/tr>/g)]
     expect(rows.map((m) => m[1])).toEqual(['bad', 'new', 'ok'])
-    for (const [row, id] of rows) {
-      // Two copies of the strip, one per layout, each in the fixed box.
-      expect(row.match(/<div class="h-8">/g), id).toHaveLength(2)
+    const row = (id: string) => rows.find((m) => m[1] === id)![0]
+    for (const id of ['ok', 'bad']) {
+      // Two copies of the strip, one per layout.
+      const drawn = stripsIn(row(id))
+      expect(drawn, id).toHaveLength(2)
+      for (const strip of drawn) {
+        expect(strip, id).toContain(`viewBox="0 0 ${STRIP_WIDTH} ${STRIP_HEIGHT}"`)
+        const marks = marksOf(strip)
+        expect(marks, id).toHaveLength(STRIP_SLOTS)
+        expect(Math.min(...marks.map((m) => m.top)), id).toBe(0)
+        expect(Math.max(...marks.map((m) => m.bottom)), id).toBe(STRIP_HEIGHT)
+      }
     }
-    const line = (id: string) => /<svg[^>]*height="12"/.test(rows.find((m) => m[1] === id)![0])
-    expect(line('ok')).toBe(true)
-    expect(line('bad')).toBe(false)
-    expect(line('new')).toBe(false)
+    // A system that has never been checked has nothing to draw. It says so
+    // in words, once per layout, in place of the drawing.
+    expect(stripsIn(row('new'))).toHaveLength(0)
+    expect(row('new').match(/No checks yet\./g)).toHaveLength(2)
   })
 
   it('draws no systems table for an organization that watches none', () => {

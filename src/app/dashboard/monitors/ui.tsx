@@ -12,7 +12,7 @@ import {
   systemsSentence,
   uptimeWords,
 } from '../_home/lib'
-import { MiniSpark, UptimeStrip } from '../_overview/ui'
+import { UptimeStrip } from '../_overview/ui'
 import {
   FOOTNOTE,
   H2,
@@ -375,7 +375,7 @@ export type SystemsScreenItem = Pick<
 /**
  * The whole Systems screen, from rows the page has already fetched. One
  * table: the state of each system in a word, its name, its recent checks as
- * a strip with the response time line under it, and three figures.
+ * a strip of marks, and three figures.
  *
  * Presentation only. Every count comes from the rows it is given, so the
  * sentence, the filters and the table can never disagree.
@@ -501,17 +501,10 @@ export function SystemsScreen({
                     // a phone under the name, where it has room for itself.
                     // Only one of the two is ever displayed.
                     const checks = (
-                      <>
-                        <UptimeStrip
-                          marks={checkMarks(system.recentChecks, paused)}
-                          label={checksWords(system.recentChecks, paused)}
-                        />
-                        {paused ? null : (
-                          <MiniSpark
-                            values={system.recentChecks.map((c) => c.responseMs)}
-                          />
-                        )}
-                      </>
+                      <UptimeStrip
+                        marks={checkMarks(system.recentChecks, paused)}
+                        label={checksWords(system.recentChecks, paused)}
+                      />
                     )
                     return (
                       <tr
@@ -577,9 +570,9 @@ export function SystemsScreen({
             </table>
           </TablePanel>
           <p className={FOOTNOTE}>
-            Each mark is one check, oldest on the left. A tall mark is a check
-            that answered and a short mark is one that failed. The line under
-            the marks is how long each answer took.
+            Each mark is one check, oldest on the left. A solid mark is a
+            check that answered and a hollow mark is one that failed. Faint
+            marks are checks that have not happened yet.
           </p>
         </>
       )}

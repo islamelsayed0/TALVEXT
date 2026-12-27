@@ -1,18 +1,17 @@
 import {
-  SPARK_HEIGHT,
+  STRIP_HEIGHT,
   STRIP_MARK,
   STRIP_PITCH,
   STRIP_SLOTS,
   STRIP_WIDTH,
-  latencyPath,
   type CheckMark,
 } from '../_home/lib'
 
 /**
  * Presentational pieces the dashboard pages share: the card frame and the
- * recent checks strip with its response time line. They were written for the
- * first Overview; what is left is what other pages import. All server
- * rendered, and every value comes from the calling page's real data.
+ * recent checks strip. They were written for the first Overview; what is
+ * left is what other pages import. All server rendered, and every value
+ * comes from the calling page's real data.
  */
 
 export function Card({
@@ -31,67 +30,46 @@ export function Card({
   )
 }
 
-// The box both drawings sit in, and the drawing inside it. The narrowest
-// phones have room for a box 168px wide, not 198px. The drawing always fills
-// its box and is allowed to stretch to it, so there every mark is a little
-// thinner and all of them are still on screen. Nothing is ever cut off: the
-// words beside the strip count every check, so every check has to be drawn.
+// The box the strip sits in, and the drawing inside it. The narrowest phones
+// have room for a box 168px wide, not 198px. The drawing always fills its box
+// and is allowed to stretch to it, so there every mark is a little thinner
+// and all of them are still on screen. Nothing is ever cut off: the words
+// beside the strip count every check, so every check has to be drawn.
 const STRIP_BOX = 'block w-[198px] max-[359px]:w-[168px]'
 const STRIP_DRAWING = 'block w-full'
 
-// One shape per kind of mark, so the strip reads with its color taken away:
-// up is tall, down is short and sits on the floor, paused is a flat line, and
-// any other outcome is hollow.
+// One shape per kind of mark, so the strip reads with its color taken away.
+// Every mark stands in the same height, the way a status page draws it: a
+// check that answered is a solid pill, one that failed is a hollow pill, a
+// paused one is a flat line on the floor, and any other outcome is a hollow
+// mark half as tall.
 const MARK_SHAPE: Record<
   CheckMark,
-  { y: number; height: number; rx?: number; inset?: number; className: string }
+  { y: number; height: number; rx: number; inset?: number; className: string }
 > = {
-  up: { y: 2, height: 12, rx: 1, className: 'fill-status-up' },
-  down: { y: 9, height: 5, rx: 1, className: 'fill-status-down' },
-  paused: { y: 7, height: 2, className: 'fill-quiet' },
-  unknown: {
-    y: 2.5,
-    height: 11,
-    inset: 0.5,
-    className: 'fill-none stroke-status-pending',
+  up: { y: 0, height: STRIP_HEIGHT, rx: 1.75, className: 'fill-status-up' },
+  down: {
+    y: 0.6,
+    height: STRIP_HEIGHT - 1.2,
+    rx: 1.15,
+    inset: 0.6,
+    className: 'fill-none stroke-status-down [stroke-width:1.2]',
   },
-}
-
-/** The response time line that runs under the recent checks strip: one point
- * under each mark, broken where a check has no time to show. Real response
- * times; renders nothing below two of them. Decorative: the strip above it
- * carries the words. */
-export function MiniSpark({ values }: { values: Array<number | null> }) {
-  const line = latencyPath(values)
-  if (!line) return null
-  return (
-    <span className={`${STRIP_BOX} mt-1`}>
-      <svg
-        width={STRIP_WIDTH}
-        height={SPARK_HEIGHT}
-        viewBox={`0 0 ${STRIP_WIDTH} ${SPARK_HEIGHT}`}
-        preserveAspectRatio="none"
-        className={`${STRIP_DRAWING} text-secondary-foreground`}
-        aria-hidden="true"
-      >
-        <path
-          d={line}
-          fill="none"
-          stroke="currentColor"
-          strokeWidth="1.5"
-          strokeLinejoin="round"
-          strokeLinecap="round"
-          vectorEffect="non-scaling-stroke"
-          opacity="0.8"
-        />
-      </svg>
-    </span>
-  )
+  paused: { y: STRIP_HEIGHT - 3, height: 3, rx: 1, className: 'fill-quiet' },
+  unknown: {
+    y: STRIP_HEIGHT / 2 + 0.6,
+    height: STRIP_HEIGHT / 2 - 1.2,
+    rx: 1.15,
+    inset: 0.6,
+    className: 'fill-none stroke-status-pending [stroke-width:1.2]',
+  },
 }
 
 /** The recent checks strip: one mark per check, the oldest against the left
  * edge of its column and the newest to its right. A history shorter than the
- * strip leaves its room on the right. Real checks only.
+ * strip keeps its full width: the checks that have not happened yet are
+ * drawn as faint places, so every strip in a column is the same length.
+ * Real checks only.
  *
  * The drawing is hidden from assistive technology and `label` says the same
  * thing in words, which is why it is not optional. With no checks there is
@@ -105,7 +83,9 @@ export function UptimeStrip({
   label: string
 }) {
   if (marks.length === 0) {
-    return <span className="block text-[13px] text-muted-foreground">{label}</span>
+    // The words take the height the strip would, so a row without a
+    // drawing is no taller than its neighbours.
+    return <span className="block text-[13px] leading-4 text-muted-foreground">{label}</span>
   }
   const shown = marks.slice(-STRIP_SLOTS)
   return (
@@ -114,8 +94,8 @@ export function UptimeStrip({
       <span className={STRIP_BOX}>
         <svg
           width={STRIP_WIDTH}
-          height={16}
-          viewBox={`0 0 ${STRIP_WIDTH} 16`}
+          height={STRIP_HEIGHT}
+          viewBox={`0 0 ${STRIP_WIDTH} ${STRIP_HEIGHT}`}
           preserveAspectRatio="none"
           className={STRIP_DRAWING}
           aria-hidden="true"
@@ -131,9 +111,22 @@ export function UptimeStrip({
                 height={height}
                 rx={rx}
                 className={className}
+                vectorEffect="non-scaling-stroke"
               />
             )
           })}
+          {Array.from({ length: STRIP_SLOTS - shown.length }, (_, i) => (
+            <rect
+              key={`empty-${i}`}
+              data-empty=""
+              x={(shown.length + i) * STRIP_PITCH}
+              y={0}
+              width={STRIP_MARK}
+              height={STRIP_HEIGHT}
+              rx={1.75}
+              className="fill-white/[0.07]"
+            />
+          ))}
         </svg>
       </span>
     </>
