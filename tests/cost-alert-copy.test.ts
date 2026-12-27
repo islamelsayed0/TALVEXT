@@ -23,6 +23,7 @@ function settings(overrides: Partial<NotifyChannelSettings> = {}): NotifyChannel
   return {
     notificationEmail: null,
     discordWebhook: null,
+    slackWebhook: null,
     emailOnOpen: true,
     emailOnResolve: true,
     alertCooldownMinutes: 30,
@@ -41,6 +42,8 @@ function fakeSenders() {
       posts.push({ webhookUrl, title: embed.title })
       return { ok: true }
     },
+    // Slack has its own suite in tests/slack.test.ts; here it is a stand in.
+    postSlack: async () => ({ ok: true }),
   }
   return { emails, posts, senders }
 }
@@ -204,10 +207,17 @@ describe('notifyCostAlert', () => {
       postDiscord: async () => {
         throw new Error('boom')
       },
+      postSlack: async () => {
+        throw new Error('boom')
+      },
     }
     await expect(
       notifyCostAlert(
-        settings({ notificationEmail: 'it@example.com', discordWebhook: WEBHOOK }),
+        settings({
+          notificationEmail: 'it@example.com',
+          discordWebhook: WEBHOOK,
+          slackWebhook: 'https://hooks.slack.com/services/T000/B000/fake',
+        }),
         budget,
         'always',
         senders,

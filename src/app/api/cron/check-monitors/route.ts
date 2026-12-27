@@ -63,8 +63,9 @@ import { sendAlertEmailResult } from '@/lib/notifications/email'
  * cadence and tightens automatically when the schedule does.
  *
  * Notifications (F10): when an incident opens, reopens, or resolves, the
- * org's configured channels (Resend email, Discord webhook) are notified
- * from applyIncidentAction, after the incident write, never before.
+ * org's configured channels (Resend email, Discord webhook, Slack webhook)
+ * are notified from applyIncidentAction, after the incident write, never
+ * before.
  * Settings are fetched once per sweep per org. A notification failure is
  * logged and swallowed; it never fails the sweep or the incident write.
  *
@@ -377,7 +378,7 @@ async function runSuppressionCatchUp(
     const { data: settingsRows, error: settingsError } = await db
       .from('org_notification_settings')
       .select(
-        'org_id, notification_email, discord_webhook, email_on_open, email_on_resolve, alert_cooldown_minutes',
+        'org_id, notification_email, discord_webhook, slack_webhook, email_on_open, email_on_resolve, alert_cooldown_minutes',
       )
       .in('org_id', orgIds)
     if (settingsError) throw new Error(settingsError.message)
@@ -387,6 +388,7 @@ async function runSuppressionCatchUp(
         {
           notificationEmail: row.notification_email,
           discordWebhook: row.discord_webhook,
+          slackWebhook: row.slack_webhook,
           emailOnOpen: row.email_on_open,
           emailOnResolve: row.email_on_resolve,
           alertCooldownMinutes: row.alert_cooldown_minutes,
@@ -914,7 +916,7 @@ async function runSweep(request: Request) {
       db
         .from('org_notification_settings')
         .select(
-          'org_id, notification_email, discord_webhook, email_on_open, email_on_resolve, alert_cooldown_minutes',
+          'org_id, notification_email, discord_webhook, slack_webhook, email_on_open, email_on_resolve, alert_cooldown_minutes',
         )
         .in('org_id', orgIds),
       db.from('organizations').select('id, timezone').in('id', orgIds),
@@ -926,6 +928,7 @@ async function runSweep(request: Request) {
         settingsByOrg.set(row.org_id, {
           notificationEmail: row.notification_email,
           discordWebhook: row.discord_webhook,
+          slackWebhook: row.slack_webhook,
           emailOnOpen: row.email_on_open,
           emailOnResolve: row.email_on_resolve,
           alertCooldownMinutes: row.alert_cooldown_minutes,

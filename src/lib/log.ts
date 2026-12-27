@@ -114,12 +114,18 @@ export type LogEvent =
   | 'notifications.dispatch.email_failed'
   | 'notifications.dispatch.discord_failed'
   | 'notifications.dispatch.discord_rejected'
+  | 'notifications.dispatch.slack_failed'
+  | 'notifications.dispatch.slack_rejected'
   | 'notifications.dispatch.cert_email_failed'
   | 'notifications.dispatch.cert_discord_failed'
   | 'notifications.dispatch.cert_discord_rejected'
+  | 'notifications.dispatch.cert_slack_failed'
+  | 'notifications.dispatch.cert_slack_rejected'
   | 'notifications.dispatch.cost_email_failed'
   | 'notifications.dispatch.cost_discord_failed'
   | 'notifications.dispatch.cost_discord_rejected'
+  | 'notifications.dispatch.cost_slack_failed'
+  | 'notifications.dispatch.cost_slack_rejected'
   // The operator error sink itself.
   | 'ops.report.not_configured'
 
