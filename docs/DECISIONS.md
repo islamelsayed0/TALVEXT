@@ -313,6 +313,15 @@ spacer on a narrow screen, so the last row always scrolls clear of the
 pill, and both the pill and the spacer add the phone's bottom safe area
 inset so neither sits under the home indicator.
 
+**The warm glow is named, and allowed by name.** The approved background
+has one warm light in its lower right corner. Green, amber and red are
+reserved for status, and the reserved color test caught the glow as an
+amber literal once the whole suite ran on this branch. The look is the
+spec, so the glow stays. It is now the token `--ambient-warm`, the test
+allows the `--ambient-*` name the way it allows status and wash, and a
+second test holds the token to its single use in the page background. It
+has no Tailwind color alias, so it cannot reach text, a border or a mark.
+
 **After an outside review of this look.** A second review was pointed at
 the approved look itself and told not to argue with it. What it found and
 what changed: the primary action was drawing as a rectangle because the
