@@ -278,7 +278,7 @@ All 26 tables have row level security turned on in the migration that creates th
 | `src/lib/azure/`, `src/lib/aws/` | The cloud clients and the federation rules |
 | `src/lib/billing/` | Plans, limits, Stripe and the managed AI allowance |
 | `src/proxy.ts` | Sign in protection for `/dashboard` and the status page rate limit |
-| `supabase/migrations/` | 32 migrations, applied in order |
+| `supabase/migrations/` | 33 migrations, applied in order |
 | `infra/` | The two Terraform modules |
 | `tests/` | Unit tests. `tests/isolation/` needs the local database. `tests/e2e/` needs a running app |
 | `.github/workflows/` | `ci.yml` with five jobs, and `heartbeat.yml`, the outside watcher |

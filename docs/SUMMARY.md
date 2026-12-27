@@ -20,7 +20,7 @@ Talvext is a multi tenant web app that runs a small office's IT in one place: it
 | What | Count |
 |---|---|
 | Database tables, all with row level security | 26 |
-| Database migrations | 32 |
+| Database migrations | 33 |
 | Test files | 127 |
 | Tests | More than 2,300 |
 | Tests in the tenant isolation suite | More than 650, in 26 files, 25 of which use the database |

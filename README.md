@@ -25,7 +25,7 @@ These are the real screens rendered with sample data for a made up office. They 
 | Accessibility checked against WCAG 2.2 AA | An axe scan of 11 pages with no rule excluded, run by hand before a release and not yet in CI. Status is a shape and a word, never color alone | `tests/e2e/accessibility.spec.mjs`, `src/components/status-mark.tsx` |
 | Secrets handling | Customer AI keys encrypted with AES 256 GCM. A secret scan in the commit hook and on every pull request | `src/lib/chat/encryption.ts`, `.githooks/pre-commit` |
 
-In total: 32 database migrations, and more than 2,300 tests in 127 files.
+In total: 33 database migrations, and more than 2,300 tests in 127 files.
 
 ## How it fits together
 
