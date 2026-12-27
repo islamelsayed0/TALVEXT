@@ -89,6 +89,14 @@ jobs:
       - name: Run tests
         run: npm test
 
+      # Chore 8: does the app actually build for production?
+      # Typecheck and lint never read a stylesheet, so a broken CSS rule
+      # passes both and then fails every page. The real build is the only
+      # step that catches it. It needs no secrets: the build runs with the
+      # same empty environment a fresh clone has.
+      - name: Build for production
+        run: npm run build
+
   # ===========================================================
   # JOB 2: secret-scan
   # Did anyone accidentally commit a password or API key?
