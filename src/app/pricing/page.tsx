@@ -94,11 +94,11 @@ export default function PricingPage() {
                 >
                   {tier.cta.label}
                 </Link>
-                {tier.cta.note ? (
-                  <p className="mt-2 text-center text-[12px] text-quiet">
-                    {tier.cta.note}
-                  </p>
-                ) : null}
+                {/* Every card holds this line, with or without a note, so the
+                    five buttons sit on one row. */}
+                <p className="mt-2 min-h-[18px] text-center text-[12px] leading-[18px] text-quiet">
+                  {tier.cta.note}
+                </p>
               </section>
             ))}
           </div>
