@@ -1,6 +1,7 @@
 import { ImageResponse } from 'next/og'
 
 import { MARK_PATH } from '@/components/brand/logo-mark'
+import { SHARE_IMAGE_SIZE } from '@/lib/meta'
 
 /**
  * The picture a link shows when it is shared (Open Graph and Twitter).
@@ -13,10 +14,15 @@ import { MARK_PATH } from '@/components/brand/logo-mark'
  * The colors are written out because this runs outside the stylesheet (the
  * image is drawn on the server, where globals.css does not exist). They are
  * the same values as --background, --foreground, --muted-foreground,
- * --accent-gradient and --mark-ring, and tests/share-image.test.ts holds them
- * to those tokens.
+ * --accent-gradient and --mark-ring, and tests/design-rules.test.ts holds
+ * them to those tokens.
+ *
+ * Every title drawn here is written in this codebase, never taken from a
+ * tenant, so its length is known. A tenant's name does not go in a picture:
+ * it would need bounding against any length and any script, and the preview
+ * title beside the picture already carries it.
  */
-export const SHARE_IMAGE_SIZE = { width: 1200, height: 630 } as const
+export { SHARE_IMAGE_SIZE }
 export const SHARE_IMAGE_TYPE = 'image/png'
 
 export const SHARE_COLORS = {
@@ -28,7 +34,7 @@ export const SHARE_COLORS = {
   mark: '#08111f',
 } as const
 
-/** Long titles step down in size so they stay on two lines at most. */
+/** A longer title is set smaller, so the ones written here fit their line. */
 export function shareTitleSize(title: string): number {
   if (title.length <= 18) return 104
   if (title.length <= 30) return 84

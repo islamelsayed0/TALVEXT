@@ -34,8 +34,15 @@ not hold, and what was done:
   the eight public routes has its own preview picture, drawn from one
   template in the brand's colors (`src/lib/share-image.tsx`).
   `src/lib/meta.ts` fills the tab title and the preview from the same pair of
-  strings. The site's address comes from the two variables Vercel sets
-  itself, so there is nothing to configure.
+  strings. The site's address comes from the variables Vercel sets itself,
+  so there is nothing to configure: the production domain in production, the
+  deployment's own address on a preview.
+  The status page's picture is the same for every organization and reads
+  nothing from the database. One that carried the organization's name would
+  answer for a slug whose page answers 404. Checking that turned up an older
+  fault of the same kind: an organization with no monitors got its name in
+  the tab title of a page that then answered 404. The page, its title and
+  its preview now ask one question, `isPublicStatusPage`.
 - **Wrapping.** Six headings and one button broke onto two lines at phone or
   narrow card widths. Each display size now has a floor measured against its
   longest heading at 320 pixels. The pricing button "Start free, upgrade
@@ -71,6 +78,9 @@ What changed and why:
   which disappear the moment someone types or a password manager fills the
   field.
 - Everything shares one left edge, the provider's own two lines included.
+  Those alignment rules carry the shell's own class, so the profile and
+  organization dialogs inside the app, which use the same widget classes,
+  keep the provider's layout.
 
 **Not changed, on purpose.** The "Secured by Clerk" line and the "Development
 mode" line are the provider's. They are aligned with the column and never
@@ -81,6 +91,14 @@ guidelines prefer its light, dark or neutral button, which is an open
 question for the owner and not a call made here. Field borders stay under
 3 to 1 against the page, as recorded in `tests/design-tokens.test.ts`; with
 visible labels a field is no longer identified by its border alone.
+
+**A second outside review, of the finished change, found two faults that
+would have shipped.** The status picture named the organization (above), and
+the sign in and sign up pages had a picture at the address but no tag
+pointing to it, because a page's own Open Graph block replaces the one it
+would inherit and their pictures sit one folder up. Both are fixed and under
+test. It also tightened the scope of the alignment rules, the address logic
+for previews, and several tests that proved less than they claimed.
 
 **What a test cannot hold.** Whether overlapping things fade as one and
 whether a gradient shows stripes are judged by eye. The shift during load,

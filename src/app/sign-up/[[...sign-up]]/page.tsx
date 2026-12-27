@@ -13,6 +13,8 @@ export const metadata = pageMeta({
   title: "Create your account — Talvext",
   description: "Create a Talvext account. Free while in early access.",
   path: "/sign-up",
+  // The picture sits one folder up from this catch all page.
+  image: { url: "/sign-up/opengraph-image", alt: "Create your Talvext account" },
 });
 
 /** The height of the widget's first screen, measured on the built page. */

@@ -1,30 +1,22 @@
-import { getStatusPage } from '@/lib/db/status-page'
 import {
   renderShareImage,
   SHARE_IMAGE_SIZE,
   SHARE_IMAGE_TYPE,
 } from '@/lib/share-image'
 
-// The picture a status page shows when its link is shared. Cached like the
-// page itself. An unknown or disabled page gets the generic picture, for the
-// same reason it gets the generic title: the preview must not confirm whether
-// a slug exists.
+// The picture a status page shows when its link is shared. It is the same
+// for every organization and reads nothing from the database, on purpose:
+// a picture that carried the organization's name would answer for a slug
+// whose page answers 404, and would say whether that slug exists. The name
+// is in the preview title, which the page sets only once it has decided the
+// page is public.
 export const alt = 'Service status'
 export const size = SHARE_IMAGE_SIZE
 export const contentType = SHARE_IMAGE_TYPE
-export const revalidate = 60
 
-export default async function Image({
-  params,
-}: {
-  params: Promise<{ slug: string }>
-}) {
-  const { slug } = await params
-  const page = await getStatusPage(slug)
+export default function Image() {
   return renderShareImage({
-    title: page ? `${page.org.name} status` : 'Service status',
-    line: page
-      ? `Live service status for ${page.org.name}.`
-      : 'Live service status.',
+    title: 'Service status',
+    line: 'What is up and what is not, checked every few minutes.',
   })
 }

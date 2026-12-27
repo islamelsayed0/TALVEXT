@@ -13,6 +13,8 @@ export const metadata = pageMeta({
   title: "Sign in — Talvext",
   description: "Sign in to Talvext and pick up where you left off.",
   path: "/sign-in",
+  // The picture sits one folder up from this catch all page.
+  image: { url: "/sign-in/opengraph-image", alt: "Sign in to Talvext" },
 });
 
 /** The height of the widget's first screen, measured on the built page. */

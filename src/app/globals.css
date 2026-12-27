@@ -860,8 +860,8 @@
    * itself: by the placeholder shown before the widget mounts, and by the
    * choose an organization page, which owns its heading. They share these
    * rules so the heading does not move or restyle when the widget arrives. */
-  .cl-header,
-  .cl-header > * {
+  .auth-shell .cl-header,
+  .auth-shell .cl-header > * {
     align-items: flex-start;
     text-align: left;
   }
@@ -874,6 +874,15 @@
     font-weight: 600;
     letter-spacing: -0.022em;
     color: var(--foreground);
+  }
+  /* These alignment rules are scoped to the screens before the app
+   * (.auth-shell, set by AuthShell). The same widget classes appear in the
+   * profile and organization dialogs inside the app, which keep the
+   * provider's own layout. */
+  .auth-shell .cl-headerTitle,
+  .auth-shell .cl-headerSubtitle,
+  .auth-title,
+  .auth-subtitle {
     text-align: left;
   }
   /* The widget sets its two header lines 4px apart and the page's own copy
@@ -882,7 +891,7 @@
   .cl-headerSubtitle {
     margin: 4px 0 0;
   }
-  .cl-signIn-start .cl-headerSubtitle {
+  .auth-shell .cl-signIn-start .cl-headerSubtitle {
     display: none;
   }
   .auth-subtitle {
@@ -895,7 +904,6 @@
     line-height: 1.55;
     font-weight: 400;
     color: var(--muted-foreground);
-    text-align: left;
     text-wrap: pretty;
   }
 
@@ -1027,24 +1035,27 @@
 
   .cl-footer {
     background: transparent;
+  }
+  /* On the screens before the app, everything under the form keeps the
+   * column's one left edge, the provider's own lines included. They are
+   * moved, never hidden. */
+  .auth-shell .cl-footer {
     align-items: flex-start;
   }
-  /* Everything under the form keeps the column's one left edge, the
-   * provider's own lines included. They are moved, never hidden. */
-  .cl-footerAction,
-  .cl-footerItem,
-  .cl-footerItem * {
+  .auth-shell .cl-footerAction,
+  .auth-shell .cl-footerItem,
+  .auth-shell .cl-footerItem * {
     justify-content: flex-start;
     margin-inline: 0;
     text-align: left;
   }
-  .cl-footerAction {
+  .auth-shell .cl-footerAction {
     align-items: baseline;
   }
-  .cl-footerItem > * {
+  .auth-shell .cl-footerItem > * {
     align-items: flex-start;
   }
-  .cl-footerItem p {
+  .auth-shell .cl-footerItem p {
     align-self: flex-start;
   }
   .cl-footerActionText {

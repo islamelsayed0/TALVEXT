@@ -42,18 +42,23 @@ function walk(dir: string, out: string[] = []): string[] {
 
 const sources = walk('src').filter((f) => /\.(tsx?|css)$/.test(f))
 
-/** The body of the first rule whose selector line starts with `selector`. */
+/**
+ * The body of the first rule whose selector list starts with `selector`.
+ * Give the whole first selector, with its trailing comma when the list goes
+ * on, so `.glass` cannot match `.glass-accent`.
+ */
 function rule(selector: string): string {
-  const start = css.indexOf(`\n  ${selector} {`)
+  const start = css.indexOf(selector.endsWith(',') ? `\n  ${selector}\n` : `\n  ${selector} {`)
   if (start === -1) throw new Error(`rule not found: ${selector}`)
   const open = css.indexOf('{', start)
   let depth = 1
   let end = open + 1
-  while (depth > 0) {
+  while (depth > 0 && end < css.length) {
     if (css[end] === '{') depth++
     if (css[end] === '}') depth--
     end++
   }
+  if (depth > 0) throw new Error(`rule never closes: ${selector}`)
   return css.slice(open + 1, end - 1)
 }
 
@@ -73,8 +78,20 @@ describe('alignment: one left edge on the screens before the app', () => {
   })
 
   it('left aligns the widget header and everything under the form', () => {
-    expect(rule('.cl-headerTitle,\n  .auth-title')).toContain('text-align: left')
-    expect(css).toMatch(/\.cl-footerItem \* \{[^}]*justify-content: flex-start/)
+    expect(rule('.auth-shell .cl-headerTitle,')).toContain('text-align: left')
+    expect(rule('.auth-shell .cl-footerAction,')).toContain('justify-content: flex-start')
+  })
+
+  // The same widget classes are used by the profile and organization
+  // dialogs inside the app. Realigning those was never the point, so every
+  // alignment rule carries the shell's own class.
+  it('reaches only the screens before the app', () => {
+    const html = renderToStaticMarkup(AuthShell({ children: 'form' }))
+    expect(html).toMatch(/^<div class="auth-shell /)
+    const unscoped = [...css.matchAll(/^ {2}(\.cl-(?:footerItem|footerAction|header)\b[^{]*)\{([^}]*)\}/gm)]
+      .filter((m) => /text-align|justify-content|align-items|align-self/.test(m[2]))
+      .map((m) => m[1].trim())
+    expect(unscoped).toEqual([])
   })
 })
 
@@ -82,9 +99,15 @@ describe('link previews: every page has its own title and picture', () => {
   const pages = sources.filter((f) => f.endsWith('page.tsx'))
 
   it('gives every page a title', () => {
-    const missing = pages.filter(
-      (f) => !/export const metadata|generateMetadata/.test(read(f)),
-    )
+    // A static block must set a title outright. A page that computes its
+    // metadata is trusted to, and the two that do are covered by their own
+    // tests.
+    const missing = pages.filter((f) => {
+      const src = read(f)
+      if (/generateMetadata/.test(src)) return false
+      const block = src.match(/export const metadata\b[\s\S]*?\n(?:\}\)?;?|.*\};?)\n/)
+      return !block || !/title:/.test(block[0])
+    })
     expect(missing).toEqual([])
   })
 
@@ -119,6 +142,50 @@ describe('link previews: every page has its own title and picture', () => {
     expect(file).toMatch(/export const alt = '[^']+'/)
   })
 
+  // A page's own Open Graph block replaces the one it would have inherited,
+  // picture included. Next attaches a picture only from the page's own
+  // folder, and the sign in and sign up pages sit one catch all folder below
+  // theirs, so they have to name it. Without this they had a picture at the
+  // address and no tag pointing to it.
+  it.each([
+    ['src/app/sign-in/[[...sign-in]]/page.tsx', '/sign-in/opengraph-image'],
+    ['src/app/sign-up/[[...sign-up]]/page.tsx', '/sign-up/opengraph-image'],
+  ])('%s names its picture, which is not in its own folder', (file, url) => {
+    expect(read(file)).toContain(`image: { url: "${url}"`)
+  })
+
+  it('puts a named picture in both preview formats, with its size', () => {
+    const meta = pageMeta({
+      title: 'Sign in — Talvext',
+      description: 'Sign in.',
+      path: '/sign-in',
+      image: { url: '/sign-in/opengraph-image', alt: 'Sign in to Talvext' },
+    })
+    const picture = { url: '/sign-in/opengraph-image', alt: 'Sign in to Talvext', width: 1200, height: 630, type: 'image/png' }
+    expect(meta.openGraph?.images).toEqual([picture])
+    expect(meta.twitter?.images).toEqual([picture])
+  })
+
+  it('leaves the picture to the folder when none is named', () => {
+    const meta = pageMeta({ title: 'Pricing — Talvext', description: 'Plans.', path: '/pricing' })
+    expect(meta.openGraph).not.toHaveProperty('images')
+    expect(meta.twitter).not.toHaveProperty('images')
+  })
+
+  // The status picture is the same for every organization and looks nothing
+  // up. One that carried the organization's name would answer for a slug
+  // whose page answers 404.
+  it('never puts an organization in the status picture', () => {
+    const file = read('src/app/status/[slug]/opengraph-image.tsx')
+    expect(file).not.toMatch(/getStatusPage|params|@\/lib\/db/)
+  })
+
+  it('names the organization in the status title only once the page is public', () => {
+    const page = read('src/app/status/[slug]/page.tsx')
+    expect(page).toContain("if (!isPublicStatusPage(page)) return { title: 'Status' }")
+    expect(page).toContain('if (!isPublicStatusPage(page)) notFound()')
+  })
+
   it('fills the preview title and text from the same strings as the tab', () => {
     const meta = pageMeta({ title: 'Pricing — Talvext', description: 'Plans.', path: '/pricing' })
     expect(meta.openGraph).toMatchObject({ title: 'Pricing — Talvext', description: 'Plans.', url: '/pricing' })
@@ -126,10 +193,23 @@ describe('link previews: every page has its own title and picture', () => {
     expect(meta.alternates).toEqual({ canonical: '/pricing' })
   })
 
-  it('resolves picture paths against the production domain, then the deployment', () => {
-    expect(siteUrl({ VERCEL_PROJECT_PRODUCTION_URL: 'example.com', VERCEL_URL: 'x.vercel.app' }).href).toBe('https://example.com/')
-    expect(siteUrl({ VERCEL_URL: 'x.vercel.app' }).href).toBe('https://x.vercel.app/')
+  it('answers as the production domain in production', () => {
+    expect(
+      siteUrl({ VERCEL_ENV: 'production', VERCEL_PROJECT_PRODUCTION_URL: 'example.com', VERCEL_URL: 'x.vercel.app' }).href,
+    ).toBe('https://example.com/')
+  })
+
+  // Vercel sets the production domain on a preview too. A preview that used
+  // it would send every shared link, and its canonical address, to production.
+  it('answers as its own deployment on a preview', () => {
+    expect(
+      siteUrl({ VERCEL_ENV: 'preview', VERCEL_PROJECT_PRODUCTION_URL: 'example.com', VERCEL_URL: 'x.vercel.app' }).href,
+    ).toBe('https://x.vercel.app/')
+  })
+
+  it('answers on its own port locally', () => {
     expect(siteUrl({}).href).toBe('http://localhost:3000/')
+    expect(siteUrl({ PORT: '4000' }).href).toBe('http://localhost:4000/')
     expect(read('src/app/layout.tsx')).toContain('metadataBase: siteUrl()')
   })
 
@@ -143,14 +223,24 @@ describe('link previews: every page has its own title and picture', () => {
     expect(gradient).toContain(SHARE_COLORS.tileTo)
   })
 
-  it('steps a long title down instead of letting it run off', () => {
-    expect(shareTitleSize('Pricing')).toBeGreaterThan(shareTitleSize('One calm place for your systems'))
+  // Every title in a picture is written in this codebase. The longest one,
+  // rendered, takes 0.44 of its size per letter; at 0.48, for margin, each
+  // has to fit the picture's 1000 pixel title line.
+  it('sets every title at a size that fits its line', () => {
+    const titles = PUBLIC.map((dir) => read(`${dir}/opengraph-image.tsx`).match(/title: '([^']+)'/)?.[1])
+    expect(titles.every(Boolean)).toBe(true)
+    for (const title of titles as string[]) {
+      expect(title.length * shareTitleSize(title) * 0.48).toBeLessThanOrEqual(1000)
+    }
   })
 })
 
 describe('animation: smooth or removed', () => {
-  it('honors the reduced motion setting', () => {
-    expect(css).toMatch(/@media \(prefers-reduced-motion: reduce\)/)
+  it('honors the reduced motion setting, for every element', () => {
+    const block = css.match(/@media \(prefers-reduced-motion: reduce\) \{\s*\*,\s*\*::before,\s*\*::after \{([^}]+)\}/)
+    expect(block).not.toBeNull()
+    expect(block![1]).toMatch(/animation-duration: 0\.001ms !important/)
+    expect(block![1]).toMatch(/transition-duration: 0\.001ms !important/)
   })
 
   it('keeps the loading placeholder still', () => {
@@ -196,7 +286,7 @@ describe('wrapping: button labels and short headings stay on one line', () => {
   })
 
   it('scales the sign in heading the same way', () => {
-    expect(rule('.cl-headerTitle,\n  .auth-title')).toContain('font-size: clamp(20px, 6.4vw, 26px)')
+    expect(rule('.cl-headerTitle,')).toContain('font-size: clamp(20px, 6.4vw, 26px)')
   })
 })
 
@@ -236,6 +326,10 @@ describe('nothing jumps while the page loads', () => {
       const src = read(page)
       expect(src).toContain('<AuthSlot minHeight={SLOT_HEIGHT}>')
       expect(src).toContain('fallback={<AuthFormSkeleton')
+      // The held height is the form's own, measured: a small number here
+      // would hold nothing.
+      const held = Number(src.match(/const SLOT_HEIGHT = (\d+);/)?.[1])
+      expect(held).toBeGreaterThanOrEqual(440)
     }
   })
 
@@ -250,14 +344,17 @@ describe('nothing jumps while the page loads', () => {
     expect(html.match(/<h1/g)).toHaveLength(1)
     expect(html).toContain(`<h1 class="auth-title">${AUTH_COPY.signUp.title}</h1>`)
     expect(html).toContain(AUTH_COPY.signUp.subtitle)
-    expect(clerkLocalization.signUp.start.title).toBe(AUTH_COPY.signUp.title)
-    expect(clerkLocalization.signIn.start.title).toBe('Sign in to Talvext')
+    // The widget's heading comes from the same object, so the words cannot
+    // change between the two.
+    expect(clerkLocalization.signUp.start).toBe(AUTH_COPY.signUp)
+    expect(clerkLocalization.signIn.start).toBe(AUTH_COPY.signIn)
   })
 
   it('hides the placeholder blocks from assistive technology and says it is loading', () => {
     const html = renderToStaticMarkup(createElement(AuthFormSkeleton, AUTH_COPY.signIn))
-    expect(html).toContain('role="status"')
-    expect(html).toContain('Loading the form.')
+    // The status role is on the loading line alone, so the heading is not
+    // read out again as part of an announcement.
+    expect(html).toMatch(/<p class="sr-only" role="status">Loading the form\.<\/p>/)
     expect(html).toMatch(/aria-hidden="true" class="auth-skeleton-blocks"/)
   })
 })

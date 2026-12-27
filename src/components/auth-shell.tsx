@@ -29,7 +29,7 @@ export function AuthShell({
   width?: number;
 }>) {
   return (
-    <div className="dash-lit flex min-h-dvh flex-1 flex-col px-6 pt-6 pb-[max(1.5rem,env(safe-area-inset-bottom))] sm:px-10 sm:pt-8">
+    <div className="auth-shell dash-lit flex min-h-dvh flex-1 flex-col px-6 pt-6 pb-[max(1.5rem,env(safe-area-inset-bottom))] sm:px-10 sm:pt-8">
       <header>
         <Link
           href="/"
@@ -77,10 +77,11 @@ export function AuthSlot({
 
 /**
  * What the Clerk widget's place shows until the widget mounts: the page's
- * real heading, then quiet blocks the size of the controls to come. The
- * heading here and the widget's own are never on the page together, so there
- * is one h1 at every moment. The blocks are decoration and hidden from
- * assistive technology, which hears the heading and the status line.
+ * real heading, then quiet blocks the size of the controls to come. Only one
+ * heading is ever exposed: the widget mounts into a container that stays
+ * `display: none` until this placeholder is taken away. The blocks are
+ * decoration and hidden from assistive technology, which is told the form is
+ * loading by the status line alone.
  */
 export function AuthFormSkeleton({
   title,
@@ -88,10 +89,12 @@ export function AuthFormSkeleton({
   fields = 1,
 }: Readonly<{ title: string; subtitle?: string; fields?: number }>) {
   return (
-    <div className="auth-skeleton" role="status" aria-live="polite">
+    <div className="auth-skeleton">
       <h1 className="auth-title">{title}</h1>
       {subtitle ? <p className="auth-subtitle">{subtitle}</p> : null}
-      <span className="sr-only">Loading the form.</span>
+      <p className="sr-only" role="status">
+        Loading the form.
+      </p>
       <div aria-hidden="true" className="auth-skeleton-blocks">
         <div className="auth-skeleton-block h-[52px] rounded-button" />
         <div className="flex h-[17px] items-center">
