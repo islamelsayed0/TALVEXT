@@ -253,7 +253,7 @@ export function FolderList({
                       <span className="min-w-0">
                         <Link
                           href={row.href}
-                          className="font-medium text-pretty text-foreground underline decoration-transparent underline-offset-[3px] transition-colors duration-150 hover:decoration-current max-lg:-my-3 max-lg:inline-block max-lg:py-3 max-lg:leading-5"
+                          className="font-medium text-pretty text-foreground underline decoration-transparent underline-offset-[3px] transition-colors duration-150 hover:decoration-current max-lg:-my-3 max-lg:inline-block max-lg:py-3 max-lg:leading-5 pointer-coarse:-my-3 pointer-coarse:inline-block pointer-coarse:py-3 pointer-coarse:leading-5"
                         >
                           {row.title}
                         </Link>

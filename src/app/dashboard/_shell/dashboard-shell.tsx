@@ -63,7 +63,7 @@ function NavRow({
       aria-current={active ? 'page' : undefined}
       aria-label={collapsed ? collapsedName : undefined}
       title={collapsed ? collapsedName : undefined}
-      className={`nav-item flex items-center gap-3 rounded-nav py-2 max-lg:min-h-11 text-[13.5px] font-medium transition-colors duration-150 ${
+      className={`nav-item flex items-center gap-3 rounded-nav py-2 max-lg:min-h-11 pointer-coarse:min-h-11 text-[13.5px] font-medium transition-colors duration-150 ${
         collapsed ? 'justify-center px-0' : 'px-3'
       }`}
     >
@@ -102,7 +102,7 @@ function SettingsRow({
       aria-current={active ? 'page' : undefined}
       aria-label={collapsed ? 'Settings' : undefined}
       title={collapsed ? 'Settings' : undefined}
-      className={`nav-item flex items-center gap-3 rounded-nav py-2 max-lg:min-h-11 text-[13.5px] font-medium transition-colors duration-150 ${
+      className={`nav-item flex items-center gap-3 rounded-nav py-2 max-lg:min-h-11 pointer-coarse:min-h-11 text-[13.5px] font-medium transition-colors duration-150 ${
         collapsed ? 'justify-center px-0' : 'px-3'
       }`}
     >
@@ -193,7 +193,7 @@ function SidebarBody({
             onClick={onToggleCollapse}
             aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
             title={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
-            className={`nav-item flex items-center gap-3 rounded-nav py-2 max-lg:min-h-11 text-[13.5px] font-medium transition-colors duration-150 ${
+            className={`nav-item flex items-center gap-3 rounded-nav py-2 max-lg:min-h-11 pointer-coarse:min-h-11 text-[13.5px] font-medium transition-colors duration-150 ${
               collapsed ? 'justify-center px-0' : 'px-3'
             }`}
           >

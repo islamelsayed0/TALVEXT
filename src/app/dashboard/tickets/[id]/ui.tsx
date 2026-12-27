@@ -105,7 +105,7 @@ const HAIRLINE = 'border-white/8'
 /** A small action inside the facts. Same glass as the kit's plain pill, a
  * size down, and still 44px tall under a thumb. */
 const PILL_SMALL =
-  'glass inline-flex cursor-pointer items-center justify-center rounded-full px-3.5 py-1.5 text-[13px] font-medium whitespace-nowrap text-secondary-foreground transition-colors duration-150 hover:text-foreground max-lg:min-h-11'
+  'glass inline-flex cursor-pointer items-center justify-center rounded-full px-3.5 py-1.5 text-[13px] font-medium whitespace-nowrap text-secondary-foreground transition-colors duration-150 hover:text-foreground max-lg:min-h-11 pointer-coarse:min-h-11'
 
 /** A menu of choices on glass. The arrow is the browser's own, so it still
  * reads as a menu. 16px on a phone, so focusing it does not zoom the page. */
@@ -336,7 +336,7 @@ function CloseTicket({
 }) {
   return (
     <details className="glass-panel mt-3" open={Boolean(message || note)}>
-      <summary className="flex cursor-pointer items-center px-[18px] py-3 text-[14px] font-semibold text-foreground -outline-offset-3 max-lg:min-h-11 max-[359px]:px-3">
+      <summary className="flex cursor-pointer items-center px-[18px] py-3 text-[14px] font-semibold text-foreground -outline-offset-3 max-lg:min-h-11 pointer-coarse:min-h-11 max-[359px]:px-3">
         Close ticket
       </summary>
       <form

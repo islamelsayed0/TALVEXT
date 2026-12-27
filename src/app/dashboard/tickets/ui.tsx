@@ -271,7 +271,7 @@ function WhoHasIt({
           <button
             type="submit"
             aria-label={`Take it: ${row.title}`}
-            className={`${MORE} cursor-pointer max-lg:-mx-1.5 max-lg:px-1.5 lg:-my-0.5 lg:py-0.5`}
+            className={`${MORE} cursor-pointer max-lg:-mx-1.5 max-lg:px-1.5 pointer-coarse:-mx-1.5 pointer-coarse:px-1.5 lg:pointer-fine:-my-0.5 lg:pointer-fine:py-0.5`}
           >
             Take it
           </button>

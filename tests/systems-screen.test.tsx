@@ -325,6 +325,9 @@ describe('the Systems screen', () => {
     expect(html).toContain(`<a class="${ROW_NAME}" href="/dashboard/monitors/portal">`)
     expect(html.split(`<a class="${ROW_NAME}"`).length - 1).toBe(9)
     expect(ROW_NAME).toContain('max-lg:py-3')
+    // A tablet held sideways is wide and still touched: the same room there.
+    expect(ROW_NAME).toContain('pointer-coarse:py-3')
+    expect(ROW_NAME).toContain('pointer-coarse:-my-3')
   })
 
   it('carries the figures of a hidden column under the name, where that column is hidden', () => {

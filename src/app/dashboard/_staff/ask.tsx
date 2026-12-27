@@ -94,7 +94,7 @@ export function AskBox({
                   href={`/dashboard/help/articles/${s.id}`}
                   target="_blank"
                   rel="noreferrer"
-                  className="text-[14px] text-foreground underline underline-offset-[3px] max-lg:inline-flex max-lg:min-h-11 max-lg:items-center"
+                  className="text-[14px] text-foreground underline underline-offset-[3px] max-lg:inline-flex max-lg:min-h-11 max-lg:items-center pointer-coarse:inline-flex pointer-coarse:min-h-11 pointer-coarse:items-center"
                 >
                   {s.title}
                 </a>

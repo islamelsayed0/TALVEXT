@@ -102,7 +102,7 @@ function Tabs({ tabs }: { tabs: AttentionTab[] }) {
           key={tab.key}
           href={tab.href}
           aria-current={tab.current ? 'true' : undefined}
-          className={`inline-flex items-center gap-1 px-[13px] py-[5px] text-[13.5px] font-medium whitespace-nowrap transition-colors duration-150 max-lg:min-h-11 max-lg:px-4 max-[359px]:px-3 ${
+          className={`inline-flex items-center gap-1 px-[13px] py-[5px] text-[13.5px] font-medium whitespace-nowrap transition-colors duration-150 max-lg:min-h-11 pointer-coarse:min-h-11 max-lg:px-4 max-[359px]:px-3 ${
             tab.current
               ? 'text-foreground'
               : 'text-muted-foreground hover:text-foreground'

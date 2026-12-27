@@ -30,24 +30,28 @@ export const H2 = 'text-[15px] font-semibold text-foreground'
 // carries a 12px radius in the utilities layer, which beats the pill and
 // draws a rectangle.
 export const PILL =
-  'pill-primary inline-flex items-center justify-center px-[18px] py-2.5 text-sm font-semibold whitespace-nowrap text-primary-foreground max-lg:min-h-11'
+  'pill-primary inline-flex items-center justify-center px-[18px] py-2.5 text-sm font-semibold whitespace-nowrap text-primary-foreground max-lg:min-h-11 pointer-coarse:min-h-11'
 
 /** A second action beside the primary one. Quiet, same height. */
 export const PILL_PLAIN =
-  'glass inline-flex items-center justify-center rounded-full px-[18px] py-2.5 text-sm font-medium whitespace-nowrap text-secondary-foreground transition-colors duration-150 hover:text-foreground max-lg:min-h-11'
+  'glass inline-flex items-center justify-center rounded-full px-[18px] py-2.5 text-sm font-medium whitespace-nowrap text-secondary-foreground transition-colors duration-150 hover:text-foreground max-lg:min-h-11 pointer-coarse:min-h-11'
+
+/** The same room for a finger on a wide touch screen: a tablet held sideways
+ * is past the narrow breakpoint and is still touched, not pointed at. */
+const TOUCH_ROOM = 'pointer-coarse:-my-3 pointer-coarse:inline-block pointer-coarse:py-3'
 
 /** A link in running text or beside a title. Underlined, so it is not a link
  * by color alone. The padding and its negative margin give a thumb 44px
  * without moving a line. */
 export const MORE =
-  'text-[13px] text-secondary-foreground underline underline-offset-[3px] hover:text-foreground max-lg:-my-3 max-lg:inline-block max-lg:py-3 max-lg:leading-5'
+  `text-[13px] text-secondary-foreground underline underline-offset-[3px] hover:text-foreground max-lg:-my-3 max-lg:inline-block max-lg:py-3 max-lg:leading-5 pointer-coarse:leading-5 ${TOUCH_ROOM}`
 
 /** The name of a row, when it leads somewhere. Bold, underlined on hover and
  * on focus through the global ring. On a narrow screen the padding and its
  * negative margin give a thumb 44px without moving a line, and a name with
  * no spaces in it breaks instead of pushing the page sideways. */
 export const ROW_NAME =
-  'font-semibold text-foreground [overflow-wrap:anywhere] hover:underline max-lg:-my-3 max-lg:inline-block max-lg:py-3'
+  `font-semibold text-foreground [overflow-wrap:anywhere] hover:underline max-lg:-my-3 max-lg:inline-block max-lg:py-3 ${TOUCH_ROOM}`
 
 /** The line above a detail page's title that leads back to its list. */
 export const CRUMB = 'mb-2 text-[13px] text-muted-foreground [overflow-wrap:anywhere]'
@@ -148,7 +152,7 @@ export function SegTabs({
           key={tab.key}
           href={tab.href}
           aria-current={tab.current ? 'true' : undefined}
-          className={`inline-flex items-center gap-1 px-[13px] py-[5px] text-[13.5px] font-medium whitespace-nowrap transition-colors duration-150 max-lg:min-h-11 max-lg:px-4 max-[359px]:px-3 ${
+          className={`inline-flex items-center gap-1 px-[13px] py-[5px] text-[13.5px] font-medium whitespace-nowrap transition-colors duration-150 max-lg:min-h-11 pointer-coarse:min-h-11 max-lg:px-4 max-[359px]:px-3 ${
             tab.current
               ? 'text-foreground'
               : 'text-muted-foreground hover:text-foreground'
