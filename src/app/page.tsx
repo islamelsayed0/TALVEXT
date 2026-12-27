@@ -17,6 +17,7 @@ import {
   WHAT,
 } from './_landing/copy'
 import { HeroBackground } from './_landing/hero-background'
+import { LandingHeader } from './_landing/landing-header'
 
 export const metadata = {
   title: 'Talvext — one calm place for your systems',
@@ -30,8 +31,8 @@ const CTA_PRIMARY =
   'inline-block rounded-full bg-primary font-semibold text-primary-foreground shadow-cta transition-opacity hover:opacity-90'
 const EYEBROW =
   'mb-5 text-[12px] font-semibold uppercase tracking-[0.1em] text-accent-text'
-const NAV_LINK =
-  'rounded-full px-[15px] py-[9px] text-[14.5px] font-medium text-secondary-foreground transition-colors hover:bg-white/[0.06] hover:text-foreground'
+const ACCOUNT_LINK =
+  'whitespace-nowrap text-[14.5px] font-medium text-secondary-foreground transition-colors hover:text-foreground'
 // The 128px top rhythm the design uses between major sections.
 const SECTION = 'mx-auto max-w-[1240px] px-8 pt-32'
 
@@ -58,53 +59,25 @@ export default function Home() {
       <HeroBackground />
 
       <div className="relative z-[2] flex flex-1 flex-col">
-        {/* Header */}
-        <header className="sticky top-0 z-50 px-8 py-[18px]">
-          <div className="mx-auto flex max-w-[1240px] items-center justify-between gap-6">
-            <Link
-              href="#top"
-              className="font-display text-[22px] font-semibold tracking-[-0.02em] text-foreground"
-            >
-              Talvext
-            </Link>
-            <nav className="liquid-glass hidden items-center gap-0.5 rounded-full px-1.5 py-[5px] md:flex">
-              <Link href="#product" className={NAV_LINK}>
-                Product
-              </Link>
-              <Link href="#problem" className={NAV_LINK}>
-                The problem
-              </Link>
-              <Link href="#what" className={NAV_LINK}>
-                What it is
-              </Link>
-              <Link href="#features" className={NAV_LINK}>
-                Features
-              </Link>
-              <Link href="#built" className={NAV_LINK}>
-                How it&apos;s built
-              </Link>
-              <Link href="#who" className={NAV_LINK}>
-                Who it&apos;s for
-              </Link>
-            </nav>
-            <Show when="signed-out">
-              <Link
-                href="/sign-in"
-                className="whitespace-nowrap text-[14.5px] font-medium text-secondary-foreground transition-colors hover:text-foreground"
-              >
-                Sign in
-              </Link>
-            </Show>
-            <Show when="signed-in">
-              <Link
-                href="/dashboard"
-                className="whitespace-nowrap text-[14.5px] font-medium text-secondary-foreground transition-colors hover:text-foreground"
-              >
-                Dashboard
-              </Link>
-            </Show>
-          </div>
-        </header>
+        {/* Header. A client component: it turns solid once the page moves
+            under it, and holds the phone menu. The account link is decided
+            here and handed in. */}
+        <LandingHeader
+          account={
+            <>
+              <Show when="signed-out">
+                <Link href="/sign-in" className={ACCOUNT_LINK}>
+                  Sign in
+                </Link>
+              </Show>
+              <Show when="signed-in">
+                <Link href="/dashboard" className={ACCOUNT_LINK}>
+                  Dashboard
+                </Link>
+              </Show>
+            </>
+          }
+        />
 
         {/* The landing page had no main landmark at all, so a screen reader
             user had no way to jump past the nav to the content. */}
@@ -412,8 +385,13 @@ export default function Home() {
 
         {/* Footer. The wordmark, year, and legal links are shared with the
             legal and status pages; the repository link is the landing page's
-            own and rides along as the trailing slot. */}
-        <div className="mt-32">
+            own and rides along as the trailing slot.
+
+            On the solid page ground, like everything else below the hero. The
+            wrapper used to be a bare top margin, and since it sits outside
+            .landing-body the fixed video showed through the gap and behind
+            the footer. The same 128px is now padding inside a solid box. */}
+        <div className="bg-background pt-32">
           <SiteFooter
             trailing={
               <a

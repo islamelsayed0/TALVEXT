@@ -11,6 +11,10 @@ import { chromium } from 'playwright'
  * Asserts the page renders, the product shots resolve, the sign up CTA reaches
  * the Clerk widget, the rendered text keeps the no hyphen rule, and a phone
  * viewport does not scroll sideways.
+ *
+ * Also the three glitches fixed on 2026-12-24: the header takes a solid
+ * ground once the page moves, the footer has no video behind it, and a phone
+ * has a menu that opens, closes, and reaches every section.
  */
 
 const BASE_URL = process.env.BASE_URL ?? 'http://localhost:3000'
@@ -55,6 +59,55 @@ try {
     () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
   )
   assert.ok(overflow <= 0, `no horizontal scroll at 390px (overflow ${overflow}px)`)
+
+  // 5. The header is clear over the hero and solid once the page has moved.
+  const headerBg = (p) =>
+    p.evaluate(() => getComputedStyle(document.querySelector('header')).backgroundColor)
+  const wide = await browser.newPage({ viewport: { width: 1440, height: 900 } })
+  await wide.goto(`${BASE_URL}/`, { waitUntil: 'networkidle' })
+  assert.equal(await headerBg(wide), 'rgba(0, 0, 0, 0)', 'header is clear at the top')
+  await wide.evaluate(() => window.scrollTo(0, 1500))
+  await wide.waitForTimeout(400)
+  assert.match(await headerBg(wide), /^rgb\(/, 'header is opaque after scrolling')
+
+  // 6. The footer sits on the solid page ground with no gap above it for the
+  //    fixed video to show through.
+  const foot = await wide.evaluate(() => {
+    const wrapper = document.querySelector('footer').parentElement
+    const main = document.querySelector('main')
+    return {
+      bg: getComputedStyle(wrapper).backgroundColor,
+      gap: wrapper.getBoundingClientRect().top - main.getBoundingClientRect().bottom,
+    }
+  })
+  assert.match(foot.bg, /^rgb\(/, 'footer ground is opaque')
+  assert.ok(Math.abs(foot.gap) < 1, `no gap between the page and the footer (${foot.gap}px)`)
+
+  // 7. A phone has a menu: it opens, holds all six sections, closes on
+  //    Escape with focus back on the button, and closes when a link is chosen.
+  const menuButton = phone.getByRole('button', { name: 'Menu' })
+  const menu = phone.locator('#landing-menu')
+  assert.ok(await menuButton.isVisible(), 'the Menu button shows on a phone')
+  assert.equal(await menu.isVisible(), false, 'the menu starts closed')
+  await menuButton.click()
+  assert.equal(await menuButton.getAttribute('aria-expanded'), 'true')
+  assert.equal(await menu.locator('a').count(), 6, 'all six sections are in the menu')
+  await phone.keyboard.press('Escape')
+  assert.equal(await menu.isVisible(), false, 'Escape closes the menu')
+  assert.equal(
+    await phone.evaluate(() => document.activeElement?.textContent?.trim()),
+    'Menu',
+    'focus returns to the Menu button',
+  )
+  await menuButton.click()
+  await menu.getByRole('link', { name: 'Features' }).click()
+  assert.equal(await menu.isVisible(), false, 'choosing a section closes the menu')
+  assert.match(phone.url(), /#features$/, 'and goes to that section')
+  assert.equal(
+    await wide.getByRole('button', { name: 'Menu' }).isVisible(),
+    false,
+    'the Menu button does not show on a wide screen',
+  )
 
   console.log('landing.spec.mjs: all checks passed')
 } finally {
