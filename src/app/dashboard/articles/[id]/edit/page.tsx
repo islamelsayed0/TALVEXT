@@ -1,4 +1,3 @@
-import Link from 'next/link'
 import { notFound } from 'next/navigation'
 
 import { requireAdmin } from '@/lib/auth/org-viewer'
@@ -9,11 +8,11 @@ import {
   listArticles,
 } from '@/lib/db/articles'
 
-import { ghostButton, primaryButton } from '../../../monitors/ui'
-import { setArticleStatusAction } from '../../actions'
-import { updateArticleAction } from '../../actions'
-import { ArticleForm, ArticleStatusBadge, articleFormDefaults } from '../../ui'
 import type { ArticleStatus } from '@/lib/db/types'
+
+import { setArticleStatusAction, updateArticleAction } from '../../actions'
+import { editHeadline } from '../../lib'
+import { EditArticleScreen, articleFormDefaults } from '../../ui'
 
 export const metadata = { title: 'Edit document — Talvext' }
 
@@ -51,50 +50,15 @@ export default async function EditArticlePage({
     : articleFormDefaults(article)
 
   return (
-    <main id="main-content" className="flex flex-1 flex-col gap-6 p-8">
-      <div className="flex max-w-[640px] flex-wrap items-end justify-between gap-4">
-        <div>
-          <h1 className="text-title text-foreground">Edit document</h1>
-          <p className="mt-1.5 text-sm text-muted-foreground">
-            Saving changes keeps the current publish state.
-          </p>
-        </div>
-        <ArticleStatusBadge status={status} />
-      </div>
-
-      <ArticleForm
-        action={updateArticleAction}
-        submitLabel="Save changes"
-        cancelHref="/dashboard/articles"
-        error={asString(sp.error) || undefined}
-        defaults={defaults}
-        categorySuggestions={collectCategories(all)}
-        tagSuggestions={collectAudienceTags(all)}
-        articleId={article.id}
-      />
-
-      <div className="flex w-full max-w-[640px] items-center justify-between gap-3 rounded-button border border-border bg-card p-6">
-        <form action={setArticleStatusAction}>
-          <input type="hidden" name="id" value={article.id} />
-          <input
-            type="hidden"
-            name="status"
-            value={status === 'draft' ? 'published' : 'draft'}
-          />
-          <button
-            type="submit"
-            className={status === 'draft' ? primaryButton : ghostButton}
-          >
-            {status === 'draft' ? 'Publish' : 'Unpublish'}
-          </button>
-        </form>
-        <Link
-          href={`/dashboard/articles/${article.id}/delete`}
-          className={ghostButton}
-        >
-          Delete
-        </Link>
-      </div>
-    </main>
+    <EditArticleScreen
+      headline={editHeadline({ status, title: article.title })}
+      article={{ id: article.id, audience_tags: article.audience_tags, status }}
+      updateAction={updateArticleAction}
+      statusAction={setArticleStatusAction}
+      error={asString(sp.error) || undefined}
+      defaults={defaults}
+      categorySuggestions={collectCategories(all)}
+      tagSuggestions={collectAudienceTags(all)}
+    />
   )
 }

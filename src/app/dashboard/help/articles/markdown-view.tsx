@@ -6,7 +6,19 @@ import type { InlineNode, MarkdownBlock } from '@/lib/articles/markdown'
  * produced a typed structure, and everything below becomes text nodes that
  * React escapes. Links open in the same tab when they point inside the app
  * and in a new one when they leave it.
+ *
+ * This is the one place in the app where someone reads at length, so it is
+ * set as a page of text rather than as interface: a 17px body with open
+ * leading, a column the caller keeps to about 70 letters, headings that sit
+ * closer to what they introduce than to what came before, and numbered
+ * steps whose numbers are as legible as their words. A link is underlined,
+ * always, because a link inside a sentence may not be marked by color alone.
  */
+
+const LINK =
+  'text-accent-text underline decoration-accent-text/55 underline-offset-[3px] hover:decoration-current'
+const INLINE_CODE =
+  'rounded-md border border-border bg-field px-1.5 py-0.5 font-mono text-[0.86em] text-field-text'
 
 function Inlines({ nodes }: { nodes: InlineNode[] }) {
   return (
@@ -23,10 +35,7 @@ function Inlines({ nodes }: { nodes: InlineNode[] }) {
             return <em key={i}>{node.text}</em>
           case 'code':
             return (
-              <code
-                key={i}
-                className="rounded bg-tile px-1.5 py-0.5 font-mono text-[0.9em]"
-              >
+              <code key={i} className={INLINE_CODE}>
                 {node.text}
               </code>
             )
@@ -36,10 +45,13 @@ function Inlines({ nodes }: { nodes: InlineNode[] }) {
               <a
                 key={i}
                 href={node.href}
-                className="text-accent-text hover:underline"
+                className={LINK}
                 {...(external ? { target: '_blank', rel: 'noreferrer' } : {})}
               >
                 {node.text}
+                {external ? (
+                  <span className="sr-only"> (opens in a new tab)</span>
+                ) : null}
               </a>
             )
           }
@@ -51,31 +63,35 @@ function Inlines({ nodes }: { nodes: InlineNode[] }) {
   )
 }
 
+/** Space above each block. A heading takes more room above than below, so
+ * it reads as the start of what follows. The first block takes none. */
+const GAP = 'mt-5 first:mt-0'
+const HEADING: Record<2 | 3 | 4, string> = {
+  2: 'mt-11 first:mt-0 font-display text-[27px] font-normal leading-[1.2] tracking-[-0.02em] text-balance text-foreground',
+  3: 'mt-9 first:mt-0 font-display text-[21px] font-normal leading-[1.25] tracking-[-0.012em] text-balance text-foreground',
+  4: 'mt-7 first:mt-0 text-[17px] font-semibold leading-[1.4] text-foreground',
+}
+const LIST = 'flex flex-col gap-2.5 pl-7 marker:text-foreground [&>li]:pl-1.5'
+
 export function MarkdownView({ blocks }: { blocks: MarkdownBlock[] }) {
   return (
-    <div className="flex flex-col gap-4 text-[14.5px] leading-relaxed text-muted-foreground">
+    <div className="text-[17px] leading-[1.7] text-pretty text-secondary-foreground max-sm:text-[16.5px]">
       {blocks.map((block, i) => {
         switch (block.kind) {
           case 'heading': {
-            const H = (`h${block.level}`) as 'h2' | 'h3' | 'h4'
-            const size =
-              block.level === 2
-                ? 'text-[19px] mt-2'
-                : block.level === 3
-                  ? 'text-[16.5px] mt-1'
-                  : 'text-[15px]'
+            const H = `h${block.level}` as 'h2' | 'h3' | 'h4'
             return (
-              <H
-                key={i}
-                className={`${size} font-semibold tracking-[-0.01em] text-foreground`}
-              >
+              <H key={i} className={HEADING[block.level]}>
                 <Inlines nodes={block.inlines} />
               </H>
             )
           }
           case 'list':
             return block.ordered ? (
-              <ol key={i} className="ml-5 flex list-decimal flex-col gap-1.5">
+              <ol
+                key={i}
+                className={`${GAP} ${LIST} list-decimal marker:font-medium marker:tabular-nums`}
+              >
                 {block.items.map((item, j) => (
                   <li key={j}>
                     <Inlines nodes={item} />
@@ -83,7 +99,7 @@ export function MarkdownView({ blocks }: { blocks: MarkdownBlock[] }) {
                 ))}
               </ol>
             ) : (
-              <ul key={i} className="ml-5 flex list-disc flex-col gap-1.5">
+              <ul key={i} className={`${GAP} ${LIST} list-disc`}>
                 {block.items.map((item, j) => (
                   <li key={j}>
                     <Inlines nodes={item} />
@@ -95,23 +111,26 @@ export function MarkdownView({ blocks }: { blocks: MarkdownBlock[] }) {
             return (
               <blockquote
                 key={i}
-                className="border-l-2 border-card-border pl-4 text-secondary-foreground"
+                className={`${GAP} border-l-2 border-(--toggle-border) pl-5 text-foreground`}
               >
                 <Inlines nodes={block.inlines} />
               </blockquote>
             )
           case 'codeblock':
             return (
+              // A long line wraps rather than scrolls sideways: a scrolling
+              // box inside the text would need to be a keyboard stop of its
+              // own, and on a phone it hides the end of a command.
               <pre
                 key={i}
-                className="overflow-x-auto rounded-nested bg-tile p-4 font-mono text-[12.5px] leading-relaxed"
+                className={`${GAP} rounded-[14px] border border-border bg-field p-4 font-mono text-[14px] leading-[1.65] whitespace-pre-wrap text-field-text [overflow-wrap:anywhere]`}
               >
                 {block.text}
               </pre>
             )
           default:
             return (
-              <p key={i}>
+              <p key={i} className={GAP}>
                 <Inlines nodes={block.inlines} />
               </p>
             )
