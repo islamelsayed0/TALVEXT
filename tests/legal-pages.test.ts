@@ -17,6 +17,7 @@ import {
   type LegalDocument,
 } from '@/lib/legal/documents'
 import { RETENTION_DAYS } from '@/lib/monitoring/retention'
+import { SLACK_HOST } from '@/lib/notifications/slack'
 import { DocumentPage } from '@/app/(legal)/ui'
 
 /**
@@ -257,8 +258,8 @@ describe('what the terms and the privacy policy must say', () => {
 
   it('never describes a feature the product does not have', () => {
     // Two sentences of the August draft were false and came out: alerts by
-    // SMS (the channels are email and Discord) and "export your data" (there
-    // is no export tool). Neither may drift back in.
+    // SMS (the channels are email, Discord and Slack) and "export your data"
+    // (there is no export tool). Neither may drift back in.
     for (const doc of [TERMS, PRIVACY]) {
       const text = rendered(doc)
       expect(text).not.toMatch(/\bSMS\b|text message/i)
@@ -525,8 +526,8 @@ describe('every outside service the code reaches is named on the privacy page', 
   }
 
   /** Every outside host written in src: anything after https://, plus AWS
-   * endpoints and Discord's webhook hosts, which the code holds as bare
-   * host names. */
+   * endpoints and the Discord and Slack webhook hosts, which the code holds
+   * as bare host names. */
   function hostsInSource(): Map<string, string> {
     const found = new Map<string, string>()
     for (const file of walk('src')) {
@@ -538,6 +539,8 @@ describe('every outside service the code reaches is named on the privacy page', 
         // Discord's two webhook hosts, which the URL check holds as bare
         // names. discordapp.com is the older one and is still accepted.
         /['"`]((?:[a-z0-9-]+\.)?discord(?:app)?\.com)['"`]/gi,
+        // Slack's webhook host, which the address check holds as a bare name.
+        /['"`]((?:[a-z0-9-]+\.)*slack\.com)['"`]/gi,
       ]
       for (const pattern of patterns) {
         for (const match of source.matchAll(pattern)) {
@@ -617,6 +620,18 @@ describe('every outside service the code reaches is named on the privacy page', 
     expect(sharing).toContain('Our own error reports also go to Discord, whatever your organization has set up')
     expect(sharing).toContain('we send a report to a private Discord channel that only we read')
     expect(sharing).toContain("Stripe's identifier for that subscription")
+  })
+
+  it('names Slack by the one host the sender can reach, and only when an admin sets it', () => {
+    // The Slack sender refuses every host but SLACK_HOST, so that constant is
+    // the whole of what Slack can receive from us. Unlike Discord, nothing of
+    // our own goes there: the entry must not borrow Discord's second sentence.
+    const slack = PROCESSORS.find((p) => p.name === 'Slack')
+    expect(slack, 'the privacy page does not list Slack').toBeDefined()
+    expect(slack!.when).toBe('optional')
+    expect(slack!.evidence.hosts).toEqual([SLACK_HOST])
+    expect(slack!.receives).toContain('only if an admin adds a Slack webhook address')
+    expect(slack!.receives).not.toMatch(/error reports/i)
   })
 
   it('claims every runtime dependency that reaches an outside service', () => {

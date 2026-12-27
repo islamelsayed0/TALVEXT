@@ -123,6 +123,14 @@ export const PROCESSORS: readonly Processor[] = [
     evidence: { hosts: ['discord.com', 'discordapp.com'] },
   },
   {
+    name: 'Slack',
+    role: 'delivers alerts to a channel your organization chooses',
+    receives:
+      'It receives alert text, such as monitor names and addresses, outage times, and cloud cost figures, only if an admin adds a Slack webhook address.',
+    when: 'optional',
+    evidence: { hosts: ['hooks.slack.com'] },
+  },
+  {
     name: 'Microsoft Azure',
     role: 'cloud cost figures',
     receives:

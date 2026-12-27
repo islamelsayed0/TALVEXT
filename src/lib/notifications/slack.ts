@@ -31,7 +31,9 @@ const SECTION_TEXT_MAX = 3000
 const FIELD_TEXT_MAX = 2000
 const FIELDS_MAX = 10
 
-const SLACK_HOST = 'hooks.slack.com'
+/** The one host a Slack address may be on. The privacy page names it as the
+ * place alert text goes, and tests/legal-pages.test.ts holds the two together. */
+export const SLACK_HOST = 'hooks.slack.com'
 /** The part after the host: /services/ and then the identifiers Slack issues,
  * which are letters and digits separated by slashes. */
 const SLACK_PATH = /^\/services\/[A-Za-z0-9_-]+(\/[A-Za-z0-9_-]+)*$/

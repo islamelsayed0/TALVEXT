@@ -26,9 +26,10 @@ export const metadata = { title: 'Notifications — Talvext' }
 /**
  * Notification settings (F10), admin only exactly like api-keys: same
  * requireAdmin gate, same layout and primitives. One form, one settings row
- * per org: where alert emails go, the Discord webhook, the two email
- * toggles, and the reopen cooldown. The webhook URL is validated server
- * side before it saves; a bad URL comes back as a form error.
+ * per org: where alert emails go, the Discord webhook, the Slack webhook,
+ * the two email toggles, and the reopen cooldown. Each webhook URL is
+ * validated server side before it saves; a bad URL comes back as a form
+ * error in words.
  */
 export default async function NotificationSettingsPage({
   searchParams,
@@ -59,7 +60,9 @@ export default async function NotificationSettingsPage({
   const error = asString(sp.error)
   const tested = asString(sp.tested)
   const hasChannel = Boolean(
-    settings?.notification_email || settings?.discord_webhook,
+    settings?.notification_email ||
+      settings?.discord_webhook ||
+      settings?.slack_webhook,
   )
   // The column is a SQL time, so PostgREST returns 'HH:MM:SS'; the input
   // offers 'HH:MM' and the database refuses a seconds component anyway.
@@ -143,6 +146,23 @@ export default async function NotificationSettingsPage({
             </span>
           </label>
 
+          <label className="flex flex-col gap-1.5">
+            <span className="text-[12.5px] text-muted-foreground">
+              Slack webhook URL
+            </span>
+            <input
+              name="slack_webhook"
+              type="url"
+              defaultValue={settings?.slack_webhook ?? ''}
+              placeholder="https://hooks.slack.com/services/…"
+              className={`${ticketFieldClass} h-11`}
+            />
+            <span className="text-[12px] text-quiet">
+              From your Slack app settings under Incoming Webhooks. Leave empty
+              to turn Slack alerts off.
+            </span>
+          </label>
+
           <div className="flex flex-col gap-2.5 border-t border-divider pt-4">
             <label className="flex items-center gap-2.5 text-sm text-foreground">
               <input
@@ -208,7 +228,8 @@ export default async function NotificationSettingsPage({
           </form>
           {!hasChannel ? (
             <p className="mt-2 text-[12px] text-quiet">
-              Add an email or Discord webhook above and save to enable this.
+              Add an email, a Discord webhook or a Slack webhook above and save
+              to enable this.
             </p>
           ) : null}
         </div>

@@ -322,7 +322,7 @@ export function CostsScreen({
   unusualDay: string | null
   /** Azure Advisor's savings suggestions, or null before the first check. */
   savings: SavingsView | null
-  /** Whether an alert has anywhere to go (an email or a Discord webhook). */
+  /** Whether an alert has anywhere to go (an email, a Discord webhook or a Slack webhook). */
   alertsCanReach: boolean
   /** Whether the org has anything connected in each cloud, for the links
    * that offer one more. */
