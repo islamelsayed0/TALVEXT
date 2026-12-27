@@ -1,6 +1,7 @@
 import type { StatusTone } from '@/components/status-mark'
 
 import { clockLabel, dayOrClockLabel } from '../_home/lib'
+import { navFor } from '../nav-items'
 
 export { titleFromMessage } from './title'
 
@@ -112,4 +113,39 @@ export function buildLately<
     items: mine.slice(0, LATELY_LIMIT),
     more: Math.max(0, mine.length - LATELY_LIMIT),
   }
+}
+
+const OWN_LIST_HREF = '/dashboard/tickets'
+
+/** The words for a person's own requests, and the link to all of them. */
+export type OwnList = {
+  /** The title over the latest few. */
+  title: string
+  /** The link to the full list, named as this person's menu names it. */
+  all: { href: string; label: string }
+}
+
+/**
+ * What a person's own requests are called on this screen. The full list is
+ * one page with two names: the menu calls it My requests for staff and
+ * Tickets for an admin, so the link here reads the name off the menu and can
+ * never disagree with it. The title follows the same noun.
+ */
+export function ownList(isAdmin: boolean): OwnList {
+  const label =
+    navFor(isAdmin).find((item) => item.href === OWN_LIST_HREF)?.label ??
+    'Tickets'
+  return {
+    title: isAdmin ? 'Your recent tickets' : 'Your recent requests',
+    all: { href: OWN_LIST_HREF, label },
+  }
+}
+
+/** The line under the latest few, when there are more than the ones shown. */
+export function olderSentence(more: number, isAdmin: boolean): string | null {
+  if (more <= 0) return null
+  const noun = isAdmin ? 'ticket' : 'request'
+  return more === 1
+    ? `You have one older ${noun}.`
+    : `You have ${more} older ${noun}s.`
 }

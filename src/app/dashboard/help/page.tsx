@@ -9,21 +9,21 @@ import { countOpenIncidents } from '@/lib/db/incidents'
 import { listTicketsForRequester } from '@/lib/db/tickets'
 import { getOrgTimezone } from '@/lib/db/usage'
 
-import { buildLately, staffHeadline } from '../_staff/lib'
+import { sendToItAction } from '../_staff/actions'
+import { buildLately, ownList, staffHeadline } from '../_staff/lib'
 import { type AssistantNote, StaffHome } from '../_staff/ui'
 
 export const metadata = { title: 'Home — Talvext' }
 
 /**
- * The staff home: one screen, one obvious action. Members land here, and an
- * admin reaches it from Help in the menu, as the staff view.
+ * Get support: one screen, one obvious action. Members land here, and an
+ * admin reaches it from Get support in the menu, as the staff view.
  *
- * It replaces the Help home, which offered seven choices before help arrived.
- * What is left is a headline that says whether IT already knows about a
- * problem, one text box that sends straight to IT, and what became of the
- * person's own requests. Nothing here has a value without a source: Talvext
- * does not watch this person's computer yet, so the page never says it is
- * working; it says at most that nothing is known to be down.
+ * What is on it: a line that says whether IT already knows about a problem,
+ * one text box that sends straight to IT, and what became of the person's
+ * own requests. Nothing here has a value without a source: Talvext does not
+ * watch this person's computer yet, so the page never says it is working; it
+ * says at most that nothing is known to be down.
  *
  * Behavior carried over from the Help home (Task 5 addendum, F13 PR 3):
  *   - The assistant door appears only when asking is open (a provider key, or
@@ -80,8 +80,9 @@ export default async function StaffHomePage({
 
   const { items, more } = buildLately({ tickets, userId: viewer.userId })
 
+  // The person's full list is the link beside the table's title, named as
+  // their own menu names it, so it is not repeated among the doors.
   const doors = [
-    { href: '/dashboard/tickets', label: 'My requests' },
     ...(readable > 0
       ? [{ href: '/dashboard/help/articles', label: 'Documents' }]
       : []),
@@ -106,8 +107,11 @@ export default async function StaffHomePage({
       })}
       error={asString(sp.error) || null}
       defaultMessage={asString(sp.message)}
+      sendAction={sendToItAction}
       lately={items}
       more={more}
+      own={ownList(viewer.isAdmin)}
+      isAdmin={viewer.isAdmin}
       doors={doors}
       assistantNote={assistantNote}
       nowMs={nowMs}

@@ -13,7 +13,7 @@ import { chromium } from 'playwright'
  * What it proves, end to end through the real screens:
  *   - the member journey: raise a request, resolve it themselves, reopen it
  *     with the required explanation, raise a second one and cancel it, remove
- *     it from their list, and find it again behind Show all
+ *     it from their list, and find it again behind All
  *   - reopening with an empty explanation is refused
  *   - the admin journey: the close dialog with both boxes, resolving the
  *     ticket, with the message reaching the requester
@@ -148,7 +148,7 @@ async function raise(page, title) {
       (await page.locator('textarea[name="explanation"]').count()) === 0,
   )
 
-  // Remove it from the list, then find it behind Show all.
+  // Remove it from the list, then find it behind All.
   await page.getByRole('button', { name: 'Remove from my list' }).click()
   await page.waitForURL('**/dashboard/tickets', { timeout: 15000 })
   await shot(page, 'lifecycle-member-list-default')
@@ -161,11 +161,16 @@ async function raise(page, title) {
     (await page.getByText(KEEP).count()) > 0,
   )
 
-  await page.getByRole('link', { name: 'Show all' }).click()
+  // The choice between the recent requests and all of them is a row of two
+  // filters now, each with its count: "Recent 1", "All 2".
+  await page
+    .getByRole('navigation', { name: 'Filter my requests' })
+    .getByRole('link', { name: /^All\b/ })
+    .click()
   await page.waitForURL('**/dashboard/tickets?show=all', { timeout: 15000 })
   await shot(page, 'lifecycle-member-list-show-all')
   check(
-    'Show all reveals it again, because nothing was deleted',
+    'All reveals it again, because nothing was deleted',
     (await page.getByText(WITHDRAW).count()) > 0,
   )
 

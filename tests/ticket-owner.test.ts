@@ -554,33 +554,43 @@ describe('the copy', () => {
 
 // ---------------------------------------------------------------------------
 // The queue on a narrow screen. Five fixed columns once squeezed the ticket
-// title to zero width on a phone: a list of statuses with nothing named.
+// title to zero width on a phone: a list of statuses with nothing named. The
+// queue is a real table now (TicketsScreen in tickets/ui.tsx), and the rule
+// is the same one: the narrow table gives up From and Since, never the
+// status, the title or who has it. tests/tickets-screen.test.tsx holds the
+// same rule against the rendered screen.
 
 describe('the queue on a narrow screen', () => {
-  const page = readFileSync(
-    join(process.cwd(), 'src/app/dashboard/tickets/page.tsx'),
+  const ui = readFileSync(
+    join(process.cwd(), 'src/app/dashboard/tickets/ui.tsx'),
     'utf8',
   )
-  const row = /const ROW =\s*'([^']+)'/.exec(page)?.[1] ?? ''
+  const queue = ui.slice(
+    ui.indexOf('export function TicketsScreen'),
+    ui.indexOf('// ----- One person'),
+  )
 
   it('keeps the five column table for wide screens only', () => {
-    expect(row).toContain(
-      'xl:grid-cols-[minmax(0,1fr)_150px_140px_200px_118px]',
-    )
-    // Unprefixed, the row is two columns: one that flexes and one that fits.
-    expect(row).toContain(' grid-cols-[minmax(0,1fr)_auto] ')
+    expect(queue).toMatch(/className=\{`\$\{TH\} max-lg:hidden`\}>\s*From\s*<\/th>/)
+    expect(queue).toMatch(/className=\{`\$\{TH\} max-sm:hidden`\}>\s*Since\s*<\/th>/)
   })
 
-  it('gives the ticket the full first line when stacked', () => {
-    expect(page).toContain('min-w-0 max-xl:col-span-2')
+  it('gives the ticket room on its line, and scrolls the table inside its panel', () => {
+    expect(queue).toContain('max-sm:min-w-24')
+    expect(queue).toContain('<TablePanel>')
   })
 
-  it('still says who asked when the Requested by column is gone', () => {
-    expect(page).toMatch(/xl:hidden">\s*From \{t\.requesterName\}/)
+  it('still says who asked when the From column is gone', () => {
+    expect(queue).toMatch(/lg:hidden`\}>\s*From \{row\.from\}/)
   })
 
-  it('hides the header and the two extra columns, never who has it or the status', () => {
-    expect(page.match(/\$\{WIDE_ONLY\}/g)).toHaveLength(3)
-    expect(page).toContain("const WIDE_ONLY = 'max-xl:hidden'")
+  it('hides the two extra columns, never who has it or the status', () => {
+    expect(queue).toMatch(/className=\{TH\}>\s*Status\s*<\/th>/)
+    expect(queue).toMatch(/className=\{TH\}>\s*Who has it\s*<\/th>/)
+    // A header and its cell for From, and the note that gives way to the
+    // From line on a narrow screen.
+    expect(queue.match(/max-lg:hidden/g)).toHaveLength(3)
+    // A header and its cell for Since.
+    expect(queue.match(/max-sm:hidden/g)).toHaveLength(2)
   })
 })
