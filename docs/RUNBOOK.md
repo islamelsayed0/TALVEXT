@@ -403,7 +403,69 @@ The live site is set up with Stripe test keys. The code accepts a live key if on
 
 **Going live is a decision a person makes.** No code path, scheduled job or migration does it. The conditions are recorded in the decision log entry of 7 August 2026. The seed script refuses a live key unless it is run with `--live`, and refuses `--live` unless the key is live. The landing page does not link to `/pricing` until then, and `tests/pricing-page.test.ts` holds that.
 
-**Waiving a plan for one organization.** There is no switch for this. The only writers of `org_billing` are the Stripe webhook and the terms acceptance. A waiver would need either a new operator path with its own audit entry, or a subscription created in Stripe at no charge so the webhook writes the plan. Neither has been built or tried.
+### Waiving a plan for one organization
+
+A school, a charity or another nonprofit can be given a paid plan with the price waived. The request arrives as an issue on the repository, and a person approves it. Nothing in the app approves one.
+
+A waiver is one row in `org_plan_grants`, called a plan grant. No signed in user can write that table, so no screen can do this. The only way is `npm run grant-plan`, which uses the service role key. The Stripe webhook never touches that table, so nothing Stripe sends can remove a grant. The reasons are in the decision log entry of 27 December 2026.
+
+**What the script needs.** Two variables, `NEXT_PUBLIC_SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY`, for the database you mean to change. It reads `.env.local` when that file exists. It never prints the key. Its first line of output names the database host, and says `NOT local: this is a real database` when it is one. Read that line every time.
+
+**To grant.**
+
+1. Find the organization. Use its status page slug, its Clerk id (it starts with `org_`), or its database id. A name is not accepted, because two organizations can share one.
+2. Run the command with no `--confirm`. This is the rehearsal. It looks the organization up, prints what it would do, changes nothing and exits with code 2.
+
+   ```sh
+   npm run grant-plan -- grant --org riverside-school --plan pro --reason "Public school, approved by hand" --until 2027-06-30
+   ```
+
+3. Check four lines of the output: the database, the organization, the plan with its end date, and the managed AI line.
+4. Run the same command again with `--confirm` added. It ends with `Done. Grant ... is written and in force.`
+
+| Option | Meaning |
+|---|---|
+| `--plan` | `basic`, `pro` or `business` |
+| `--reason` | Required. The organization's members can read it, so write it for them |
+| `--until` | Optional end date as `YYYY-MM-DD`. The grant runs through the end of that day in UTC. Leave it out for no end date |
+| `--managed-ai` | Optional. See the cost note below. Off unless given |
+| `--by` | Optional name recorded as the person who granted. Default `Talvext operator` |
+| `--confirm` | Without it nothing is written |
+
+**What to check after a grant.**
+
+| Check | Expected |
+|---|---|
+| `npm run grant-plan -- list --org riverside-school` | The new grant, marked `[in force]` |
+| The organization's Settings, Audit | A row reading "Plan waived by Talvext", with the plan and the end date, by System |
+| The organization's Settings, Billing | The plan, the status "Waived", "Waived by Talvext" with the end date, a price of $0, and no card asking them to upgrade |
+| Their limits | A system past the free limit of two can be added |
+
+You cannot open another organization's screens. Ask the admin who made the request to confirm the two screens, or trust the `list` output, which reads the same rows.
+
+**To revoke.**
+
+```sh
+npm run grant-plan -- revoke --org riverside-school --reason "Asked to stop"
+```
+
+Rehearse first, then add `--confirm`. The grant stops counting at once. The organization moves to whatever plan it pays for, or to the Free tier. Nothing is deleted: systems past the free limit stay and keep being checked, and the limit only stops new ones. Their audit log gains "Plan waiver ended by Talvext". The row stays in the table with who revoked it and why.
+
+**To change a grant.** A grant cannot be edited. Revoke it, then grant again. That is two commands and two entries in the organization's audit log, which is the point.
+
+**When a grant reaches its end date.** It stops counting by itself, with no job and no entry in the audit log. The row stays open until the next grant for that organization, which closes it first, or until you revoke it. `npm run grant-plan -- list` shows every open grant and marks these `[ENDED, still open]`.
+
+**What a waived organization gets.** The plan's limits: organizations, systems, the daily digest, and cloud costs on Business. It does not get managed AI answers. Its assistant runs on its own provider key, and that provider bills it. A waived organization that also pays keeps whichever is better, limit by limit, and can cancel its subscription without losing the waived plan.
+
+**The cost note for `--managed-ai`.** With this flag the grant also carries the plan's managed AI answers, 300 a month on Pro and Business, made on the platform key in section 8. Talvext pays the provider for every one. Give it only when you mean to carry that cost, and remember the provider spend limit in section 8 is shared by every organization. The Basic plan includes no managed answers, so the flag does nothing there.
+
+| If | Then |
+|---|---|
+| The script says the organization already has a grant in force | Revoke it first, then grant again |
+| The script says no organization matches | Check the slug or the id. Nothing was changed |
+| The script exits with code 2 | It was a rehearsal. Add `--confirm` |
+| A grant was given to the wrong organization | Revoke it with a reason that says so. Both rows stay, and both are in that organization's audit log |
+| The organization is deleted | Nothing to do. Its grants are deleted with it, and a subscription it still pays for is canceled the same way as for any other organization |
 
 ---
 

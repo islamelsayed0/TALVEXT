@@ -116,6 +116,7 @@ const h = vi.hoisted(() => ({
     listAzureConnectionsForCollection: vi.fn(),
     listAwsConnectionsForCollection: vi.fn(),
     readBillingByOrg: vi.fn(),
+    readPlanGrantsByOrg: vi.fn(),
     readAlertRouting: vi.fn(),
     upsertAzureDailyCosts: vi.fn(),
     stampAzureConnection: vi.fn(),
@@ -148,6 +149,10 @@ let db: {
   azure: AzureRow[]
   aws: AwsRow[]
   paidOrgs: string[]
+  /** Organizations the operator gave a plan with the price waived
+   * (migration 033), by the plan given. None of them has a billing row
+   * unless it is also in paidOrgs. */
+  grantedOrgs: Record<string, 'basic' | 'pro' | 'business'>
   azureCostWrites: Array<{ org_id: string; subscription_id: string; day: string; total_cost: number }>
   awsCostWrites: Array<{ org_id: string; account_id: string; day: string; total_cost: number }>
   azureStamps: Array<{ id: string; columns: Record<string, unknown> }>
@@ -194,6 +199,7 @@ beforeEach(() => {
     azure: [],
     aws: [],
     paidOrgs: [ORG_A, ORG_B, ORG_C, ORG_D],
+    grantedOrgs: {},
     azureCostWrites: [],
     awsCostWrites: [],
     azureStamps: [],
@@ -220,6 +226,29 @@ beforeEach(() => {
     async (_db: unknown, orgIds: string[]) =>
       new Map(
         orgIds.filter((id) => db.paidOrgs.includes(id)).map((id) => [id, business(id)]),
+      ),
+  )
+  h.layer.readPlanGrantsByOrg.mockImplementation(
+    async (_db: unknown, orgIds: string[]) =>
+      new Map(
+        orgIds
+          .filter((id) => id in db.grantedOrgs)
+          .map((id) => [
+            id,
+            {
+              id: `grant-${id}`,
+              org_id: id,
+              plan: db.grantedOrgs[id],
+              reason: 'A school, approved by hand',
+              granted_by: 'Talvext operator',
+              include_managed_ai: false,
+              granted_at: YESTERDAY,
+              ends_at: null,
+              revoked_at: null,
+              revoked_by: null,
+              revoke_reason: null,
+            },
+          ]),
       ),
   )
   // Nowhere to send an alert, for every org: the alert step is skipped and
@@ -593,6 +622,35 @@ describe('what a run leaves alone', () => {
     expect(h.mintFederationAssertion).not.toHaveBeenCalled()
     expect(db.azureStamps.some((s) => s.id === `azure-row-${SUB_A}`)).toBe(false)
     expect(db.awsStamps).toEqual([])
+  })
+
+  it('a waived Business plan is collected like a paid one, with no billing row at all', async () => {
+    // Migration 033: the plan a grant gives is the plan. An organization the
+    // operator waived has never touched Stripe, so it has no billing row,
+    // and the gate must still open for it.
+    db.azure = [azureRow(ORG_A, SUB_A, null), azureRow(ORG_B, SUB_B, null)]
+    db.paidOrgs = []
+    db.grantedOrgs = { [ORG_A]: 'business', [ORG_B]: 'pro' }
+
+    const { body } = await run()
+
+    // Business carries cloud costs. A waived Pro does not, exactly as a paid
+    // Pro does not, so it reaches no cloud.
+    expect(body.azure).toMatchObject({ due: 1, pulled: 1 })
+    expect(costRequests(SUB_A)).toBeGreaterThan(0)
+    expect(costRequests(SUB_B)).toBe(0)
+  })
+
+  it('pulls nothing when the grants cannot be read, the same as the plans', async () => {
+    db.azure = [azureRow(ORG_A, SUB_A, YESTERDAY)]
+    h.layer.readPlanGrantsByOrg.mockRejectedValue(new Error('database said no'))
+
+    const { body } = await run()
+
+    expect(fetchMock).not.toHaveBeenCalled()
+    expect(h.acquireConnectionToken).not.toHaveBeenCalled()
+    expect(body.failures).toBe(1)
+    expect(db.heartbeats).toHaveLength(1)
   })
 
   it('a connection removed mid run is neither counted as failed nor stamped', async () => {

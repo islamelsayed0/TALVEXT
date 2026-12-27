@@ -10,6 +10,7 @@
     "test": "vitest run",
     "screenshots": "node scripts/capture-screenshots.mjs",
     "stripe:seed": "node --env-file-if-exists=.env.local --import tsx scripts/stripe-seed.ts",
+    "grant-plan": "node --env-file-if-exists=.env.local --import tsx scripts/grant-plan.ts",
     "screenshots:login": "node scripts/capture-screenshots.mjs login",
     "prepare": "git config core.hooksPath .githooks",
     "db:start": "supabase start",

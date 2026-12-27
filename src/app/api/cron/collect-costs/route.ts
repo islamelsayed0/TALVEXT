@@ -12,6 +12,7 @@ import {
   readAwsCostRows,
   readAzureCostRows,
   readBillingByOrg,
+  readPlanGrantsByOrg,
   replaceAzureRecommendations,
   stampAwsConnection,
   stampAzureConnection,
@@ -324,8 +325,15 @@ async function runCollection(request: Request) {
   const dueOrgIds = [...new Set([...azureDue, ...awsDue].map((row) => row.org_id))]
   let entitledOrg: (orgId: string) => boolean = () => false
   try {
-    const billingByOrg = await readBillingByOrg(db, dueOrgIds)
-    entitledOrg = (orgId) => resolveEntitlements(billingByOrg.get(orgId)).cloudCosts
+    // The paid plan and a plan the operator granted are both read, and the
+    // resolver returns the better of the two (migration 033).
+    const [billingByOrg, grantsByOrg] = await Promise.all([
+      readBillingByOrg(db, dueOrgIds),
+      readPlanGrantsByOrg(db, dueOrgIds),
+    ])
+    const now = new Date(ctx.nowMs)
+    entitledOrg = (orgId) =>
+      resolveEntitlements(billingByOrg.get(orgId), grantsByOrg.get(orgId), now).cloudCosts
   } catch (err) {
     logError('cron.costs.entitlements_failed', 'failed', { error: dbMessage(err) })
     stepFailures.push('reading plans')

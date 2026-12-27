@@ -4,7 +4,8 @@ import type { AzureRecommendation } from '@/lib/azure/advisor'
 import type { NotifyChannelSettings } from '@/lib/notifications/dispatch'
 
 import type { createAdminClient } from './admin'
-import type { OrgBilling, Tables, TablesInsert } from './types'
+import { readOpenGrantsByOrg } from './plan-grants'
+import type { OrgBilling, OrgPlanGrant, Tables, TablesInsert } from './types'
 import { DEFAULT_TIMEZONE } from './usage'
 
 /**
@@ -160,6 +161,19 @@ export async function readBillingByOrg(db: Db, orgIds: string[]): Promise<Map<st
   const { data, error } = await db.from('org_billing').select('*').in('org_id', orgIds)
   if (error) throw new Error(error.message)
   return new Map((data ?? []).map((row) => [row.org_id, row]))
+}
+
+/**
+ * The open plan grants for a set of organizations, keyed by org (migration
+ * 033). Read beside the billing rows and handed to resolveEntitlements with
+ * them: a granted Business plan carries cloud costs exactly as a paid one
+ * does, and an organization with a grant may have no billing row at all.
+ */
+export async function readPlanGrantsByOrg(
+  db: Db,
+  orgIds: string[],
+): Promise<Map<string, OrgPlanGrant>> {
+  return readOpenGrantsByOrg(db, orgIds)
 }
 
 /**

@@ -6,7 +6,7 @@ Talvext is a multi tenant web app that runs a small office's IT in one place: it
 
 ## What I built
 
-1. **Tenant isolation enforced by the database.** Row level security is on for all 26 tables. The isolation suite has 26 test files, and 25 of them run against a real Postgres to prove one organization cannot read another. The other checks that the scheduled routes refuse a request with no secret, and needs no database. See `tests/isolation/`.
+1. **Tenant isolation enforced by the database.** Row level security is on for all 27 tables. The isolation suite has 27 test files, and 26 of them run against a real Postgres to prove one organization cannot read another. The other checks that the scheduled routes refuse a request with no secret, and needs no database. See `tests/isolation/`.
 2. **A CI pipeline with five jobs on every pull request.** Type check, lint, tests and a production build. A secret scan. A dependency audit. A check that every merged migration is applied to the live database. Terraform checks, which run once for each module, so six runs in all. See `.github/workflows/ci.yml`.
 3. **Terraform checked in CI with no cloud credential.** Two modules, one for Azure and one for AWS, with 15 Terraform tests that run against mocked providers. They are validated and tested, and not yet applied to a live account. See `infra/`.
 4. **Cloud connections that store no secret.** AWS, and Azure on the recommended path, trust a short lived token through workload identity federation, and each organization gets its own audience so one customer cannot reach another's account. Azure also accepts a client secret, stored encrypted, for a tenant that cannot use federation. See `src/lib/azure/federation.ts`.
@@ -19,11 +19,11 @@ Talvext is a multi tenant web app that runs a small office's IT in one place: it
 
 | What | Count |
 |---|---|
-| Database tables, all with row level security | 26 |
-| Database migrations | 34 |
-| Test files | 129 |
+| Database tables, all with row level security | 27 |
+| Database migrations | 35 |
+| Test files | 132 |
 | Tests | More than 2,300 |
-| Tests in the tenant isolation suite | More than 650, in 26 files, 25 of which use the database |
+| Tests in the tenant isolation suite | More than 700, in 27 files, 26 of which use the database |
 | CI jobs on every pull request | 5 definitions, 6 runs |
 | Terraform modules, and their tests | 2 and 15 |
 | Browser test specs | 14 |

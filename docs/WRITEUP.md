@@ -31,7 +31,7 @@ Two notes before reading.
 
 **How it works.**
 
-1. Row level security is a Postgres feature. When it is on for a table, the database tests every row against a rule, called a policy, before it returns or changes that row. Every one of the 26 tables turns it on in the migration that creates the table.
+1. Row level security is a Postgres feature. When it is on for a table, the database tests every row against a rule, called a policy, before it returns or changes that row. Every one of the 27 tables turns it on in the migration that creates the table.
 2. A signed in request carries the person's Clerk session token to the database. A token is a signed note that says who the person is and which organization is active. Each fact inside it is called a claim.
 3. The function `clerk_active_org_id()` in migration 001 reads the organization claim. Clerk writes that claim in two shapes, so the function reads both.
 4. Each policy compares a row's `org_id` with that claim. The shape is the same on every tenant table:
@@ -51,7 +51,7 @@ Two notes before reading.
 
 | Command | What it proves |
 |---|---|
-| `npm run db:start` then `npx vitest run tests/isolation` | 26 test files. 25 run against a real Postgres built from the migrations, and `cron-route-auth.test.ts` needs no database. Tokens are made in both claim shapes |
+| `npm run db:start` then `npx vitest run tests/isolation` | 27 test files. 26 run against a real Postgres built from the migrations, and `cron-route-auth.test.ts` needs no database. Tokens are made in both claim shapes |
 | Open `tests/isolation/tenant-isolation.test.ts` | Two organizations, real rows written first, then each tries to read the other's |
 | Open `tests/isolation/org-table-grants.test.ts` | An admin who tries to change a role is refused with error `42501` and the row is unchanged |
 
@@ -330,10 +330,11 @@ On 27 December 2026 all six runs passed on `main` ([run](https://github.com/isla
 4. Stripe reports the result by webhook to `/api/webhooks/stripe`. The route checks the signature, and refuses everything when its secret is not configured.
 5. `src/lib/db/stripe-sync.ts` writes the plan and its limits to `org_billing` with the service role. Each event id is recorded in `stripe_webhook_events`, so a repeat delivery changes nothing.
 6. A limit in the app asks `getEntitlements` or `resolveEntitlements`, which turn the billing row into plain answers such as how many systems are allowed.
-7. A managed AI answer is one made on Talvext's own provider key, for a plan that includes them. The count is the number of `chat_messages` rows marked `platform` this month. At the limit, the assistant points to the request form. Nothing is charged and nothing upgrades by itself. Answers made on the organization's own key are never counted.
-8. Settings, Usage shows messages, tokens, checks and seats from `src/lib/db/usage.ts`. It only displays. Nothing is billed from it.
+7. A nonprofit can be given a plan with the price waived. That is a row in `org_plan_grants`, written only by an operator running `npm run grant-plan`. The same resolver reads it and answers with the better of the two, limit by limit: what the organization pays for, and what it was granted. The Stripe webhook never reads or writes that table, so a canceled subscription cannot take a granted plan away. Each grant and each revocation is written to the organization's audit log by a trigger.
+8. A managed AI answer is one made on Talvext's own provider key, for a plan that includes them. A waived plan does not include them unless the grant says so. The count is the number of `chat_messages` rows marked `platform` this month. At the limit, the assistant points to the request form. Nothing is charged and nothing upgrades by itself. Answers made on the organization's own key are never counted.
+9. Settings, Usage shows messages, tokens, checks and seats from `src/lib/db/usage.ts`. It only displays. Nothing is billed from it.
 
-**Why this way, and what it cost.** The page a browser lands on after checkout is not trusted, because anyone can type that address. Only the signed webhook changes a plan. Limits are copied onto the billing row at write time, so a check reads one row and still works when Stripe is unreachable. A late payment keeps its limits while Stripe retries the card, and drops to free only when Stripe gives up. Alerts are on every plan.
+**Why this way, and what it cost.** The page a browser lands on after checkout is not trusted, because anyone can type that address. Only the signed webhook changes a plan. Limits are copied onto the billing row at write time, so a check reads one row and still works when Stripe is unreachable. A late payment keeps its limits while Stripe retries the card, and drops to free only when Stripe gives up. Alerts are on every plan. A waiver lives in its own table because the webhook rewrites the plan and its limits on every event, so a waiver stored on the billing row would last until the next event. It is granted by a script and not a screen because a screen would need a role above every tenant, and this app has none.
 
 **Check it yourself.**
 
@@ -342,8 +343,10 @@ On 27 December 2026 all six runs passed on `main` ([run](https://github.com/isla
 | `npx vitest run tests/billing-entitlements.test.ts` | The table above, number for number |
 | `npx vitest run tests/stripe-sync.test.ts tests/stripe-webhook-route.test.ts tests/stripe-mode.test.ts` | Events map to the right plan, and bad signatures are refused |
 | `npx vitest run tests/isolation/billing-isolation.test.ts tests/isolation/managed-ai-isolation.test.ts` | Only an organization's own admins read its billing row, and nobody signed in can write it |
+| `npx vitest run tests/isolation/plan-grant-isolation.test.ts` | No signed in user can write a plan grant, one organization cannot read another's, and a grant outlives a canceled subscription |
+| `npx vitest run tests/grant-plan-script.test.ts` | The operator script refuses bad arguments and writes nothing without `--confirm` |
 
-**Not done.** The live site is set up with Stripe test keys. The code would accept live keys, so test mode is a setting and not something the repository enforces. Going live is a manual switch behind recorded conditions, and the landing page does not link to the pricing page until then. There is no way in the app to give one organization a plan at no charge. Two things write `org_billing`: the Stripe webhook writes the plan and its limits, and checkout writes the latest acceptance of the terms, one per organization.
+**Not done.** The live site is set up with Stripe test keys. The code would accept live keys, so test mode is a setting and not something the repository enforces. Going live is a manual switch behind recorded conditions, and the landing page does not link to the pricing page until then. A waived plan is granted from a terminal and not from a screen, and none has been granted on the live site. A grant that reaches its end date stops counting but writes no audit entry of its own. Two things write `org_billing`: the Stripe webhook writes the plan and its limits, and checkout writes the latest acceptance of the terms, one per organization.
 
 ---
 
@@ -409,7 +412,7 @@ Each of these is recorded in [DECISIONS.md](DECISIONS.md) or [DEPLOY_LOG.md](DEP
 |---|---|
 | Cloud costs | One call to the Azure cost API against a real subscription, in September 2026. No run of the federated connection, the daily job or anything on AWS against a real cloud |
 | Signed in screens | Rebuilt and tested as static renders. Not yet checked in a signed in session with real data. Settings, the assistant chat and the add and edit forms still have the older look |
-| Billing | Stripe test keys only. No way to waive a plan for one organization |
+| Billing | Stripe test keys only. A waived plan is granted by an operator script, not from a screen, and none has been granted on the live site |
 | Sign in | Clerk development instance on the live site |
 | Database | One Supabase project backs development, preview and production. No point in time recovery on the free plan |
 | Backups | A manual dump. The restore was run once, on 30 July 2026, and the isolation suite passed against the restored data |

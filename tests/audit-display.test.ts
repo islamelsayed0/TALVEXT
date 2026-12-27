@@ -30,6 +30,48 @@ describe('auditActionLabel', () => {
 })
 
 describe('auditDetailSummary', () => {
+  it('describes a waived plan by plan and term, and says when managed AI came with it', () => {
+    // Migration 033. The actor on these rows is empty, so the label itself
+    // names who did it.
+    expect(auditActionLabel('plan_waived')).toBe('Plan waived by Talvext')
+    expect(auditActionLabel('plan_waiver_revoked')).toBe('Plan waiver ended by Talvext')
+
+    expect(
+      auditDetailSummary({
+        action: 'plan_waived',
+        detail: { grant_id: 'g1', plan: 'pro', ends_at: null, managed_ai: false },
+      }),
+    ).toBe('Pro plan, no end date')
+    expect(
+      auditDetailSummary({
+        action: 'plan_waived',
+        detail: {
+          grant_id: 'g1',
+          plan: 'business',
+          ends_at: '2027-06-30T23:59:59.999+00:00',
+          managed_ai: true,
+        },
+      }),
+    ).toBe('Business plan, until June 30, 2027, managed AI answers included')
+    expect(
+      auditDetailSummary({ action: 'plan_waiver_revoked', detail: { grant_id: 'g1', plan: 'pro' } }),
+    ).toBe('Pro plan')
+  })
+
+  it('a waiver row with a plan it does not know says nothing rather than guess', () => {
+    for (const detail of [{}, { plan: 'enterprise' }, { plan: 7 }, null, []]) {
+      expect(auditDetailSummary({ action: 'plan_waived', detail })).toBe('')
+      expect(auditDetailSummary({ action: 'plan_waiver_revoked', detail })).toBe('')
+    }
+    // Only an exact true counts as managed AI included.
+    expect(
+      auditDetailSummary({
+        action: 'plan_waived',
+        detail: { plan: 'pro', ends_at: null, managed_ai: 'yes' },
+      }),
+    ).toBe('Pro plan, no end date')
+  })
+
   it('describes a role change as a transition', () => {
     expect(
       auditDetailSummary({

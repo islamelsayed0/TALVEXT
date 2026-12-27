@@ -1,6 +1,7 @@
 import 'server-only'
 
 import { createAdminClient } from '@/lib/db/admin'
+import { readOpenGrantsByOrg } from '@/lib/db/plan-grants'
 import { resolveEntitlements } from './entitlements'
 
 /**
@@ -54,18 +55,24 @@ export async function checkOrgAccess(
   // whatever the plan. The deeper reads run only for multi org users.
   if (!memberships || memberships.length <= 1) return { allowed: true }
 
-  const { data: billingRows, error: billingErr } = await db
-    .from('org_billing')
-    .select('*')
-    .in(
-      'org_id',
-      memberships.map((m) => m.org_id),
-    )
-  if (billingErr) throw billingErr
+  const orgIds = memberships.map((m) => m.org_id)
+  const [billingResult, grantsByOrg] = await Promise.all([
+    db.from('org_billing').select('*').in('org_id', orgIds),
+    // A granted Business plan raises the allowance exactly as a paid one
+    // does, so the open grants are read beside the billing rows and the
+    // resolver decides (migration 033).
+    readOpenGrantsByOrg(db, orgIds),
+  ])
+  if (billingResult.error) throw billingResult.error
+  const billingByOrg = new Map((billingResult.data ?? []).map((row) => [row.org_id, row]))
 
+  // Every org is asked, not only those with a billing row: a waived org may
+  // never have touched Stripe.
   const allowance = Math.max(
     1,
-    ...(billingRows ?? []).map((row) => resolveEntitlements(row).orgLimit),
+    ...orgIds.map(
+      (orgId) => resolveEntitlements(billingByOrg.get(orgId), grantsByOrg.get(orgId)).orgLimit,
+    ),
   )
 
   const position =

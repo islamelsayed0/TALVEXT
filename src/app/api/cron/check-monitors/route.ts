@@ -3,6 +3,7 @@ import { NextResponse } from 'next/server'
 import { resolveEntitlements } from '@/lib/billing/entitlements'
 import { createAdminClient } from '@/lib/db/admin'
 import { isLowStock } from '@/lib/db/inventory'
+import { readOpenGrantsByOrg } from '@/lib/db/plan-grants'
 import { interleaveTrail } from '@/lib/db/tickets'
 import { DEFAULT_TIMEZONE, zonedMinuteLabel } from '@/lib/db/usage'
 import { errorName, logError, logInfo } from '@/lib/log'
@@ -677,8 +678,31 @@ async function runDailyDigests(
     return counts
   }
   const billingByOrg = new Map((billingRows ?? []).map((b) => [b.org_id, b]))
+  // A plan the operator granted with the price waived carries the digest
+  // exactly as a paid one does (migration 033), so the open grants are read
+  // beside the billing rows and the resolver decides. A failed read stops
+  // the digest for this run the way a failed billing read does: nothing is
+  // stamped, so what was owed is still owed on the next sweep.
+  let grantsByOrg: Awaited<ReturnType<typeof readOpenGrantsByOrg>>
+  try {
+    grantsByOrg = await readOpenGrantsByOrg(
+      db,
+      enabled.map((entry) => entry.row.org_id),
+    )
+  } catch (err) {
+    logError('cron.digest.entitlements_failed', 'failed', {
+      error: err instanceof Error ? err.message : errorName(err),
+    })
+    return counts
+  }
+  const now = new Date(nowMs)
   const entitled = enabled.filter(
-    (entry) => resolveEntitlements(billingByOrg.get(entry.row.org_id)).dailyDigest,
+    (entry) =>
+      resolveEntitlements(
+        billingByOrg.get(entry.row.org_id),
+        grantsByOrg.get(entry.row.org_id),
+        now,
+      ).dailyDigest,
   )
   if (entitled.length === 0) return counts
 
