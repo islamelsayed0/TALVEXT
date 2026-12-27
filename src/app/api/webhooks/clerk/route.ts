@@ -1,6 +1,7 @@
 import { verifyWebhook } from '@clerk/nextjs/webhooks'
 import { NextResponse, type NextRequest } from 'next/server'
 
+import { ORG_DELETION_BILLING } from '@/lib/billing/org-deletion'
 import { applyClerkEvent } from '@/lib/db/clerk-sync'
 import { logError, logInfo } from '@/lib/log'
 
@@ -16,6 +17,11 @@ import { logError, logInfo } from '@/lib/log'
  * caused), 500 for sync failures (Clerk retries with backoff, and the sync
  * is idempotent so retries are safe). Payload contents are never logged;
  * event type and org id only (CLAUDE.md: no tenant data in logs).
+ *
+ * One event reaches past the database: organization.deleted cancels the
+ * organization's Stripe subscription before its rows go, through
+ * src/lib/billing/org-deletion.ts, so a deleted organization is not left
+ * paying for a plan it can no longer reach.
  */
 export async function POST(request: NextRequest) {
   let evt
@@ -26,7 +32,7 @@ export async function POST(request: NextRequest) {
   }
 
   try {
-    const result = await applyClerkEvent(evt)
+    const result = await applyClerkEvent(evt, ORG_DELETION_BILLING)
     logInfo('clerk.webhook.applied', 'ok', { event_type: evt.type, action: result.action })
     return NextResponse.json({ ok: true })
   } catch (err) {

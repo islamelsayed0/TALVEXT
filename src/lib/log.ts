@@ -45,6 +45,11 @@ export type LogEvent =
   // The Clerk webhook that syncs organizations and memberships.
   | 'clerk.webhook.applied'
   | 'clerk.webhook.failed'
+  // An organization was deleted and its Stripe subscription could not be
+  // canceled. Reported to the operator channel with the subscription id,
+  // because the row that held it is deleted in the same request and a person
+  // has to finish the cancel by hand. The error's name, never its text.
+  | 'clerk.org_deleted.cancel_failed'
   // The Stripe webhook that syncs subscription state into org_billing (F13).
   | 'stripe.webhook.applied'
   | 'stripe.webhook.failed'
