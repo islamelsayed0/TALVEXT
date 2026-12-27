@@ -38,8 +38,38 @@ import { SYSTEM_PROMPT } from './system-prompt'
 
 const MESSAGE_MAX = 8000
 /** How many prior turns to send the provider. Support chats are short; this
- * caps token cost and latency on a long conversation. */
-const HISTORY_LIMIT = 40
+ * caps token cost and latency on a long conversation. Exported because the
+ * privacy policy states this number, and tests/legal-pages.test.ts fails when
+ * the two differ. */
+export const HISTORY_LIMIT = 40
+
+/**
+ * The newest HISTORY_LIMIT turns of a conversation, oldest first, read under
+ * the caller's own row level security.
+ *
+ * Asked for newest first with a limit, then turned around. Reading oldest
+ * first and trimming afterward looks the same on a short conversation and is
+ * wrong on a long one: the API returns at most 1,000 rows to a plain read,
+ * so past that the trim would keep an old window and the provider would be
+ * sent turns from the middle of the conversation instead of its end.
+ * Exported for tests.
+ */
+export async function recentHistory(
+  client: Pick<Awaited<ReturnType<typeof createOrgScopedClient>>['client'], 'from'>,
+  conversationId: string,
+): Promise<ChatTurn[]> {
+  const { data, error } = await client
+    .from('chat_messages')
+    .select('role, content')
+    .eq('conversation_id', conversationId)
+    .order('created_at', { ascending: false })
+    .limit(HISTORY_LIMIT)
+  if (error) throw error
+  return (data ?? []).reverse().map((m) => ({
+    role: m.role as 'user' | 'assistant',
+    content: m.content,
+  }))
+}
 
 export class ChatInputError extends Error {
   constructor(message: string) {
@@ -271,22 +301,10 @@ export async function sendChatMessage(input: {
     existingConversationId = convo.id
     reopen = convo.status === 'resolved'
 
-    const { data: past, error: mErr } = await client
-      .from('chat_messages')
-      .select('role, content')
-      .eq('conversation_id', existingConversationId)
-      .order('created_at', { ascending: true })
-    if (mErr) throw mErr
-    history = (past ?? []).map((m) => ({
-      role: m.role as 'user' | 'assistant',
-      content: m.content,
-    }))
+    history = await recentHistory(client, existingConversationId)
   }
 
-  const turns: ChatTurn[] = [
-    ...history.slice(-HISTORY_LIMIT),
-    { role: 'user', content: message },
-  ]
+  const turns: ChatTurn[] = [...history, { role: 'user', content: message }]
 
   // Knowledge base grounding (the F14 follow up). Retrieval runs on
   // `client`, the org scoped client built above from THIS request's session,
