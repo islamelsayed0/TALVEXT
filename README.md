@@ -16,7 +16,7 @@ These are the real screens rendered with sample data for a made up office. They 
 
 | What | The numbers | Where to look |
 |---|---|---|
-| Tenant isolation enforced by the database | Row level security on all 26 tables. 26 test files and more than 650 tests. 25 of the files run against a real Postgres | `supabase/migrations/`, `tests/isolation/` |
+| Tenant isolation enforced by the database | Row level security on all 27 tables. 27 test files and more than 700 tests. 26 of the files run against a real Postgres | `supabase/migrations/`, `tests/isolation/` |
 | A CI pipeline | 5 jobs on every pull request: quality, secret scan, dependency audit, migration check, Terraform. Terraform runs once for each module, so 6 runs | `.github/workflows/ci.yml` |
 | Terraform, checked with no cloud credential | 2 modules a customer applies in their own cloud, with 15 Terraform tests on mocked providers. Validated and tested, not yet applied to a live account | `infra/` |
 | Cloud connections that store no secret | AWS, and Azure on the recommended path, trust a short lived token. Each organization has its own audience. Azure also accepts a client secret, stored encrypted | `src/lib/azure/federation.ts`, `src/lib/aws/sts.ts` |
@@ -25,7 +25,7 @@ These are the real screens rendered with sample data for a made up office. They 
 | Accessibility checked against WCAG 2.2 AA | An axe scan of 11 pages with no rule excluded, run by hand before a release and not yet in CI. Status is a shape and a word, never color alone | `tests/e2e/accessibility.spec.mjs`, `src/components/status-mark.tsx` |
 | Secrets handling | Customer AI keys encrypted with AES 256 GCM. A secret scan in the commit hook and on every pull request | `src/lib/chat/encryption.ts`, `.githooks/pre-commit` |
 
-In total: 34 database migrations, and more than 2,300 tests in 129 files.
+In total: 35 database migrations, and more than 2,300 tests in 132 files.
 
 ## How it fits together
 
@@ -118,7 +118,9 @@ To ask, open an issue on this repository. Say who you are and what you would use
 
 One cost stays yours. The assistant runs on an AI provider key that your organization brings, and that provider bills you for what you use.
 
-This is an offer, not a feature. The app has no switch yet that waives a plan for one organization, so an approved organization is set up by hand. The free plan already covers one organization and two systems with no request needed.
+How it works: an approved organization gets a plan grant, a row in a table that only the operator can write, with `npm run grant-plan`. The app gives the organization the better of that grant and whatever it pays for, so nothing Stripe sends can remove it, and its admins see "Plan waived by Talvext" in their audit log and on the billing screen. The operator's steps are in [docs/RUNBOOK.md](docs/RUNBOOK.md#waiving-a-plan-for-one-organization).
+
+The free plan already covers one organization and two systems with no request needed.
 
 ## Where to read more
 

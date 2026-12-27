@@ -6,6 +6,130 @@ future work; do not log routine implementation details.
 
 ---
 
+## 2026-12-27 — A nonprofit waiver is a plan grant: its own table, written only by an operator script
+
+**Decided: a waived plan is a row in a new table, `org_plan_grants`, and an
+organization gets the better of what it pays for and what it was granted.**
+The entry of the same day on the terms and privacy pages recorded the waiver
+as an offer with no code behind it. The owner chose to build it. This entry
+replaces that paragraph.
+
+How it works:
+
+- **One place decides.** `resolveEntitlements` in
+  `src/lib/billing/entitlements.ts` already turned the billing row into
+  limits. It now takes the organization's open grant as well and answers with
+  the better of the two, limit by limit. A gate that asks about one
+  organization goes through `getEntitlements`, which now reads the grant too,
+  so the system limit, the managed AI count and the billing screens did not
+  change how they ask. Three places resolve many organizations at once: the
+  organization allowance, the daily digest and cloud cost collection. Each now
+  reads the open grants beside the billing rows and hands both to the same
+  resolver.
+- **The better of the two, never the lower.** A grant below the paid plan
+  changes nothing. A grant above it raises the limits and leaves the
+  subscription alone. A grant that was revoked, or whose end date has passed,
+  gives nothing.
+- **Migration 033.** One table, with row level security on in the same
+  migration, a partial unique index, a guard trigger, an audit trigger, and
+  two new words in the audit vocabulary.
+
+**Why a separate table and not a column on `org_billing`.** The Stripe webhook
+writes the plan and its limits on `org_billing`, and writes them again on
+every event. A waiver stored there would last until the next event, and a
+canceled subscription would erase it. A field the webhook is told to skip would hold
+only as long as nobody forgets the rule. A table the webhook never names
+cannot be erased by it. The isolation suite proves that with real events: the
+billing row goes to canceled and free, and the organization is still on the
+granted plan.
+
+**Why a script and not a screen.** Every signed in person in this app is a
+member of some organization, and no role sits above the organizations. A
+screen for waivers would have needed a new kind of user, a way to become one,
+and a policy that lets that user write across tenants. That is the most
+dangerous thing this codebase could contain, built for something done a few
+times a year. `scripts/grant-plan.ts` runs from the operator's terminal with
+the service role key, which the operator already holds. It prints what it
+will do and writes nothing without `--confirm`. It refuses a grant with no
+reason. It never prints the key, and it names the database it is pointed at
+before anything else.
+
+**What keeps a grant honest.**
+
+- **No user session can write one.** `authenticated` holds select and nothing
+  else, and `anon` holds nothing. An organization cannot grant itself a plan,
+  extend one, or undo a revocation. Members read their own organization's
+  grant, because the plan binds all of them, so the reason is written for them
+  to read.
+- **The service role is held back too.** It holds select, insert and update,
+  and neither delete nor truncate. A trigger makes a grant unchangeable after
+  it is written, except for one revocation, which needs a name and a reason.
+  The database stamps both times. To change a grant the operator revokes it
+  and grants again, and both rows stay.
+- **Two open grants for one organization cannot exist.** A partial unique
+  index on the organization, over rows not yet revoked, refuses the second.
+  "Open" means not revoked. An index cannot depend on the clock, so a grant
+  past its end date still holds the slot until it is closed. The resolver
+  ignores it from the moment it ends, and the script closes it before it
+  writes the next one.
+- **Every grant and every revocation is in the organization's audit log.** A
+  trigger writes it in the same transaction, so there is no way to grant
+  without the entry. Admins read "Plan waived by Talvext" and "Plan waiver
+  ended by Talvext", with the plan and the end date. The operator's reason
+  stays on the grant row. A grant that simply reaches its end date writes no
+  second entry: the first one already carries the date.
+
+**What a waived organization gets, and what it does not.** It gets the plan's
+limits: organizations, systems, the daily digest, and cloud costs on Business.
+It does not get managed AI answers. Those are made on the platform's own
+provider key, and every one costs the operator money. So a waived organization
+runs the assistant on its own provider key, as the README has said since the
+offer was made. A grant can carry the plan's managed answers when the operator
+passes `--managed-ai`. The flag is off unless given, it is printed before the
+write, and it is recorded in the audit entry. An organization that pays for
+managed answers keeps them, with or without a grant.
+
+**Deleting an organization still works, and still cancels what is paid.** The
+grants go with their organization by cascade, which is the one delete the
+guard trigger allows. The step that cancels a subscription before the delete
+reads the subscription from `org_billing` and never asks what plan is in
+force, so a waived organization that also pays is canceled in Stripe like any
+other. The isolation suite runs the real delete against both cases.
+
+**The billing screen says so.** A waived plan shows the status "Waived", the
+words "Waived by Talvext" with the end date or "No end date", a price of $0
+when nothing is paid, and what happens after the end date. The card that asks
+an organization to upgrade is not shown while a waiver gives the plan. An
+organization that pays and is also waived is told it can cancel and keep the
+plan. Everything about paying, canceling and the add on reads the paid plan
+and not the effective one, so a waived organization is never offered a
+cancellation for a subscription it does not have.
+
+**What this cost.**
+
+- A grant is made from a terminal by someone holding the service role key.
+  There is no approval record beyond the reason, the name typed with `--by`,
+  and the issue the request arrived in.
+- The name recorded as the granter is typed by the operator. It is a label,
+  not a signed in identity. The audit entry shows the actor as System.
+- A waived Basic organization that wants to pay for Pro has no button for it
+  while the waiver is in force. It asks, and the operator revokes or raises
+  the grant.
+- The audit vocabulary block in this migration reads the constraint in both
+  spellings Postgres has used for it. The block copied from migration 031
+  could not read what 031 itself left behind, and raised. A later migration
+  that adds an audit word should copy the block from 033.
+
+**Affects.** `supabase/migrations/20261227120000_033_org_plan_grants.sql`,
+`src/lib/billing/entitlements.ts`, `src/lib/billing/waiver-view.ts`,
+`src/lib/db/plan-grants.ts`, `src/lib/db/audit.ts`,
+`src/app/dashboard/settings/billing/`, `scripts/grant-plan.ts`,
+`tests/isolation/plan-grant-isolation.test.ts`,
+`tests/billing-entitlements.test.ts`, `tests/billing-waiver-view.test.ts`,
+`tests/grant-plan-script.test.ts`, `README.md`, `docs/RUNBOOK.md`.
+
+---
+
 ## 2026-12-27 — Alerts go to three channels and no more, and Slack is free on every plan
 
 **Decided: alerts go to email, Discord and Slack. Those are the three, and

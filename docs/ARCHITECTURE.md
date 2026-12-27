@@ -122,6 +122,8 @@ The comment at the top of `src/lib/db/admin.ts` lists every file allowed to use 
 
 Not every caller on that list runs with no person present. Six kinds of step use the service role inside a signed in request: reading plan limits and the managed AI count, saving chat messages, recording acceptance of the terms at checkout, decrypting a stored key or secret for one call, the first check after a system is added, and the first cost pull after a cloud is connected. Each one is a table no user session may write, or a read that has to see past one organization.
 
+One tool outside the app also uses the service role: `scripts/grant-plan.ts`, which the operator runs from a terminal to waive a plan for one organization. It builds its own client, and it is the only writer of `org_plan_grants`.
+
 ## Scheduled work
 
 | Job | Route | Called by | How often | Heartbeat row |
@@ -246,7 +248,7 @@ The public status page, the pricing page and the legal pages need no sign in.
 
 ## The tables
 
-All 26 tables have row level security turned on in the migration that creates them.
+All 27 tables have row level security turned on in the migration that creates them.
 
 | Area | Tables |
 |---|---|
@@ -257,7 +259,7 @@ All 26 tables have row level security turned on in the migration that creates th
 | Inventory | `inventory_items` |
 | Record of actions | `audit_log` |
 | Cloud costs | `azure_connections`, `azure_daily_costs`, `azure_recommendations`, `aws_connections`, `aws_daily_costs` |
-| Billing | `org_billing`, `stripe_webhook_events` |
+| Billing | `org_billing`, `stripe_webhook_events`, `org_plan_grants` |
 | Platform | `platform_heartbeat` |
 
 ## Where the code lives
@@ -278,7 +280,7 @@ All 26 tables have row level security turned on in the migration that creates th
 | `src/lib/azure/`, `src/lib/aws/` | The cloud clients and the federation rules |
 | `src/lib/billing/` | Plans, limits, Stripe and the managed AI allowance |
 | `src/proxy.ts` | Sign in protection for `/dashboard` and the status page rate limit |
-| `supabase/migrations/` | 34 migrations, applied in order |
+| `supabase/migrations/` | 35 migrations, applied in order |
 | `infra/` | The two Terraform modules |
 | `tests/` | Unit tests. `tests/isolation/` needs the local database. `tests/e2e/` needs a running app |
 | `.github/workflows/` | `ci.yml` with five jobs, and `heartbeat.yml`, the outside watcher |
