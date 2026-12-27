@@ -637,12 +637,20 @@ describe('isRowId', () => {
 })
 
 describe('what the page says about alerts', () => {
-  it('counts an email or a Discord webhook as somewhere to send', () => {
+  it('counts an email, a Discord webhook or a Slack webhook as somewhere to send', () => {
+    const none = { notification_email: null, discord_webhook: null, slack_webhook: null }
     expect(alertsCanReach(null)).toBe(false)
-    expect(alertsCanReach({ notification_email: null, discord_webhook: null })).toBe(false)
-    expect(alertsCanReach({ notification_email: '  ', discord_webhook: '' })).toBe(false)
-    expect(alertsCanReach({ notification_email: 'it@example.com', discord_webhook: null })).toBe(true)
-    expect(alertsCanReach({ notification_email: null, discord_webhook: 'https://discord.com/api/webhooks/1/x' })).toBe(true)
+    expect(alertsCanReach(none)).toBe(false)
+    expect(
+      alertsCanReach({ notification_email: '  ', discord_webhook: '', slack_webhook: ' ' }),
+    ).toBe(false)
+    expect(alertsCanReach({ ...none, notification_email: 'it@example.com' })).toBe(true)
+    expect(
+      alertsCanReach({ ...none, discord_webhook: 'https://discord.com/api/webhooks/1/x' }),
+    ).toBe(true)
+    expect(
+      alertsCanReach({ ...none, slack_webhook: 'https://hooks.slack.com/services/T000/B000/x' }),
+    ).toBe(true)
   })
 
   it('promises an alert only when one can be delivered', () => {

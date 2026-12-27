@@ -25,6 +25,7 @@ function settings(overrides: Partial<NotifyChannelSettings> = {}): NotifyChannel
   return {
     notificationEmail: null,
     discordWebhook: null,
+    slackWebhook: null,
     emailOnOpen: true,
     emailOnResolve: true,
     alertCooldownMinutes: 30,
@@ -43,6 +44,8 @@ function fakeSenders() {
       discordCalls.push({ webhookUrl, title: embed.title, color: embed.color })
       return { ok: true }
     },
+    // Slack has its own suite in tests/slack.test.ts; here it is a stand in.
+    postSlack: async () => ({ ok: true }),
   }
   return { senders, emailCalls, discordCalls }
 }
@@ -192,9 +195,16 @@ describe('notifyCertExpiry', () => {
       postDiscord: async () => {
         throw new Error('webhook down')
       },
+      postSlack: async () => {
+        throw new Error('webhook down')
+      },
     }
     const result = await notifyCertExpiry(
-      settings({ notificationEmail: 'ops@example.com', discordWebhook: WEBHOOK }),
+      settings({
+        notificationEmail: 'ops@example.com',
+        discordWebhook: WEBHOOK,
+        slackWebhook: 'https://hooks.slack.com/services/T000/B000/fake',
+      }),
       MONITOR,
       INFO,
       senders,

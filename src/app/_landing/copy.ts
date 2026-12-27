@@ -73,7 +73,7 @@ export const SCREENS: Screen[] = [
     id: 'systems',
     name: 'Systems',
     says: '2 of 9 systems are down. 1 has not been checked yet. 1 is paused.',
-    body: 'A system is a web address that Talvext checks on a schedule, as often as every five minutes on every plan. Each check records whether the address answered and how fast. When a system goes down you get an email and a Discord message, and another when it is back.',
+    body: 'A system is a web address that Talvext checks on a schedule, as often as every five minutes on every plan. Each check records whether the address answered and how fast. When a system goes down you get an alert by email, in Discord or in Slack, and another when it is back.',
     alt: 'The Systems screen. A table of systems, each with a status, its web address, a strip of recent checks, a response time and the share of the last 30 days it was up. Client portal and Front desk printer server are down, Phone system is pending and Case management system is up.',
     more: true,
   },
@@ -153,7 +153,7 @@ export type AlsoRow = { what: string; plain: string }
  * Kept to what someone choosing a tool asks about first. */
 export const ALSO_LIVE: AlsoRow[] = [
   {
-    what: 'Alerts by email and Discord',
+    what: 'Alerts by email, Discord and Slack',
     plain: 'When a system goes down, and again when it is back. On every plan.',
   },
   {
@@ -167,16 +167,16 @@ export const ALSO_LIVE: AlsoRow[] = [
 ]
 
 /** Not built, said out loud. The same test asserts each one is absent, so a
- * row here cannot outlive the day the feature ships. */
-export const NOT_YET: AlsoRow[] = [
-  { what: 'Alerts in Slack', plain: 'Email and Discord only, for now.' },
-]
+ * row here cannot outlive the day the feature ships. Empty today: Slack
+ * alerts were the one row, and they shipped (docs/DECISIONS.md 2026-12-27). */
+export const NOT_YET: AlsoRow[] = []
 
 export const ALSO = {
   name: 'Also live',
-  // The two numbers are the lengths of the two lists above, and
-  // tests/landing-copy.test.ts counts them.
-  says: '3 more things are live today. 1 is not built yet.',
+  // The number is the length of the live list above, and
+  // tests/landing-copy.test.ts counts it. A second sentence counts the "not
+  // yet" rows whenever there are any, and the same test asks for it.
+  says: '3 more things are live today.',
   columns: ['Status', 'What', 'In plain words'],
   live: 'Live',
   notYet: 'Not yet',

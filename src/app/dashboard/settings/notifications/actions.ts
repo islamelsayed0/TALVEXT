@@ -14,6 +14,7 @@ import {
 } from '@/lib/db/notification-settings'
 import { buildTestEmbed, postDiscordWebhook } from '@/lib/notifications/discord'
 import { buildTestEmail, sendAlertEmailResult } from '@/lib/notifications/email'
+import { buildTestSlackMessage, postSlackWebhook } from '@/lib/notifications/slack'
 
 /**
  * Server action for notification settings, the api-keys actions.ts shape.
@@ -35,6 +36,7 @@ export async function saveNotificationSettingsAction(
   const input = {
     notificationEmail: String(formData.get('notification_email') ?? ''),
     discordWebhook: String(formData.get('discord_webhook') ?? ''),
+    slackWebhook: String(formData.get('slack_webhook') ?? ''),
     emailOnOpen: formData.get('email_on_open') === 'on',
     emailOnResolve: formData.get('email_on_resolve') === 'on',
     alertCooldownMinutes: /^\d+$/.test(cooldownRaw) ? Number(cooldownRaw) : NaN,
@@ -121,12 +123,18 @@ export async function sendTestNotificationAction(): Promise<void> {
 
   const settings = await getNotificationSettings()
   const webhook = settings?.discord_webhook?.trim()
+  const slack = settings?.slack_webhook?.trim()
   const email = settings?.notification_email?.trim()
 
   const results: string[] = []
   if (webhook) {
     const r = await postDiscordWebhook(webhook, buildTestEmbed())
     results.push(r.ok ? 'Discord: sent' : `Discord: ${r.error}`)
+  }
+  if (slack) {
+    // r.error is a status line built by slack.ts, never the webhook address.
+    const r = await postSlackWebhook(slack, buildTestSlackMessage())
+    results.push(r.ok ? 'Slack: sent' : `Slack: ${r.error}`)
   }
   if (email) {
     const r = await sendAlertEmailResult({ to: email, ...buildTestEmail() })

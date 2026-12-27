@@ -31,6 +31,7 @@ function settings(overrides: Partial<NotifyChannelSettings> = {}): NotifyChannel
   return {
     notificationEmail: null,
     discordWebhook: null,
+    slackWebhook: null,
     emailOnOpen: true,
     emailOnResolve: true,
     alertCooldownMinutes: 30,
@@ -49,6 +50,8 @@ function fakeSenders() {
       discordCalls.push({ webhookUrl, title: embed.title })
       return { ok: true }
     },
+    // Slack has its own suite in tests/slack.test.ts; here it is a stand in.
+    postSlack: async () => ({ ok: true }),
   }
   return { senders, emailCalls, discordCalls }
 }
@@ -209,6 +212,7 @@ describe('dispatch fans out by configuration', () => {
         discordCalls.push(embed.title)
         return { ok: true }
       },
+      postSlack: async () => ({ ok: true }),
     }
     await expect(
       notifyIncidentEvent(
@@ -226,6 +230,7 @@ describe('dispatch fans out by configuration', () => {
     const senders: NotifySenders = {
       sendEmail: async () => {},
       postDiscord: async () => ({ ok: false, error: 'Discord returned HTTP 429' }),
+      postSlack: async () => ({ ok: true }),
     }
     await expect(
       notifyIncidentEvent(settings({ discordWebhook: WEBHOOK }), MONITOR, 'open', ctx, senders),

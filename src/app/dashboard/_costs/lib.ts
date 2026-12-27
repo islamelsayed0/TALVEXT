@@ -785,17 +785,22 @@ export function defaultExpiry(nowMs: number): string {
 }
 
 /**
- * Whether an alert has anywhere to go: a notification email or a Discord
- * webhook in the org's settings. The daily cost collection sends to exactly
- * these.
+ * Whether an alert has anywhere to go: a notification email, a Discord
+ * webhook or a Slack webhook in the org's settings. The daily cost
+ * collection sends to exactly these.
  */
 export function alertsCanReach(
-  settings: { notification_email: string | null; discord_webhook: string | null } | null,
+  settings: {
+    notification_email: string | null
+    discord_webhook: string | null
+    slack_webhook: string | null
+  } | null,
 ): boolean {
   if (!settings) return false
   return (
     (settings.notification_email ?? '').trim() !== '' ||
-    (settings.discord_webhook ?? '').trim() !== ''
+    (settings.discord_webhook ?? '').trim() !== '' ||
+    (settings.slack_webhook ?? '').trim() !== ''
   )
 }
 

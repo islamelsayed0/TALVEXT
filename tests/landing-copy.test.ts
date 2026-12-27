@@ -185,12 +185,22 @@ describe('landing claims: each one maps to something the code has, or lacks', ()
 
   /** What makes each "live" row true. A row with no entry here fails. */
   const LIVE: Record<string, () => void> = {
-    'Alerts by email and Discord': () => {
+    'Alerts by email, Discord and Slack': () => {
+      // A sender for each of the three channels.
       expect(notifications).toContain('email.ts')
       expect(notifications).toContain('discord.ts')
-      // "On every plan": no plan carries a switch for them.
+      expect(notifications).toContain('slack.ts')
+      // And the one place alerts fan out calls all three, for an outage, a
+      // certificate warning and a cost alert alike.
+      const dispatch = read('src/lib/notifications/dispatch.ts')
+      for (const call of ['senders.sendEmail(', 'senders.postDiscord(', 'senders.postSlack(']) {
+        expect(dispatch.split(call).length - 1, call).toBe(3)
+      }
+      // "On every plan": no plan carries a switch for any of them.
       for (const limits of Object.values(PLAN_LIMITS)) {
-        expect(Object.keys(limits).filter((k) => /alert|incident|outage/i.test(k))).toEqual([])
+        expect(
+          Object.keys(limits).filter((k) => /alert|incident|outage|discord|slack/i.test(k)),
+        ).toEqual([])
       }
     },
     'Public status pages': () => {
@@ -201,15 +211,10 @@ describe('landing claims: each one maps to something the code has, or lacks', ()
     },
   }
 
-  /** What makes each "not yet" row true: the thing is absent. */
-  const ABSENT: Record<string, () => void> = {
-    'Alerts in Slack': () => {
-      expect(notifications.filter((f) => /slack/i.test(f))).toEqual([])
-      for (const f of notifications) {
-        expect(read(`src/lib/notifications/${f}`), f).not.toMatch(/slack/i)
-      }
-    },
-  }
+  /** What makes each "not yet" row true: the thing is absent. Empty today.
+   * "Alerts in Slack" was the one entry, and its check failed, as it was
+   * written to, the day Slack code appeared under src/lib/notifications. */
+  const ABSENT: Record<string, () => void> = {}
 
   it('has a check for every row, and no check without a row', () => {
     expect(copy.ALSO_LIVE.map((r) => r.what).sort()).toEqual(Object.keys(LIVE).sort())
@@ -217,25 +222,31 @@ describe('landing claims: each one maps to something the code has, or lacks', ()
   })
 
   it.each(Object.entries(LIVE))('live: %s', (_what, check) => check())
-  it.each(Object.entries(ABSENT))('not yet: %s', (_what, check) => check())
+
+  it('holds every "not yet" row to the thing being absent', () => {
+    for (const check of Object.values(ABSENT)) check()
+  })
 
   it('counts the rows it then lists', () => {
-    expect(copy.ALSO.says).toBe(
-      `${copy.ALSO_LIVE.length} more things are live today. ${copy.NOT_YET.length} is not built yet.`,
-    )
+    // The second sentence is there exactly when something is not built, so
+    // the page never says "0 are not built yet" and never hides a row.
+    const notBuilt = copy.NOT_YET.length
+    const second =
+      notBuilt === 0 ? '' : ` ${notBuilt} ${notBuilt === 1 ? 'is' : 'are'} not built yet.`
+    expect(copy.ALSO.says).toBe(`${copy.ALSO_LIVE.length} more things are live today.${second}`)
     expect(html.split(`>${copy.ALSO.live}</span>`)).toHaveLength(copy.ALSO_LIVE.length + 1)
     expect(html.split(`>${copy.ALSO.notYet}</span>`)).toHaveLength(copy.NOT_YET.length + 1)
   })
 
   it('keeps a row that left the table from leaving a claim behind', () => {
     // The outage paragraph leans on status pages, and the systems paragraph
-    // on email and Discord. Both must still be rows.
+    // on email, Discord and Slack. Both must still be rows.
     const outages = copy.SCREENS.find((s) => s.id === 'outages')!.body
     const systems = copy.SCREENS.find((s) => s.id === 'systems')!.body
     expect(outages).toMatch(/status page/)
-    expect(systems).toMatch(/an email and a Discord message/)
+    expect(systems).toMatch(/an alert by email, in Discord or in Slack/)
     expect(Object.keys(LIVE)).toContain('Public status pages')
-    expect(Object.keys(LIVE)).toContain('Alerts by email and Discord')
+    expect(Object.keys(LIVE)).toContain('Alerts by email, Discord and Slack')
   })
 
   const WORD = ['zero', 'one', 'two', 'three', 'four', 'five']

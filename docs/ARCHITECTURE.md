@@ -62,7 +62,7 @@ flowchart LR
     Watcher["GitHub Actions<br/>scheduled every 30 minutes, in practice<br/>hours apart, outside the deployment"]
     Targets["The addresses each<br/>organization asked to watch"]
     Providers["Anthropic, OpenAI, Google"]
-    Channels["Resend email,<br/>Discord webhooks"]
+    Channels["Resend email,<br/>Discord and Slack webhooks"]
 
     User --> Clerk
     Clerk -- "session token, forwarded<br/>as the database access token" --> Screens
@@ -273,12 +273,12 @@ All 26 tables have row level security turned on in the migration that creates th
 | `src/app/status/[slug]/` | The public status page |
 | `src/lib/db/` | The typed data layer. Screens and actions read and write through it |
 | `src/lib/monitoring/` | The check, the outage engine, the bearer check and the freshness rules |
-| `src/lib/notifications/` | Email, Discord, the daily digest and the one place alerts fan out |
+| `src/lib/notifications/` | Email, Discord, Slack, the daily digest and the one place alerts fan out |
 | `src/lib/chat/` | The assistant: retrieval, providers, encryption and the key read |
 | `src/lib/azure/`, `src/lib/aws/` | The cloud clients and the federation rules |
 | `src/lib/billing/` | Plans, limits, Stripe and the managed AI allowance |
 | `src/proxy.ts` | Sign in protection for `/dashboard` and the status page rate limit |
-| `supabase/migrations/` | 33 migrations, applied in order |
+| `supabase/migrations/` | 34 migrations, applied in order |
 | `infra/` | The two Terraform modules |
 | `tests/` | Unit tests. `tests/isolation/` needs the local database. `tests/e2e/` needs a running app |
 | `.github/workflows/` | `ci.yml` with five jobs, and `heartbeat.yml`, the outside watcher |

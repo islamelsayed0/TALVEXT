@@ -1,4 +1,5 @@
 import { normalizeDiscordWebhookUrl } from '@/lib/notifications/discord'
+import { normalizeSlackWebhookUrl } from '@/lib/notifications/slack'
 import { createOrgScopedClient } from './client'
 import { OrgNotSyncedError } from './monitors'
 import type { OrgNotificationSettings } from './types'
@@ -28,6 +29,7 @@ export class NotificationSettingsValidationError extends Error {
 export type NotificationSettingsInput = {
   notificationEmail: string | null
   discordWebhook: string | null
+  slackWebhook: string | null
   emailOnOpen: boolean
   emailOnResolve: boolean
   alertCooldownMinutes: number
@@ -92,9 +94,9 @@ export async function getNotificationSettings(): Promise<OrgNotificationSettings
 
 /**
  * Validates and saves the settings row for the active org, creating it on
- * the first save. A bad webhook URL or email is a form error, never a
- * silent drop. RLS makes this admin only; for anyone else the write matches
- * zero rows or is refused outright.
+ * the first save. A bad webhook URL (Discord or Slack) or email is a form
+ * error, never a silent drop. RLS makes this admin only; for anyone else the
+ * write matches zero rows or is refused outright.
  */
 export async function saveNotificationSettings(
   input: NotificationSettingsInput,
@@ -116,6 +118,19 @@ export async function saveNotificationSettings(
     }
   }
 
+  // The Slack address gets the stricter check in slack.ts: https, the host
+  // exactly hooks.slack.com, a path under /services/. Anything else is
+  // refused here, in words, before a row is written.
+  let slackWebhook: string | null = null
+  if (input.slackWebhook && input.slackWebhook.trim() !== '') {
+    slackWebhook = normalizeSlackWebhookUrl(input.slackWebhook)
+    if (slackWebhook === null) {
+      throw new NotificationSettingsValidationError(
+        'That is not a Slack webhook URL. Paste the https://hooks.slack.com/services/… address from your Slack app settings.',
+      )
+    }
+  }
+
   const cooldown = input.alertCooldownMinutes
   if (
     !Number.isInteger(cooldown) ||
@@ -133,6 +148,7 @@ export async function saveNotificationSettings(
   const values = {
     notification_email: email,
     discord_webhook: webhook,
+    slack_webhook: slackWebhook,
     email_on_open: input.emailOnOpen,
     email_on_resolve: input.emailOnResolve,
     alert_cooldown_minutes: cooldown,

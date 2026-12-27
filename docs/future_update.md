@@ -342,7 +342,7 @@ assignment wants the technician role to mean something; the portal is BRD
 persona P3 with its own auth story). Capturing them here keeps the task PR
 honest without losing the ideas.
 
-**How (sketch).** Notifications ride the existing Resend/Discord work when
+**How (sketch).** Notifications ride the existing Resend, Discord and Slack work when
 BRD F10 lands, triggered where ticket_events are written. Assignment is a
 nullable assigned_to column plus a policy widening and a queue filter.
 Priorities are a column and a sort tweak; resist building them before a real

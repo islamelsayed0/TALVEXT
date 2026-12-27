@@ -209,7 +209,7 @@ We respect intellectual property rights and respond to notices of alleged copyri
 
 **In short:** the Service runs on other companies' services, and we do not control them.
 
-The Service depends on and works with services run by other companies, including hosting, the database, sign in, email delivery, payment processing, AI Providers, and the cloud accounts and Discord channels you choose to connect ("Outside Services"). The Privacy Policy names them. We are not responsible for Outside Services, their availability, or their handling of data, and your use of them may be subject to their own terms. Links to other sites are provided for convenience and are used at your own risk.
+The Service depends on and works with services run by other companies, including hosting, the database, sign in, email delivery, payment processing, AI Providers, and the cloud accounts and the Discord and Slack channels you choose to connect ("Outside Services"). The Privacy Policy names them. We are not responsible for Outside Services, their availability, or their handling of data, and your use of them may be subject to their own terms. Links to other sites are provided for convenience and are used at your own risk.
 
 ## 14. Accessibility
 
@@ -221,7 +221,7 @@ We are committed to making the Service usable by as many people as possible, inc
 
 **In short:** alerts go where your organization's admin points them. Delivery depends on other networks and can fail.
 
-By creating an account you consent to receive service communications from us by email, including security notices, legal notices, and messages about your account. Alerts and outage notifications are sent to the email address or the Discord channel that an admin of your organization sets, and the daily digest is sent to that email address. That admin can change them or turn them off. **Turning off an alert channel may prevent delivery of monitoring alerts, and we are not liable for alerts not received as a result.** Delivery of email and of messages to Discord depends on outside networks and is not guaranteed. We do not send marketing email. Where a law requires a particular form of notice, such as notice of a security breach, we will give notice in a form that law allows.
+By creating an account you consent to receive service communications from us by email, including security notices, legal notices, and messages about your account. Alerts and outage notifications are sent to the email address, the Discord channel, or the Slack channel that an admin of your organization sets, and the daily digest is sent to that email address. That admin can change them or turn them off. **Turning off an alert channel may prevent delivery of monitoring alerts, and we are not liable for alerts not received as a result.** Delivery of email and of messages to Discord or Slack depends on outside networks and is not guaranteed. We do not send marketing email. Where a law requires a particular form of notice, such as notice of a security breach, we will give notice in a form that law allows.
 
 ## 16. Privacy
 

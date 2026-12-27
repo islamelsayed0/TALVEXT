@@ -185,7 +185,7 @@ export async function readAlertRouting(
     db
       .from('org_notification_settings')
       .select(
-        'org_id, notification_email, discord_webhook, email_on_open, email_on_resolve, alert_cooldown_minutes',
+        'org_id, notification_email, discord_webhook, slack_webhook, email_on_open, email_on_resolve, alert_cooldown_minutes',
       )
       .in('org_id', orgIds),
     db.from('organizations').select('id, timezone').in('id', orgIds),
@@ -197,6 +197,7 @@ export async function readAlertRouting(
       settingsByOrg.set(row.org_id, {
         notificationEmail: row.notification_email,
         discordWebhook: row.discord_webhook,
+        slackWebhook: row.slack_webhook,
         emailOnOpen: row.email_on_open,
         emailOnResolve: row.email_on_resolve,
         alertCooldownMinutes: row.alert_cooldown_minutes,

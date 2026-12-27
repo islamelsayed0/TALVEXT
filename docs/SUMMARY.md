@@ -11,7 +11,7 @@ Talvext is a multi tenant web app that runs a small office's IT in one place: it
 3. **Terraform checked in CI with no cloud credential.** Two modules, one for Azure and one for AWS, with 15 Terraform tests that run against mocked providers. They are validated and tested, and not yet applied to a live account. See `infra/`.
 4. **Cloud connections that store no secret.** AWS, and Azure on the recommended path, trust a short lived token through workload identity federation, and each organization gets its own audience so one customer cannot reach another's account. Azure also accepts a client secret, stored encrypted, for a tenant that cannot use federation. See `src/lib/azure/federation.ts`.
 5. **Cloud cost monitoring for two clouds.** A daily job reads Azure Cost Management and AWS Cost Explorer, then alerts on a passed budget or an unusual day. On AWS the permission is one read action. On Azure it is the built in role Cost Management Reader, which reads cost data and can also open support requests. See `src/app/api/cron/collect-costs/`.
-6. **Monitoring and alerting.** A sweep every 5 minutes, an outage only after two failed checks in a row, alerts by email and Discord, and a watcher on GitHub in case the sweep itself dies. The watcher is scheduled every 30 minutes, GitHub runs schedules on a best effort basis, and in practice its runs have been hours apart. See `src/lib/monitoring/incident-engine.ts`.
+6. **Monitoring and alerting.** A sweep every 5 minutes, an outage only after two failed checks in a row, alerts by email, Discord and Slack, and a watcher on GitHub in case the sweep itself dies. The watcher is scheduled every 30 minutes, GitHub runs schedules on a best effort basis, and in practice its runs have been hours apart. See `src/lib/monitoring/incident-engine.ts`.
 7. **Accessibility checked against WCAG 2.2 AA.** Status is always a shape and a word, never color alone. An axe scan of 11 pages fails on any serious finding, with no rule excluded. The scan and a keyboard pass are run by hand before a release, and are not yet in CI. See `tests/e2e/accessibility.spec.mjs`.
 8. **Secrets handled on purpose.** Customer AI keys are encrypted with AES 256 GCM before they reach the database, and no signed in user can read them back. See `src/lib/chat/encryption.ts`.
 
@@ -20,8 +20,8 @@ Talvext is a multi tenant web app that runs a small office's IT in one place: it
 | What | Count |
 |---|---|
 | Database tables, all with row level security | 26 |
-| Database migrations | 33 |
-| Test files | 127 |
+| Database migrations | 34 |
+| Test files | 129 |
 | Tests | More than 2,300 |
 | Tests in the tenant isolation suite | More than 650, in 26 files, 25 of which use the database |
 | CI jobs on every pull request | 5 definitions, 6 runs |

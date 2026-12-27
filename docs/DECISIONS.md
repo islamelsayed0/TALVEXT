@@ -6,6 +6,96 @@ future work; do not log routine implementation details.
 
 ---
 
+## 2026-12-27 — Alerts go to three channels and no more, and Slack is free on every plan
+
+**Decided: alerts go to email, Discord and Slack. Those are the three, and
+there is no fourth.** The owner settled the list today. A request for another
+channel is a new decision, not a small addition. Email and Discord have
+shipped since F10. Slack is built now, beside them.
+
+**Decided: Slack is free on every plan. This overrides the BRD.** The BRD
+(F10, and the plan table) made Slack a paid feature, on the reasoning that a
+team using Slack is a business buyer. The same document says, as principle
+P6, that email and Discord alerts are never gated, because they are how a
+customer finds out their site is down. The owner decided today that Slack
+belongs with them. P6's reasoning covers it: an office on the Free plan that
+works in Slack would otherwise hear nothing in the place it actually looks.
+So there is no entitlement for Slack and no plan check anywhere in the code
+or the schema. Where the BRD says otherwise, this entry supersedes it.
+
+**Decided: Slack is built the way Discord is, with no second pattern.**
+
+- **One column.** `slack_webhook` sits beside `discord_webhook` on
+  `org_notification_settings` (migration 034). Same reach: an admin of the
+  organization reads and writes it, a member reaches nothing, another
+  organization reaches nothing, and the row has no delete.
+- **One place alerts fan out.** `dispatch.ts` sends to Slack everywhere it
+  sends to Discord: an outage opening, reopening or closing, a certificate
+  warning, and the three cloud cost alerts. Like Discord, Slack has no toggle.
+  Saving an address is the opt in and clearing it is the opt out.
+- **The channels are independent.** Each is tried in its own block. A channel
+  that fails is logged by a status line and the others still send.
+- **The words are written once.** The Slack message is made from the Discord
+  card for the same alert, so the two cannot drift apart. The card's color is
+  dropped. The state is in the words ("is down", "recovered", "has expired"),
+  which keeps the rule that status is never carried by color alone.
+- **The message shape is Slack's own.** A plain `text` plus `blocks` of
+  section blocks, as Slack's incoming webhooks guide shows it. The `text`
+  alone carries the whole alert.
+
+**Decided: a Slack address is checked strictly, in three places.** Only
+`https://hooks.slack.com/services/` followed by letters, digits and slashes
+is accepted. Plain http is refused. So is any other host, a host that only
+looks like Slack, an address carrying a user name or password, a port, and
+any other path. A query string is dropped.
+
+Why so narrow: a webhook address is not only a setting. Talvext's server
+makes a request to whatever is stored there. A loose check would let an admin
+point that request at an internal address or at a cloud metadata service, and
+learn from the test button whether something answered. Pinning the host
+removes the question.
+
+Why three places: the form refuses a bad address in words before saving. The
+sender checks again before every post and makes no request at all when the
+check fails, because the form is not the only way a row can be written. And
+the column carries a check constraint with the same rule, because an admin
+session can reach the database API directly and skip the application. The
+Discord column has only the first of the three. Slack does not copy that gap.
+
+The sender also refuses redirects and gives up after five seconds, so a slow
+Slack cannot use up the sweep's time.
+
+**Decided: the landing page lists Slack as live, inside the alerts row.** The
+"not yet" row for Slack is gone, and nothing replaced it, so that list is
+empty and the count sentence above the table no longer mentions it. The
+alerts row now reads "Alerts by email, Discord and Slack", which keeps the
+table at three rows. Its check in `tests/landing-copy.test.ts` asks for a
+sender for each channel and for the fan out to call all three.
+
+**What this cost.** An address on any other Slack host is refused, including
+Slack's separate government service and the workflow trigger addresses, which
+take a different message. The address is shown in full to an admin on the
+settings screen and is stored as plain text, which is how the Discord address
+is handled. It is admin only, it is never logged, and a change is recorded in
+the audit log by column name without the value.
+
+**Open, and the owner's to decide.** Whether to mask both webhook addresses on
+the settings screen. Whether to give the Discord sender the same time limit
+and the Discord column the same constraint. Whether the test button needs a
+rate limit, which neither channel has today.
+
+**Affects.** `supabase/migrations/20261227230000_034_slack_webhook.sql`,
+`src/lib/notifications/slack.ts`, `src/lib/notifications/dispatch.ts`,
+`src/lib/db/notification-settings.ts`,
+`src/app/dashboard/settings/notifications/`,
+`src/app/(legal)/_content/`, `src/app/_landing/copy.ts`,
+`tests/landing-copy.test.ts`, `tests/legal-pages.test.ts`,
+`tests/slack.test.ts`,
+`tests/slack-settings.test.ts`,
+`tests/isolation/notification-settings-isolation.test.ts`.
+
+---
+
 ## 2026-12-27 — Two reviews before release: an organization that could not be deleted, a plan that kept charging, and docs cut back to what the code does
 
 **Decided: the release was held until two independent reviews of the branch

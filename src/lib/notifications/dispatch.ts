@@ -15,6 +15,7 @@ import {
   buildRecoveredEmail,
   sendAlertEmail,
 } from './email'
+import { postSlackWebhook, slackMessageFromEmbed, type SlackMessage } from './slack'
 
 /**
  * The single fan out point for incident notifications (BRD F10). The cron
@@ -30,8 +31,11 @@ import {
  *   - The reopen cooldown lives here: a reopen inside alertCooldownMinutes
  *     of the incident's last notification sends nothing on any channel.
  *     Opens and resolves always send.
- *   - The email toggles gate email only. Discord fires for every event
- *     whenever a webhook is configured; configuring it is the opt in.
+ *   - The email toggles gate email only. Discord and Slack each fire for
+ *     every event whenever their webhook is configured; configuring it is
+ *     the opt in.
+ *   - The three channels are independent. Each one is tried in its own
+ *     try block, so a channel that fails never stops the ones after it.
  */
 
 export type IncidentNotifyEvent = 'open' | 'reopen' | 'resolve'
@@ -40,6 +44,7 @@ export type IncidentNotifyEvent = 'open' | 'reopen' | 'resolve'
 export type NotifyChannelSettings = {
   notificationEmail: string | null
   discordWebhook: string | null
+  slackWebhook: string | null
   emailOnOpen: boolean
   emailOnResolve: boolean
   alertCooldownMinutes: number
@@ -57,7 +62,7 @@ export type NotifyContext = {
 /**
  * The channel transports, injectable so the unit suite can drive every
  * branch without a network. Production callers omit this and get the real
- * Resend and Discord senders.
+ * Resend, Discord and Slack senders.
  */
 export type NotifySenders = {
   sendEmail: (input: { to: string; subject: string; text: string }) => Promise<void>
@@ -65,11 +70,16 @@ export type NotifySenders = {
     webhookUrl: string,
     embed: DiscordEmbed,
   ) => Promise<{ ok: true } | { ok: false; error: string }>
+  postSlack: (
+    webhookUrl: string,
+    message: SlackMessage,
+  ) => Promise<{ ok: true } | { ok: false; error: string }>
 }
 
 const REAL_SENDERS: NotifySenders = {
   sendEmail: sendAlertEmail,
   postDiscord: postDiscordWebhook,
+  postSlack: postSlackWebhook,
 }
 
 /**
@@ -170,9 +180,12 @@ export async function notifyIncidentEvent(
     }
   }
 
-  const webhook = settings.discordWebhook?.trim()
-  if (webhook) {
+  const discord = settings.discordWebhook?.trim()
+  const slack = settings.slackWebhook?.trim()
+  if (discord || slack) {
     attempted = true
+    // One card, written once. Discord gets it as it is; Slack gets the same
+    // words made into a Slack message.
     const embed = down
       ? buildDownEmbed({
           monitorName: monitor.name,
@@ -185,17 +198,33 @@ export async function notifyIncidentEvent(
           monitorUrl: monitor.url,
           occurredAtIso: context.occurredAtIso,
         })
-    try {
-      const result = await senders.postDiscord(webhook, embed)
-      if (!result.ok) {
-        // result.error is a status line built by discord.ts, never the webhook
-        // URL and never the embed contents.
-        logError('notifications.dispatch.discord_rejected', 'rejected', {
-          reason: result.error,
-        })
+    if (discord) {
+      try {
+        const result = await senders.postDiscord(discord, embed)
+        if (!result.ok) {
+          // result.error is a status line built by discord.ts, never the
+          // webhook URL and never the embed contents.
+          logError('notifications.dispatch.discord_rejected', 'rejected', {
+            reason: result.error,
+          })
+        }
+      } catch {
+        logError('notifications.dispatch.discord_failed', 'failed')
       }
-    } catch {
-      logError('notifications.dispatch.discord_failed', 'failed')
+    }
+    if (slack) {
+      try {
+        const result = await senders.postSlack(slack, slackMessageFromEmbed(embed))
+        if (!result.ok) {
+          // result.error is a status line built by slack.ts, never the
+          // webhook address and never the message contents.
+          logError('notifications.dispatch.slack_rejected', 'rejected', {
+            reason: result.error,
+          })
+        }
+      } catch {
+        logError('notifications.dispatch.slack_failed', 'failed')
+      }
     }
   }
 
@@ -210,8 +239,8 @@ export async function notifyIncidentEvent(
  *
  * Gating: the email rides emailOnOpen, the problem opening toggle, so an org
  * that silenced problem emails is not surprised by a new kind of them.
- * Discord fires whenever a webhook is configured, the standing channel
- * contract. Same never throw discipline as notifyIncidentEvent.
+ * Discord and Slack fire whenever their webhook is configured, the standing
+ * channel contract. Same never throw discipline as notifyIncidentEvent.
  */
 export async function notifyCertExpiry(
   settings: NotifyChannelSettings,
@@ -238,8 +267,9 @@ export async function notifyCertExpiry(
     }
   }
 
-  const webhook = settings.discordWebhook?.trim()
-  if (webhook) {
+  const discord = settings.discordWebhook?.trim()
+  const slack = settings.slackWebhook?.trim()
+  if (discord || slack) {
     attempted = true
     const embed = buildCertExpiryEmbed({
       monitorName: monitor.name,
@@ -248,15 +278,29 @@ export async function notifyCertExpiry(
       expiresAtIso: info.expiresAtIso,
       expired: info.expired,
     })
-    try {
-      const result = await senders.postDiscord(webhook, embed)
-      if (!result.ok) {
-        logError('notifications.dispatch.cert_discord_rejected', 'rejected', {
-          reason: result.error,
-        })
+    if (discord) {
+      try {
+        const result = await senders.postDiscord(discord, embed)
+        if (!result.ok) {
+          logError('notifications.dispatch.cert_discord_rejected', 'rejected', {
+            reason: result.error,
+          })
+        }
+      } catch {
+        logError('notifications.dispatch.cert_discord_failed', 'failed')
       }
-    } catch {
-      logError('notifications.dispatch.cert_discord_failed', 'failed')
+    }
+    if (slack) {
+      try {
+        const result = await senders.postSlack(slack, slackMessageFromEmbed(embed))
+        if (!result.ok) {
+          logError('notifications.dispatch.cert_slack_rejected', 'rejected', {
+            reason: result.error,
+          })
+        }
+      } catch {
+        logError('notifications.dispatch.cert_slack_failed', 'failed')
+      }
     }
   }
 
@@ -272,8 +316,9 @@ export async function notifyCertExpiry(
  * budget is the opt in, so it goes to the notification email whenever there
  * is one. The other two are warnings nobody asked for by name, so they ride
  * emailOnOpen like a certificate warning does: an org that silenced problem
- * emails is not surprised by a new kind of them. Discord fires whenever a
- * webhook is configured, the standing channel contract. Never throws.
+ * emails is not surprised by a new kind of them. Discord and Slack fire
+ * whenever their webhook is configured, the standing channel contract. Slack
+ * gets the words of the Discord card. Never throws.
  */
 export async function notifyCostAlert(
   settings: NotifyChannelSettings,
@@ -297,11 +342,11 @@ export async function notifyCostAlert(
     }
   }
 
-  const webhook = settings.discordWebhook?.trim()
-  if (webhook) {
+  const discord = settings.discordWebhook?.trim()
+  if (discord) {
     attempted = true
     try {
-      const result = await senders.postDiscord(webhook, message.embed)
+      const result = await senders.postDiscord(discord, message.embed)
       if (!result.ok) {
         logError('notifications.dispatch.cost_discord_rejected', 'rejected', {
           reason: result.error,
@@ -309,6 +354,21 @@ export async function notifyCostAlert(
       }
     } catch {
       logError('notifications.dispatch.cost_discord_failed', 'failed')
+    }
+  }
+
+  const slack = settings.slackWebhook?.trim()
+  if (slack) {
+    attempted = true
+    try {
+      const result = await senders.postSlack(slack, slackMessageFromEmbed(message.embed))
+      if (!result.ok) {
+        logError('notifications.dispatch.cost_slack_rejected', 'rejected', {
+          reason: result.error,
+        })
+      }
+    } catch {
+      logError('notifications.dispatch.cost_slack_failed', 'failed')
     }
   }
 
