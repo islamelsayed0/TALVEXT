@@ -1,11 +1,12 @@
 import { randomUUID } from 'node:crypto'
 
 import type Stripe from 'stripe'
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 
 import { getEntitlements } from '@/lib/billing/entitlements'
 import { checkOrgAccess } from '@/lib/billing/org-access'
 import { AUDIT_ACTIONS } from '@/lib/db/audit'
+import { deleteOrganization, type ClerkSyncDeps } from '@/lib/db/clerk-sync'
 import {
   findOrganization,
   insertGrant,
@@ -52,6 +53,10 @@ import {
 //     effective plan is still the granted one. The grant row is untouched.
 //   - A REVOKED OR ENDED GRANT GIVES NOTHING, resolved through the real
 //     database and the real resolver.
+//   - AN ORGANIZATION THAT HOLDS A GRANT CAN STILL BE DELETED, through the
+//     real deletion path (clerk-sync.ts). The guard that refuses every other
+//     delete lets the cascade through, and a waived organization that also
+//     pays still has its subscription canceled before the row goes.
 
 const runId = randomUUID()
 const slug = `grant-${runId.slice(0, 8)}`
@@ -846,5 +851,176 @@ describe('the operator script reads only what it asks for', () => {
     const mine = open.filter((g) => g.organization.clerk_org_id.endsWith(runId))
     expect(mine.map((g) => g.organization.id).sort()).toEqual([orgId.A, orgId.F].sort())
     for (const g of mine) expect(g.organization.id).toBe(g.org_id)
+  })
+})
+
+describe('deleting an organization that holds a grant', () => {
+  // The real handler for Clerk's organization.deleted, against the real
+  // database. Its Stripe half is handed in, as the route hands it in, so no
+  // test reaches Stripe and each one can see what was asked of it.
+  const gone = {
+    waivedOnly: `org_grant_del_a_${runId}`,
+    waivedAndPaying: `org_grant_del_b_${runId}`,
+    cancelFails: `org_grant_del_c_${runId}`,
+  }
+  const ids: Record<keyof typeof gone, string> = { waivedOnly: '', waivedAndPaying: '', cancelFails: '' }
+
+  const deps = (cancel: ClerkSyncDeps['cancelSubscription']) => ({
+    cancelSubscription: vi.fn(cancel),
+    reportCancelFailure: vi.fn<ClerkSyncDeps['reportCancelFailure']>(async () => {}),
+  })
+
+  /** Everything this suite could have left behind for one organization. */
+  const remains = async (orgIdValue: string) => {
+    const [org, grants, billing, audit] = await Promise.all([
+      service.from('organizations').select('id').eq('id', orgIdValue),
+      service.from('org_plan_grants').select('id').eq('org_id', orgIdValue),
+      service.from('org_billing').select('org_id').eq('org_id', orgIdValue),
+      service.from('audit_log').select('id').eq('org_id', orgIdValue),
+    ])
+    for (const read of [org, grants, billing, audit]) expect(read.error).toBeNull()
+    return {
+      organizations: org.data!.length,
+      grants: grants.data!.length,
+      billing: billing.data!.length,
+      audit: audit.data!.length,
+    }
+  }
+
+  beforeAll(async () => {
+    const { data, error } = await service
+      .from('organizations')
+      .insert(
+        Object.values(gone).map((clerk_org_id) => ({ clerk_org_id, name: 'Grant Deletion Org' })),
+      )
+      .select()
+    if (error || data.length !== 3) throw new Error(`Seeding failed: ${error?.message}`)
+    for (const key of Object.keys(gone) as Array<keyof typeof gone>) {
+      ids[key] = data.find((o) => o.clerk_org_id === gone[key])!.id
+    }
+
+    // Every one holds an open grant. The first also holds a revoked one, so
+    // the cascade has history to take, not only the open row.
+    const first = await insertGrant(service, {
+      orgId: ids.waivedOnly,
+      plan: 'basic',
+      reason: 'A first term',
+      grantedBy: OPERATOR,
+      includeManagedAi: false,
+      endsAt: null,
+    })
+    await revokeGrant(service, first.id, { revokedBy: OPERATOR, reason: 'Raised to Pro' })
+    for (const key of Object.keys(gone) as Array<keyof typeof gone>) {
+      await insertGrant(service, {
+        orgId: ids[key],
+        plan: 'pro',
+        reason: 'A charity, approved by hand',
+        grantedBy: OPERATOR,
+        includeManagedAi: false,
+        endsAt: null,
+      })
+    }
+
+    // Two of them also pay for a plan below the grant.
+    for (const key of ['waivedAndPaying', 'cancelFails'] as const) {
+      const result = await applyStripeEvent(
+        service,
+        event(
+          'customer.subscription.created',
+          subscription({
+            id: `sub_grant_del_${key}_${runId}`,
+            customer: `cus_grant_del_${key}_${runId}`,
+            clerkOrgId: gone[key],
+            lookupKey: 'talvext_basic_monthly',
+          }),
+        ),
+        noRetrieve,
+      )
+      if (result.action !== 'subscription applied') throw new Error(result.action)
+    }
+  }, 60_000)
+
+  afterAll(async () => {
+    // Only matters when a test above failed before its delete.
+    await service.from('organizations').delete().in('clerk_org_id', Object.values(gone))
+  })
+
+  it('a waived organization that pays nothing is deleted, and its grants go with it', async () => {
+    expect(await remains(ids.waivedOnly)).toEqual({
+      organizations: 1,
+      grants: 2,
+      billing: 0,
+      // plan_waived, plan_waiver_revoked, plan_waived.
+      audit: 3,
+    })
+
+    const d = deps(async () => 'canceled')
+    const result = await deleteOrganization(service, gone.waivedOnly, d)
+
+    expect(result).toEqual({ action: 'org deleted', clerkOrgId: gone.waivedOnly })
+    // No subscription, so Stripe is never asked: a waiver is not one.
+    expect(d.cancelSubscription).not.toHaveBeenCalled()
+    expect(await remains(ids.waivedOnly)).toEqual({
+      organizations: 0,
+      grants: 0,
+      billing: 0,
+      audit: 0,
+    })
+  })
+
+  it('a waived organization that also pays has its subscription canceled, then is deleted', async () => {
+    // On the granted plan, and still a paying customer underneath it.
+    const before = await getEntitlements(gone.waivedAndPaying, service)
+    expect(before.plan).toBe('pro')
+    expect(before.paidPlan).toBe('basic')
+
+    const stillThereAtCancel: number[] = []
+    const d = deps(async () => {
+      // The cancel runs before the row goes, while the id can still be read.
+      stillThereAtCancel.push((await remains(ids.waivedAndPaying)).organizations)
+      return 'canceled'
+    })
+    const result = await deleteOrganization(service, gone.waivedAndPaying, d)
+
+    expect(result.action).toBe('org deleted, subscription canceled')
+    expect(d.cancelSubscription).toHaveBeenCalledTimes(1)
+    expect(d.cancelSubscription).toHaveBeenCalledWith(`sub_grant_del_waivedAndPaying_${runId}`)
+    expect(stillThereAtCancel).toEqual([1])
+    expect(d.reportCancelFailure).not.toHaveBeenCalled()
+    expect(await remains(ids.waivedAndPaying)).toEqual({
+      organizations: 0,
+      grants: 0,
+      billing: 0,
+      audit: 0,
+    })
+  })
+
+  it('when Stripe refuses the cancel it is reported, and the grant does not hold the delete up', async () => {
+    const d = deps(async () => {
+      throw new Error('stripe is down')
+    })
+    const result = await deleteOrganization(service, gone.cancelFails, d)
+
+    expect(result.action).toBe('org deleted, subscription cancel failed and reported')
+    expect(d.reportCancelFailure).toHaveBeenCalledTimes(1)
+    expect(d.reportCancelFailure.mock.calls[0][0]).toBe(`sub_grant_del_cancelFails_${runId}`)
+    expect(await remains(ids.cancelFails)).toEqual({
+      organizations: 0,
+      grants: 0,
+      billing: 0,
+      audit: 0,
+    })
+  })
+
+  it('a repeat delivery finds nothing left and changes nothing', async () => {
+    const d = deps(async () => 'canceled')
+    const result = await deleteOrganization(service, gone.waivedOnly, d)
+    expect(result.action).toBe('org delete ignored, org unknown')
+    expect(d.cancelSubscription).not.toHaveBeenCalled()
+  })
+
+  it('the grants of every other organization are untouched', async () => {
+    expect(await readOpenGrant(service, orgId.A)).toMatchObject({ id: grantAId, plan: 'pro' })
+    expect(await listGrants(service, { orgId: orgId.F })).toHaveLength(2)
   })
 })
