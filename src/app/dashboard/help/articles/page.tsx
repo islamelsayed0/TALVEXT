@@ -1,7 +1,7 @@
 import { groupArticlesByCategory, listArticles } from '@/lib/db/articles'
 
 import { buildFolders } from '../../articles/lib'
-import { documentsSentence, searchSentence } from './lib'
+import { documentsSentence, publishedOnly, searchSentence } from './lib'
 import { DocumentsScreen } from './ui'
 
 export const metadata = { title: 'Documents — Talvext' }
@@ -24,9 +24,7 @@ export default async function HelpArticlesPage({
 
   // Admins reading through this door see their whole org via their own RLS,
   // drafts included; keep the reading surface to what members get.
-  const articles = (await listArticles({ q: q || undefined })).filter(
-    (a) => a.status === 'published',
-  )
+  const articles = publishedOnly(await listArticles({ q: q || undefined }))
   const nowMs = new Date().getTime()
 
   return (

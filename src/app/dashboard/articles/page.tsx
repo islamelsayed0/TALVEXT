@@ -4,10 +4,10 @@ import { groupArticlesByCategory, listArticles } from '@/lib/db/articles'
 import { buildFolders, filterSentence, librarySentence } from './lib'
 import { LibraryScreen } from './ui'
 
-// The menu and the page call this Documents. The tab keeps the name Library,
+// The menu and the page call this Documents. The tab says Manage documents,
 // because staff read the same documents on a page titled Documents and no
 // two pages may share a title.
-export const metadata = { title: 'Library — Talvext' }
+export const metadata = { title: 'Manage documents — Talvext' }
 
 /**
  * Documents, as an admin manages them (F14): a file organizer, one folder

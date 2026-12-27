@@ -5,6 +5,7 @@ import type { MonitorCheck } from '@/lib/db/types'
 
 import { ALERT } from '../../_shell/glass'
 import {
+  CRUMB,
   LAST_ROW,
   MORE,
   PILL_PLAIN,
@@ -19,14 +20,8 @@ import {
   TH,
   TH_NUM,
 } from '../../_shell/table'
-import { IncidentBadge, incidentDuration } from '../../incidents/ui'
-import {
-  formatMs,
-  formatUptime,
-  formatUtc,
-  StatusBadge,
-  type StatusKind,
-} from '../ui'
+import { IncidentBadge, outageLength, whenLabel } from '../../incidents/ui'
+import { formatMs, formatUptime, StatusBadge, type StatusKind } from '../ui'
 import { ResponseChart } from './response-chart'
 
 /**
@@ -36,6 +31,9 @@ import { ResponseChart } from './response-chart'
  * Presentation only. The page fetches and decides; the two alert actions
  * arrive as props, so this file renders with no session and no database
  * behind it.
+ *
+ * Every time is said on the organization's clock, in the words the Systems
+ * and Outages lists use, so a moment reads the same on the list and here.
  */
 
 type FormAction = (formData: FormData) => Promise<void>
@@ -74,6 +72,10 @@ export type SystemScreenProps = {
   /** Newest first. */
   outages: SystemOutageRow[]
   actions: { pause: FormAction; resume: FormAction }
+  /** Now, for "today" and for how long an open outage has run. */
+  nowMs: number
+  /** The organization clock every time here is said on. */
+  timeZone: string
 }
 
 /** A menu of choices on glass. The arrow is the browser's own, so it still
@@ -104,6 +106,11 @@ function Fact({
   )
 }
 
+/** "1 time", "3 times". */
+function timesWords(n: number): string {
+  return `${n} ${n === 1 ? 'time' : 'times'}`
+}
+
 function intervalWords(seconds: number): string {
   const minutes = Math.round(seconds / 60)
   return minutes >= 60 ? 'Every hour' : `Every ${minutes} minutes`
@@ -119,11 +126,16 @@ export function SystemScreen({
   checks,
   outages,
   actions,
+  nowMs,
+  timeZone,
 }: SystemScreenProps) {
   const latest = checks[0]
+  const when = (iso: string) => (
+    <time dateTime={iso}>{whenLabel(iso, nowMs, timeZone)}</time>
+  )
   return (
     <ScreenPage>
-      <p className="mb-2.5 text-[13px] text-muted-foreground">
+      <p className={CRUMB}>
         <Link href="/dashboard/monitors" className={MORE}>
           Systems
         </Link>{' '}
@@ -137,13 +149,7 @@ export function SystemScreen({
             <StatusBadge status={system.status} />
             <span>
               {system.lastCheckedAt ? (
-                <>
-                  Last checked{' '}
-                  <time dateTime={system.lastCheckedAt}>
-                    {formatUtc(system.lastCheckedAt)}
-                  </time>
-                  .
-                </>
+                <>Last checked {when(system.lastCheckedAt)}.</>
               ) : (
                 'Not checked yet.'
               )}
@@ -216,7 +222,7 @@ export function SystemScreen({
           </Fact>
           {cert ? (
             <Fact name="Certificate expires" className="col-span-2">
-              <time dateTime={cert.expiresAt}>{formatUtc(cert.expiresAt)}</time>
+              {when(cert.expiresAt)}
               <span className="mt-0.5 block font-normal">
                 {cert.tone === null ? (
                   <span className="text-[13px] text-muted-foreground">{cert.when}</span>
@@ -241,11 +247,7 @@ export function SystemScreen({
           </Fact>
           <Fact name="Checked">{intervalWords(system.intervalSeconds)}</Fact>
           <Fact name="Last checked">
-            {system.lastCheckedAt ? (
-              <time dateTime={system.lastCheckedAt}>{formatUtc(system.lastCheckedAt)}</time>
-            ) : (
-              'Not yet'
-            )}
+            {system.lastCheckedAt ? when(system.lastCheckedAt) : 'Not yet'}
           </Fact>
         </dl>
       </section>
@@ -253,7 +255,7 @@ export function SystemScreen({
       <section aria-labelledby="response-title">
         <SectionHead id="response-title" title="Response time" />
         <div className="mt-3">
-          <ResponseChart checks={checks} />
+          <ResponseChart checks={checks} timeZone={timeZone} />
         </div>
       </section>
 
@@ -274,8 +276,9 @@ export function SystemScreen({
                 <th scope="col" className={TH}>
                   Status
                 </th>
+                {/* Not "Lasted": an outage still going is listed here too. */}
                 <th scope="col" className={TH}>
-                  Lasted
+                  How long
                 </th>
                 <th scope="col" className={`${TH} max-sm:hidden`}>
                   Down again
@@ -295,17 +298,32 @@ export function SystemScreen({
                   <tr key={outage.id} className={LAST_ROW}>
                     <td className={`${TD} sm:whitespace-nowrap`}>
                       <Link href={`/dashboard/incidents/${outage.id}`} className={ROW_NAME}>
-                        <time dateTime={outage.opened_at}>{formatUtc(outage.opened_at)}</time>
+                        {when(outage.opened_at)}
                       </Link>
+                      {/* A phone has no Down again column, so an outage
+                          that came back and fell over says so here. */}
+                      {outage.reopenCount > 0 ? (
+                        <p className="mt-px text-[13px] text-muted-foreground sm:hidden">
+                          {`Down again ${timesWords(outage.reopenCount)}`}
+                        </p>
+                      ) : null}
                     </td>
                     <td className={`${TD} whitespace-nowrap`}>
                       <IncidentBadge status={outage.status === 'open' ? 'open' : 'resolved'} />
                     </td>
-                    <td className={`${TD} ${QUIET_CELL}`}>{incidentDuration(outage)}</td>
+                    <td className={`${TD} ${QUIET_CELL}`}>
+                      {outageLength(
+                        {
+                          opened_at: outage.opened_at,
+                          // An outage marked open is still going, whatever
+                          // end time an earlier recovery left on it.
+                          resolved_at: outage.status === 'open' ? null : outage.resolved_at,
+                        },
+                        nowMs,
+                      )}
+                    </td>
                     <td className={`${TD} ${QUIET_CELL} max-sm:hidden`}>
-                      {outage.reopenCount > 0
-                        ? `${outage.reopenCount} ${outage.reopenCount === 1 ? 'time' : 'times'}`
-                        : 'No'}
+                      {outage.reopenCount > 0 ? timesWords(outage.reopenCount) : 'No'}
                     </td>
                   </tr>
                 ))
@@ -347,7 +365,7 @@ export function SystemScreen({
                 checks.map((check) => (
                   <tr key={check.id} className={LAST_ROW}>
                     <td className={`${TD} ${QUIET_CELL} min-[360px]:max-sm:min-w-[7.5rem] sm:whitespace-nowrap`}>
-                      <time dateTime={check.checked_at}>{formatUtc(check.checked_at)}</time>
+                      {when(check.checked_at)}
                     </td>
                     <td className={`${TD} whitespace-nowrap`}>
                       <StatusBadge status={check.status === 'up' ? 'up' : 'down'} />

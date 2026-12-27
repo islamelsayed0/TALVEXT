@@ -1,7 +1,9 @@
 import Link from 'next/link'
 
 import { StatusText } from '@/components/status-mark'
-import type { IncidentEventType, IncidentStatus } from '@/lib/db/types'
+import type { IncidentStatus } from '@/lib/db/types'
+import { zonedWallClock } from '@/lib/db/usage'
+import { EVENT_DETAIL } from '@/lib/monitoring/incident-engine'
 
 import { clockLabel, dayOrClockLabel, outageNote } from '../_home/lib'
 import {
@@ -36,22 +38,6 @@ export function IncidentBadge({ status }: { status: 'open' | 'resolved' }) {
   )
 }
 
-/** "4m", "1h 12m", "2d 4h". Floors to the two largest useful units. */
-export function formatDuration(ms: number): string {
-  const minutes = Math.floor(ms / 60_000)
-  if (minutes < 1) return 'under a minute'
-  if (minutes < 60) return `${minutes}m`
-  const hours = Math.floor(minutes / 60)
-  if (hours < 24) return `${hours}h ${minutes % 60}m`
-  const days = Math.floor(hours / 24)
-  return `${days}d ${hours % 24}h`
-}
-
-/** Elapsed time since an open incident began, as of this server render. */
-export function elapsedSince(openedAt: string): string {
-  return formatDuration(Date.now() - Date.parse(openedAt))
-}
-
 /** Resolved incidents whose resolution falls within the last `days` days, for
  * the "resolved this week" section. Pure so the count and the list agree and a
  * test can exercise the window. */
@@ -66,32 +52,29 @@ export function resolvedWithin<T extends { resolved_at: string | null }>(
   )
 }
 
-/** Duration cell for a list row: elapsed so far for open, total for resolved. */
-export function incidentDuration(incident: {
-  status: string
-  opened_at: string
-  resolved_at: string | null
-}): string {
-  if (incident.status === 'open' || incident.resolved_at === null) {
-    return `${elapsedSince(incident.opened_at)}, ongoing`
-  }
-  return formatDuration(
-    Date.parse(incident.resolved_at) - Date.parse(incident.opened_at),
-  )
-}
+// The sentences the checks stored with a timeline event before the product
+// said "system" and "outage", each with the sentence written today. Events
+// are never edited, so every outage recorded before the change still holds
+// the old ones.
+const OLD_DETAIL = new Map<string, string>([
+  ['The monitor responded normally again.', EVENT_DETAIL.recovered],
+  ['Resolved automatically after the monitor recovered.', EVENT_DETAIL.resolved],
+  [
+    'The monitor went down again within 30 minutes of recovering, so this incident reopened.',
+    EVENT_DETAIL.reopened,
+  ],
+])
 
 /**
- * How each system event reads on the timeline. Calm, plain language per the
- * design brief; the ruling names the reopen event "down again".
+ * A timeline event's stored detail, in the words the product uses now. Only
+ * a whole sentence the checks are known to have written is replaced, by the
+ * one they write today. Anything else is shown exactly as it was stored:
+ * this never rewrites part of a sentence, so it cannot change what a record
+ * says.
  */
-export const EVENT_COPY: Record<
-  IncidentEventType,
-  { label: string; tone: 'down' | 'up' }
-> = {
-  opened: { label: 'Incident opened', tone: 'down' },
-  reopened: { label: 'Down again', tone: 'down' },
-  recovered: { label: 'Monitor recovered', tone: 'up' },
-  resolved: { label: 'Incident resolved', tone: 'up' },
+export function outageDetail(detail: string | null): string | null {
+  if (detail === null) return null
+  return OLD_DETAIL.get(detail) ?? detail
 }
 
 /**
@@ -186,12 +169,36 @@ export function lastedWords(ms: number): string {
   return rest === 0 ? unit(days, 'day') : `${unit(days, 'day')} ${unit(rest, 'hour')}`
 }
 
-/** When something happened, on the organization clock: "Today, 2:02 PM" or
- * "Dec 23, 6:16 PM". */
+/**
+ * When something happened, on the organization clock: "Today, 2:02 PM" or
+ * "Dec 23, 6:16 PM". Every screen about systems and outages says a time this
+ * way, the lists and the detail pages alike, so one moment never reads as
+ * two. A date in another year carries its year, "Dec 23, 2025, 6:16 PM": a
+ * detail page can show an outage from long ago, and a date alone would pass
+ * for this year's.
+ */
 export function whenLabel(iso: string, nowMs: number, timeZone: string): string {
   const time = clockLabel(iso, timeZone)
   const day = dayOrClockLabel(iso, nowMs, timeZone)
-  return day === time ? `Today, ${time}` : `${day}, ${time}`
+  if (day === time) return `Today, ${time}`
+  const year = zonedWallClock(Date.parse(iso), timeZone).year
+  return year === zonedWallClock(nowMs, timeZone).year
+    ? `${day}, ${time}`
+    : `${day}, ${year}, ${time}`
+}
+
+/**
+ * How long an outage has run or ran, as every screen says it: "7 minutes so
+ * far" for one still going, "1 hour 12 minutes" for one that ended.
+ */
+export function outageLength(
+  outage: { opened_at: string; resolved_at: string | null },
+  nowMs: number,
+): string {
+  const startMs = Date.parse(outage.opened_at)
+  return outage.resolved_at === null
+    ? `${lastedWords(Math.max(0, nowMs - startMs))} so far`
+    : lastedWords(Date.parse(outage.resolved_at) - startMs)
 }
 
 /** One outage as the list needs it. */
@@ -232,8 +239,9 @@ export function OutagesScreen({
 }) {
   const showFixed = tab === 'fixed'
   const rows = showFixed ? fixed : open
-  // On a phone the open list keeps how long, and the fixed list keeps when
-  // it ended: the one thing to know about each.
+  // On a phone the open list keeps how long in a column, and the fixed list
+  // keeps when it ended: the one thing to know about each. The column a
+  // phone loses is carried in the quiet line under the name instead.
   const startedHide = showFixed ? 'max-lg:hidden' : 'max-sm:hidden'
   const lastedHide = showFixed ? 'max-sm:hidden' : ''
 
@@ -289,8 +297,10 @@ export function OutagesScreen({
                   Ended
                 </th>
               ) : null}
+              {/* An open outage has not lasted anything yet: it is still
+                  going, so its column is not headed as if it were over. */}
               <th scope="col" className={`${TH} ${lastedHide}`}>
-                Lasted
+                {showFixed ? 'Lasted' : 'How long'}
               </th>
             </tr>
           </thead>
@@ -305,8 +315,11 @@ export function OutagesScreen({
               </tr>
             ) : (
               rows.map((row) => {
-                const startMs = Date.parse(row.opened_at)
                 const ended = showFixed ? row.resolved_at : null
+                const length = outageLength(
+                  { opened_at: row.opened_at, resolved_at: ended },
+                  nowMs,
+                )
                 const note = outageNote({
                   linkedTickets: 0,
                   reopenCount: row.reopenCount,
@@ -331,11 +344,30 @@ export function OutagesScreen({
                       >
                         {row.monitorName}
                       </Link>
-                      {note ? (
-                        <p className="mt-px text-[13px] text-muted-foreground">
-                          {note}
-                        </p>
-                      ) : null}
+                      {/* One quiet line. On a phone it starts with what the
+                          hidden column held: when an open outage started,
+                          how long a fixed one lasted. With no note after it
+                          the whole line is for a phone only. */}
+                      <p
+                        className={`mt-px text-[13px] text-muted-foreground${
+                          note ? '' : ' sm:hidden'
+                        }`}
+                      >
+                        <span className="sm:hidden">
+                          {showFixed ? (
+                            `Lasted ${length}${note ? ' · ' : ''}`
+                          ) : (
+                            <>
+                              {'Started '}
+                              <time dateTime={row.opened_at}>
+                                {whenLabel(row.opened_at, nowMs, timeZone)}
+                              </time>
+                              {note ? ' · ' : null}
+                            </>
+                          )}
+                        </span>
+                        {note}
+                      </p>
                     </td>
                     <td
                       className={`${TD} text-secondary-foreground sm:whitespace-nowrap ${startedHide}`}
@@ -356,9 +388,7 @@ export function OutagesScreen({
                     <td
                       className={`${TD} text-secondary-foreground sm:whitespace-nowrap ${lastedHide}`}
                     >
-                      {ended
-                        ? lastedWords(Date.parse(ended) - startMs)
-                        : `${lastedWords(Math.max(0, nowMs - startMs))} so far`}
+                      {length}
                     </td>
                   </tr>
                 )

@@ -233,9 +233,10 @@ describe('statusSentence', () => {
     recovered: 0,
     recoveredCapped: false,
     watching: [] as string[],
-    monitors: 4,
+    systems: { up: 4, down: 0, pending: 0, paused: 0 },
     sweepStale: false,
   }
+  const NONE = { up: 0, down: 0, pending: 0, paused: 0 }
   const CALM = 'Nothing is down and nobody is waiting.'
 
   /**
@@ -311,13 +312,61 @@ describe('statusSentence', () => {
   })
 
   it('does not vouch for systems when none are being watched', () => {
-    const s = statusSentence({ ...base, monitors: 0 })
+    const s = statusSentence({ ...base, systems: NONE })
     expect(s).toBe('Nobody is waiting. No systems are being watched yet.')
     expect(s).not.toContain('Nothing is down')
     // A waiting ticket still comes first, systems or not.
-    expect(statusSentence({ ...base, monitors: 0, waiting: 1 })).toBe(
+    expect(statusSentence({ ...base, systems: NONE, waiting: 1 })).toBe(
       'One request is waiting.',
     )
+  })
+
+  it('does not vouch for a system that has never been checked', () => {
+    expect(statusSentence({ ...base, systems: { ...NONE, pending: 1 } })).toBe(
+      'Nobody is waiting. Your one system has not been checked yet.',
+    )
+    expect(statusSentence({ ...base, systems: { ...NONE, pending: 3 } })).toBe(
+      'Nobody is waiting. None of your three systems have been checked yet.',
+    )
+    expect(statusSentence({ ...base, systems: { ...NONE, up: 8, pending: 1 } })).toBe(
+      'Nobody is waiting. Eight systems are up and one has not been checked yet.',
+    )
+    expect(statusSentence({ ...base, systems: { ...NONE, up: 12, pending: 1 } })).toBe(
+      'Nobody is waiting. 12 systems are up and one has not been checked yet.',
+    )
+  })
+
+  it('does not vouch for a system that is paused', () => {
+    expect(statusSentence({ ...base, systems: { ...NONE, paused: 1 } })).toBe(
+      'Nobody is waiting. Your one system is paused, so it is not being checked.',
+    )
+    expect(statusSentence({ ...base, systems: { ...NONE, up: 7, paused: 2 } })).toBe(
+      'Nobody is waiting. Seven systems are up. Two are paused.',
+    )
+    expect(
+      statusSentence({
+        ...base,
+        systems: { ...NONE, up: 3, paused: 1 },
+        recovered: 1,
+      }),
+    ).toBe(
+      'Nobody is waiting. Three systems are up. One is paused. One came back on its own today.',
+    )
+  })
+
+  it('says nothing is down only when every system answered its last check', () => {
+    const some = [0, 1, 4]
+    for (const up of some) {
+      for (const pending of some) {
+        for (const paused of some) {
+          const s = statusSentence({ ...base, systems: { up, down: 0, pending, paused } })
+          const where = JSON.stringify({ up, pending, paused })
+          const allUp = up > 0 && pending + paused === 0
+          expect(s.includes('Nothing is down'), where).toBe(allUp)
+          expect(s, where).not.toContain('-')
+        }
+      }
+    }
   })
 
   it('does not state an exact count it cannot know', () => {
@@ -335,7 +384,7 @@ describe('statusSentence', () => {
       statusSentence({ ...base, sweepStale: true }),
       statusSentence({ ...base, down: 2, waiting: 1, recovered: 1 }),
       statusSentence({ ...base, watching: ['Mail'] }),
-      statusSentence({ ...base, monitors: 0 }),
+      statusSentence({ ...base, systems: NONE }),
     ]) {
       expect(s).not.toContain('-')
     }
@@ -625,7 +674,9 @@ describe('the list of what needs attention', () => {
     expect(attentionEmpty('all', false)).toBe(
       'Nothing needs your attention right now.',
     )
-    expect(attentionEmpty('systems', false)).toBe('No systems are down.')
+    // The list holds open outages, so that is what its empty line speaks
+    // for. "No systems are down" would vouch for a system nobody has checked.
+    expect(attentionEmpty('systems', false)).toBe('No outages are open.')
     expect(attentionEmpty('requests', false)).toBe('No requests are waiting.')
   })
 
@@ -634,6 +685,7 @@ describe('the list of what needs attention', () => {
       const text = attentionEmpty(show, true)
       expect(text).toContain('monitoring has not run recently')
       expect(text).not.toContain('No systems are down')
+      expect(text).not.toContain('No outages are open')
       expect(text).not.toContain('Nothing needs your attention')
     }
     // Requests do not come from monitoring.
@@ -739,10 +791,16 @@ describe('the recent checks strip', () => {
     expect(latencyPath([120, null, null])).toBeNull()
   })
 
-  it('puts each response time under its own mark, newest on the right', () => {
-    // Two checks sit in the last two of the forty slots: x is 190 + 1.5 and
-    // 195 + 1.5. The slower one is drawn higher, which is a smaller y.
-    expect(latencyPath([100, 300])).toBe('M191.5,10.0 L196.5,2.0')
+  it('puts each response time under its own mark, starting at the left edge', () => {
+    // Two checks sit in the first two of the forty slots, where their marks
+    // are: x is 0 + 1.5 and 5 + 1.5. A short history starts where the column
+    // starts and leaves its room on the right, not a gap on the left. The
+    // slower one is drawn higher, which is a smaller y.
+    expect(latencyPath([100, 300])).toBe('M1.5,10.0 L6.5,2.0')
+    // A full history still ends against the right edge.
+    const full = latencyPath(Array.from({ length: STRIP_SLOTS }, (_, i) => 100 + i))
+    expect(full).toMatch(/^M1\.5,/)
+    expect(full).toMatch(/ L196\.5,2\.0$/)
   })
 
   it('breaks the line where a check has no time, and keeps a lone point', () => {
@@ -750,11 +808,11 @@ describe('the recent checks strip', () => {
     expect(path).not.toBeNull()
     // Two pen strokes: the pair before the failed check, and a dash after it.
     expect(path!.match(/M/g)).toHaveLength(2)
-    expect(path).toMatch(/M195\.5,2\.0 L197\.5,2\.0$/)
+    expect(path).toMatch(/M15\.5,2\.0 L17\.5,2\.0$/)
   })
 
   it('draws a flat history through the middle', () => {
-    expect(latencyPath([150, 150])).toBe('M191.5,6.0 L196.5,6.0')
+    expect(latencyPath([150, 150])).toBe('M1.5,6.0 L6.5,6.0')
   })
 })
 

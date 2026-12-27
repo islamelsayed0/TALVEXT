@@ -221,6 +221,35 @@ describe('ticketNote', () => {
     expect(ticketNote('Anything', '  \n ')).toBeNull()
     expect(ticketNote('Anything', null)).toBeNull()
   })
+
+  it('only drops the name when the message really repeats it, never part of a word', () => {
+    // A name and a description typed apart: "VPN" is not repeated here, it
+    // is the start of another word, and cutting it would change the product.
+    expect(ticketNote('VPN', 'VPNClient stopped responding')).toBe(
+      'VPNClient stopped responding',
+    )
+    expect(ticketNote('Printer', 'Printers on floor 2 are all offline')).toBe(
+      'Printers on floor 2 are all offline',
+    )
+    // A dot inside a number is not the end of the name either.
+    expect(ticketNote('Update to 16', 'Update to 16.2 failed twice')).toBe(
+      'Update to 16.2 failed twice',
+    )
+    // The repeat still goes when the name ends at a space, a mark or the end.
+    expect(ticketNote('VPN', 'VPN: the client stopped responding')).toBe(
+      'the client stopped responding',
+    )
+    expect(ticketNote('VPN', 'vpn is down again')).toBe('is down again')
+    expect(ticketNote('VPN', 'VPN.')).toBeNull()
+  })
+
+  it('still carries on from a name cut short inside a word', () => {
+    // The cut mark says the name is the start of the message, wherever the
+    // cut fell.
+    expect(ticketNote('https://intranet.example/a/very/long…', 'https://intranet.example/a/very/long/path is broken')).toBe(
+      '…/path is broken',
+    )
+  })
 })
 
 describe('the queue', () => {
@@ -285,12 +314,13 @@ describe('the queue', () => {
       /<a[^>]*href="\/dashboard\/tickets\/t1"[^>]*>Reception laptop cannot print<\/a>/,
     )
     expect(what).toContain('Clients are waiting on their documents.')
-    // Two lines exist in the markup and never show together: the note is for
-    // the wide table, the From line for the narrow one.
+    // Two lines exist in the markup. The wide table shows the first alone;
+    // the second, who asked, is for the narrow one.
     const lines = [...what.matchAll(/<p class="([^"]*)"/g)].map((m) => m[1])
     expect(lines).toHaveLength(2)
-    expect(lines[0]).toContain('max-lg:hidden')
-    expect(lines[1]).toContain('lg:hidden')
+    expect(lines[0]).not.toMatch(/(^|\s)(max-)?(sm|md|lg|xl):hidden\b/)
+    expect(lines[0].split(' ')).toContain('lg:line-clamp-1')
+    expect(lines[1].split(' ')).toContain('lg:hidden')
   })
 
   it('names who asked, and how it was raised when not by hand', () => {
@@ -314,11 +344,18 @@ describe('the queue', () => {
 
   it('says the lost race plainly, as a status and not an alert', () => {
     const html = renderQueue({ lostRace: true })
-    expect(html).toMatch(
-      /<p role="status"[^>]*>Someone else just took that one\. It shows their name now\.<\/p>/,
-    )
+    expect(html).toMatch(/<p role="status"[^>]*>Someone else just took that one\.<\/p>/)
     expect(html).not.toContain('role="alert"')
     expect(renderQueue()).not.toContain('role="status"')
+  })
+
+  it('says nothing about the lost race that a filter could make untrue', () => {
+    // On Nobody yet the ticket has just left the list, so the notice may not
+    // point at a row or a name: it has to read true with no rows at all.
+    const html = renderQueue({ lostRace: true, rows: [], filter: { kind: 'nobody' } })
+    const notice = /<p role="status"[^>]*>([\s\S]*?)<\/p>/.exec(html)?.[1] ?? ''
+    expect(text(notice)).toBe('Someone else just took that one.')
+    expect(text(notice)).not.toMatch(/name|shows|below|row/i)
   })
 
   it('says what an empty view means, inside the table', () => {
@@ -433,6 +470,22 @@ describe('the queue on a narrow screen', () => {
     expect(what).toMatch(
       /<p class="[^"]*\blg:hidden\b[^"]*">From Priya Shah<span class="sm:hidden">, <time[^>]*>Dec 22<\/time><\/span><\/p>/,
     )
+  })
+
+  it('keeps what the person wrote under the title, held to two lines', () => {
+    // Similar names are told apart by what was written, and on a phone there
+    // is no other place for it. Two lines at most, so a row stays a row.
+    const note = /<p class="([^"]*)">Clients are waiting on their documents\.<\/p>/.exec(
+      cellsOf(html, 't1')[1],
+    )
+    const classes = (note?.[1] ?? '').split(' ')
+    expect(classes).toContain('line-clamp-2')
+    expect(classes).not.toContain('max-lg:hidden')
+    // A long address or error code with no spaces breaks instead of
+    // widening the table.
+    expect(classes).toContain('[overflow-wrap:anywhere]')
+    // The row with nothing written gets no empty line.
+    expect([...cellsOf(html, 't3')[1].matchAll(/<p\b/g)]).toHaveLength(1)
   })
 
   it('keeps room for the title, and scrolls the table inside its panel instead of the page', () => {
@@ -581,6 +634,15 @@ describe('the rules every screen keeps', () => {
     expect(page).not.toContain('outline-none')
   })
 
+  it('leaves the corners of a wrapped filter row to the kit', () => {
+    // The kit rounds a long row by itself on a phone. A second copy of the
+    // same rule here could drift from it.
+    expect(ui).not.toContain('rounded-[20px]')
+    const nav = /<nav aria-label="Filter tickets" class="([^"]*)"/.exec(renderQueue())?.[1] ?? ''
+    expect(nav.split(' ').filter((c) => c === 'max-[700px]:rounded-[20px]')).toHaveLength(1)
+    expect(nav.split(' ')).toContain('mt-5')
+  })
+
   it('keeps the data layer and the actions out of the screens', () => {
     // Types are erased; anything else from the data layer would need a
     // session to import.
@@ -590,6 +652,13 @@ describe('the rules every screen keeps', () => {
       expect(from).not.toMatch(/actions|@clerk/)
     }
     expect(page).toContain('takeAction={takeTicketAction}')
+  })
+
+  it('counts resolved today on the same clock the rows are written in', () => {
+    // The dates in the table are the organization's. A count of "today" on
+    // another clock would disagree with them every evening west of Greenwich.
+    expect(page).toContain('summarizeTickets(tickets, nowMs, timeZone)')
+    expect(page).not.toMatch(/summarizeTickets\([a-z]+, nowMs\)/)
   })
 
   it('keeps the page to fetching and deciding: no markup of its own', () => {

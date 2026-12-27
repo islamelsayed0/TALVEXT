@@ -26,3 +26,22 @@ export function searchSentence(input: { count: number; q: string }): string | nu
     ? `One title has “${q}” in it.`
     : `${count} titles have “${q}” in them.`
 }
+
+/**
+ * Only the published documents, in the order given.
+ *
+ * The database decides which rows a session receives, and for a member that
+ * is already published documents they are allowed to read. An admin is sent
+ * their organization's drafts as well, because an admin may read them, so
+ * the pages staff read put every list through this first: the reading list,
+ * and the count that decides whether its door is drawn, show an admin what a
+ * member would get and never a draft.
+ *
+ * This is not the boundary between organizations or audiences. Row level
+ * security is, and tests/isolation proves it against a real database.
+ */
+export function publishedOnly<T extends { status: string }>(
+  articles: readonly T[],
+): T[] {
+  return articles.filter((a) => a.status === 'published')
+}

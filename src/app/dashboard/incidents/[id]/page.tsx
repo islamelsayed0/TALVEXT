@@ -4,7 +4,8 @@ import { requireAdmin } from '@/lib/auth/org-viewer'
 import { getIncident, listIncidentEvents } from '@/lib/db/incidents'
 import { listTicketsForIncident } from '@/lib/db/tickets'
 import type { TicketStatus } from '@/lib/db/types'
-import { elapsedSince, incidentDuration, incidentTicketPrefill } from '../ui'
+import { getOrgTimezone } from '@/lib/db/usage'
+import { incidentTicketPrefill } from '../ui'
 import { OutageScreen } from './ui'
 
 export const metadata = { title: 'Outage — Talvext' }
@@ -27,11 +28,15 @@ export default async function IncidentDetailPage({
   const incident = await getIncident(id)
   if (!incident) notFound()
 
-  const [events, viewer, linkedTickets] = await Promise.all([
-    listIncidentEvents(incident.id),
-    requireAdmin(),
-    listTicketsForIncident(incident.id),
-  ])
+  const [events, viewer, linkedTickets, { timezone: timeZone }] =
+    await Promise.all([
+      listIncidentEvents(incident.id),
+      requireAdmin(),
+      listTicketsForIncident(incident.id),
+      // Every time on the page is said on the organization's clock, as the
+      // Outages list says it.
+      getOrgTimezone(),
+    ])
   const open = incident.status === 'open'
   const reopenCount = events.filter((e) => e.event_type === 'reopened').length
 
@@ -61,10 +66,9 @@ export default async function IncidentDetailPage({
         open,
         openedAt: incident.opened_at,
         resolvedAt: incident.resolved_at,
-        duration: open
-          ? elapsedSince(incident.opened_at)
-          : incidentDuration(incident),
       }}
+      nowMs={new Date().getTime()}
+      timeZone={timeZone}
       events={events.map((event) => ({
         id: event.id,
         type: event.event_type,

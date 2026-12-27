@@ -98,6 +98,8 @@ export default async function MonitorDetailPage({
         pause: pauseMonitorAlertsAction,
         resume: resumeMonitorAlertsAction,
       }}
+      nowMs={nowMs}
+      timeZone={timeZone}
     />
   )
 }

@@ -12,6 +12,7 @@ import { getOrgTimezone } from '@/lib/db/usage'
 import { sendToItAction } from '../_staff/actions'
 import { buildLately, ownList, staffHeadline } from '../_staff/lib'
 import { type AssistantNote, StaffHome } from '../_staff/ui'
+import { publishedOnly } from './articles/lib'
 
 export const metadata = { title: 'Home — Talvext' }
 
@@ -76,7 +77,7 @@ export default async function StaffHomePage({
   const askOpen = entry === 'byok' || entry === 'managed'
   // What this session can actually read (RLS already decided); the door only
   // appears when there is something behind it.
-  const readable = articles.filter((a) => a.status === 'published').length
+  const readable = publishedOnly(articles).length
 
   const { items, more } = buildLately({ tickets, userId: viewer.userId })
 

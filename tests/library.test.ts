@@ -36,11 +36,22 @@ describe('librarySentence', () => {
 
   it('says what the documents are for, then leads with drafts', () => {
     expect(librarySentence({ total: 7, drafts: 2 })).toBe(
-      'The assistant answers from these. 2 of 7 are drafts.',
+      'Staff can read the published ones, and the assistant answers from them when it is set up. 2 of 7 are drafts.',
     )
     expect(librarySentence({ total: 3, drafts: 1 })).toBe(
-      'The assistant answers from these. 1 of 3 is a draft.',
+      'Staff can read the published ones, and the assistant answers from them when it is set up. 1 of 3 is a draft.',
     )
+  })
+
+  it('promises the assistant only when it is set up, and only the published documents', () => {
+    // An office may have no assistant at all, and a draft is never answered
+    // from. The sentence has to be true in both cases.
+    for (const [total, drafts] of [[7, 2], [3, 1], [7, 0], [1, 0]]) {
+      const s = librarySentence({ total, drafts })
+      expect(s, s).toContain('when it is set up')
+      expect(s, s).not.toMatch(/The assistant answers from (these|this document)\./)
+    }
+    expect(librarySentence({ total: 7, drafts: 2 })).toContain('the published ones')
   })
 
   it('says staff can read nothing while nothing is published', () => {
@@ -55,10 +66,10 @@ describe('librarySentence', () => {
 
   it('counts the documents once every one is published', () => {
     expect(librarySentence({ total: 7, drafts: 0 })).toBe(
-      'The assistant answers from these. All 7 are published.',
+      'Staff can read these, and the assistant answers from them when it is set up. All 7 are published.',
     )
     expect(librarySentence({ total: 1, drafts: 0 })).toBe(
-      'The assistant answers from this document. It is published.',
+      'Staff can read this document, and the assistant answers from it when it is set up. It is published.',
     )
   })
 
@@ -114,7 +125,10 @@ describe('row labels', () => {
 
   it('says who a document is for', () => {
     expect(audienceLabel([])).toBe('For everyone')
-    expect(audienceLabel(['onsite', 'printers'])).toBe('For onsite, printers')
+    // Tags are whatever an admin typed, so they are shown as a list of
+    // labels and never dropped into a sentence as if they were words.
+    expect(audienceLabel(['onsite', 'printers'])).toBe('Only for: onsite, printers')
+    expect(audienceLabel(['it'])).toBe('Only for: it')
   })
 
   it('says how long ago a document changed, as a duration', () => {
@@ -305,7 +319,9 @@ describe('the pages, by their source', () => {
   })
 
   it('give each list a tab title of its own, since no two pages may share one', () => {
-    expect(read('src/app/dashboard/articles/page.tsx')).toContain("title: 'Library — Talvext'")
+    expect(read('src/app/dashboard/articles/page.tsx')).toContain(
+      "title: 'Manage documents — Talvext'",
+    )
     expect(read('src/app/dashboard/help/articles/page.tsx')).toContain(
       "title: 'Documents — Talvext'",
     )
@@ -319,7 +335,14 @@ describe('the pages, by their source', () => {
   })
 
   it('still show a reader only what is published', () => {
-    expect(read('src/app/dashboard/help/articles/page.tsx')).toContain("a.status === 'published'")
+    // The list puts every row it is sent through publishedOnly, the one
+    // filter, which documents-screen.test.tsx runs with a draft in its input.
+    expect(read('src/app/dashboard/help/articles/page.tsx')).toMatch(
+      /publishedOnly\(\s*await listArticles\(/,
+    )
+    expect(read('src/app/dashboard/help/articles/lib.ts')).toContain(
+      "a.status === 'published'",
+    )
     expect(read('src/app/dashboard/help/articles/[id]/page.tsx')).toContain(
       "article.status !== 'published'",
     )

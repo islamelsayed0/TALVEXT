@@ -346,10 +346,11 @@ export function LibraryScreen({
         <TablePanel className="mt-5">
           <div className="flex flex-col items-start gap-4 px-[18px] py-6 max-[359px]:px-3">
             <p className="max-w-[38rem] text-[14px] text-pretty text-secondary-foreground">
-              Write a guide here and your staff can read it under Documents.
-              The assistant answers from it too. Pick the question you answer
-              most often. A document starts as a draft, and you choose who can
-              read it before you publish.
+              Write a guide here. Once you publish it, your staff can read it
+              under Documents, and the assistant answers from it when it is
+              set up. Pick the question you answer most often. A document
+              starts as a draft, and you choose who can read it before you
+              publish.
             </p>
             <Link href={NEW} className={PILL}>
               Write a document

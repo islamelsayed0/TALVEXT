@@ -19,11 +19,16 @@ export type LibraryHeadline = {
 }
 
 /**
- * The sentence under the page name. It says what the documents are for (the
- * assistant answers from the published ones, which the chat's own retrieval
- * guarantees) and leads with drafts, because a draft is the one thing here
- * that is waiting on the admin. The counts are of every document, so the
- * sentence does not change while a search is on.
+ * The sentence under the page name. It says what the documents are for and
+ * counts the drafts, because a draft is the one thing here that is waiting
+ * on the admin. The counts are of every document, so the sentence does not
+ * change while a search is on.
+ *
+ * It claims only what holds for every organization. Staff read what is
+ * published, never a draft, and the assistant answers from the published
+ * documents only (the chat's own retrieval filters to them). An organization
+ * may have no assistant at all, and this screen does not know, so the
+ * sentence says "when it is set up" instead of promising answers.
  */
 export function librarySentence(input: { total: number; drafts: number }): string {
   const total = Math.max(0, input.total)
@@ -36,10 +41,10 @@ export function librarySentence(input: { total: number; drafts: number }): strin
   }
   if (drafts === 0) {
     return total === 1
-      ? 'The assistant answers from this document. It is published.'
-      : `The assistant answers from these. All ${total} are published.`
+      ? 'Staff can read this document, and the assistant answers from it when it is set up. It is published.'
+      : `Staff can read these, and the assistant answers from them when it is set up. All ${total} are published.`
   }
-  return `The assistant answers from these. ${drafts} of ${total} ${
+  return `Staff can read the published ones, and the assistant answers from them when it is set up. ${drafts} of ${total} ${
     drafts === 1 ? 'is a draft' : 'are drafts'
   }.`
 }
@@ -65,10 +70,16 @@ export function filterSentence(input: {
     : `${shown} titles${where} have “${q}” in them.`
 }
 
-/** Who a document is for, in a few words. Admin side only: staff never see
- * the word tags, or any sign that other documents exist. */
+/**
+ * Who a document is for, in a few words. Admin side only: staff never see
+ * the word tags, or any sign that other documents exist.
+ *
+ * A tag is free text an admin typed ("it", "onsite", "frontdesk"), and there
+ * is no stored name to show in its place. So the tags are set after a colon
+ * as the labels they are. Run into a sentence, "For it" reads as a typo.
+ */
 export function audienceLabel(tags: readonly string[]): string {
-  return tags.length === 0 ? 'For everyone' : `For ${tags.join(', ')}`
+  return tags.length === 0 ? 'For everyone' : `Only for: ${tags.join(', ')}`
 }
 
 /** "a", "a or b", "a, b or c": a member needs only one of the tags. */
@@ -194,8 +205,38 @@ const ADMIN_LIST = '/dashboard/articles'
 const READING_LIST = '/dashboard/help/articles'
 
 /**
+ * One group per name. The data layer keeps a document with no category
+ * apart from one whose category is spelled the same as the label it gives
+ * the uncategorized ("General"), and hands back two groups under one name.
+ * On the screen that is one folder: a person cannot tell two folders called
+ * General apart, and a list may not hold two items under the same key. The
+ * merged group sits where the last of its parts sat, which keeps General at
+ * the end, and its documents go back in title order.
+ */
+function oneGroupPerName(
+  groups: ReadonlyArray<{ category: string; articles: readonly Article[] }>,
+): Array<{ category: string; articles: readonly Article[] }> {
+  const byName = new Map<string, Article[]>()
+  for (const group of groups) {
+    const earlier = byName.get(group.category)
+    if (earlier === undefined) {
+      byName.set(group.category, [...group.articles])
+    } else {
+      // Deleted and set again, so the name takes its latest place.
+      byName.delete(group.category)
+      byName.set(
+        group.category,
+        [...earlier, ...group.articles].sort((a, b) => a.title.localeCompare(b.title)),
+      )
+    }
+  }
+  return [...byName].map(([category, articles]) => ({ category, articles }))
+}
+
+/**
  * Folders from documents already grouped by category (groupArticlesByCategory
- * in the data layer does the grouping and the order).
+ * in the data layer does the grouping and the order). Two groups under one
+ * name become one folder.
  *
  * A folder starts open when a search or a single category is in force, when
  * the screen holds OPEN_FOLDERS_UNTIL documents or fewer, or, for an admin,
@@ -214,7 +255,7 @@ export function buildFolders(
   },
 ): Folder[] {
   const onScreen = groups.reduce((n, g) => n + g.articles.length, 0)
-  return groups
+  return oneGroupPerName(groups)
     .filter((group) => group.articles.length > 0)
     .map((group) => {
       const drafts = group.articles.filter((a) => a.status === 'draft').length

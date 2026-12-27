@@ -2,7 +2,7 @@ import { requireAdmin } from '@/lib/auth/org-viewer'
 import { isLowStock, listInventoryItems } from '@/lib/db/inventory'
 import { getOrgTimezone } from '@/lib/db/usage'
 
-import { InventoryScreen } from './ui'
+import { InventoryScreen, inventoryView } from './ui'
 
 export const metadata = { title: 'Inventory — Talvext' }
 
@@ -25,14 +25,17 @@ export default async function InventoryPage({
   const q = asString(sp.q)
   const lowOnly = asString(sp.low) === '1'
 
-  // Two reads, the articles construction: the narrowed rows to show, and
-  // the unfiltered set for the header counts so they never lose meaning
-  // while a filter is active. The timezone is for the day an item changed.
-  const [items, all, { timezone: timeZone }] = await Promise.all([
-    listInventoryItems({ q: q || undefined, lowOnly }),
+  // Two reads: everything the search matched, and the whole inventory. The
+  // sentence under the page name counts the whole inventory, so it never
+  // loses meaning while a search is on. The filters count inside the search,
+  // so the number on a filter is the number of rows it shows. The timezone
+  // is for the day an item changed.
+  const [matched, all, { timezone: timeZone }] = await Promise.all([
+    listInventoryItems({ q: q || undefined }),
     listInventoryItems(),
     getOrgTimezone(),
   ])
+  const { items, found } = inventoryView(matched, lowOnly)
   const nowMs = new Date().getTime()
 
   return (
@@ -40,6 +43,7 @@ export default async function InventoryPage({
       items={items}
       total={all.length}
       low={all.filter(isLowStock).length}
+      found={found}
       q={q}
       lowOnly={lowOnly}
       nowMs={nowMs}

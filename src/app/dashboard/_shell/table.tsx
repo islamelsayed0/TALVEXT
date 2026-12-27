@@ -43,8 +43,14 @@ export const MORE =
   'text-[13px] text-secondary-foreground underline underline-offset-[3px] hover:text-foreground max-lg:-my-3 max-lg:inline-block max-lg:py-3 max-lg:leading-5'
 
 /** The name of a row, when it leads somewhere. Bold, underlined on hover and
- * on focus through the global ring. */
-export const ROW_NAME = 'font-semibold text-foreground hover:underline'
+ * on focus through the global ring. On a narrow screen the padding and its
+ * negative margin give a thumb 44px without moving a line, and a name with
+ * no spaces in it breaks instead of pushing the page sideways. */
+export const ROW_NAME =
+  'font-semibold text-foreground [overflow-wrap:anywhere] hover:underline max-lg:-my-3 max-lg:inline-block max-lg:py-3'
+
+/** The line above a detail page's title that leads back to its list. */
+export const CRUMB = 'mb-2 text-[13px] text-muted-foreground [overflow-wrap:anywhere]'
 
 /** The quiet line under a table. */
 export const FOOTNOTE = 'mt-3 px-3 text-[13px] text-muted-foreground'
@@ -88,7 +94,7 @@ export function ScreenHead({
   return (
     <div className="flex flex-wrap items-start justify-between gap-x-5 gap-y-3">
       <div className="min-w-0">
-        <h1 className="text-[26px] leading-[1.15] font-bold tracking-[-0.022em] text-foreground">
+        <h1 className="text-[26px] leading-[1.15] font-bold tracking-[-0.022em] [overflow-wrap:anywhere] text-foreground">
           {title}
         </h1>
         {sentence ? (
@@ -131,7 +137,11 @@ export function SegTabs({
   return (
     <nav
       aria-label={label}
-      className={`glass-seg inline-flex max-w-full flex-wrap gap-0.5 p-[3px] ${className}`}
+      // A long row wraps on a phone, and a full pill around two lines reads
+      // as a blob, so there it takes a plain rounded corner.
+      className={`glass-seg inline-flex max-w-full flex-wrap gap-0.5 p-[3px] ${
+        tabs.length > 4 ? 'max-[700px]:rounded-[20px]' : ''
+      } ${className}`}
     >
       {tabs.map((tab) => (
         <Link

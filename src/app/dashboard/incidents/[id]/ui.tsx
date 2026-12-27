@@ -4,6 +4,7 @@ import { StatusText } from '@/components/status-mark'
 import type { TicketStatus } from '@/lib/db/types'
 
 import {
+  CRUMB,
   LAST_ROW,
   MORE,
   PILL,
@@ -16,9 +17,8 @@ import {
   TD_EMPTY,
   TH,
 } from '../../_shell/table'
-import { formatUtc } from '../../monitors/ui'
 import { TicketStatusBadge } from '../../tickets/ui'
-import { IncidentBadge } from '../ui'
+import { IncidentBadge, lastedWords, outageDetail, whenLabel } from '../ui'
 
 /**
  * One outage: the record of a system going down and coming back. The list of
@@ -26,6 +26,10 @@ import { IncidentBadge } from '../ui'
  * Talvext when it happened and nobody can edit or remove one.
  *
  * Presentation only. The page fetches and decides.
+ *
+ * Every time is said on the organization's clock and every length of time
+ * in whole words, both as the Outages list says them, so an outage reads
+ * the same on the list and here.
  */
 
 export type OutageScreenProps = {
@@ -37,9 +41,11 @@ export type OutageScreenProps = {
     open: boolean
     openedAt: string
     resolvedAt: string | null
-    /** How long it has been going, or how long it lasted, already worded. */
-    duration: string
   }
+  /** Now, for "today" and for how long an open outage has been going. */
+  nowMs: number
+  /** The organization clock every time here is said on. */
+  timeZone: string
   /** Oldest first. */
   events: ReadonlyArray<{
     id: string
@@ -89,14 +95,26 @@ function Fact({
 
 export function OutageScreen({
   outage,
+  nowMs,
+  timeZone,
   events,
   isAdmin,
   createTicketHref,
   tickets,
 }: OutageScreenProps) {
+  const when = (iso: string) => (
+    <time dateTime={iso}>{whenLabel(iso, nowMs, timeZone)}</time>
+  )
+  // How long it has been going, or how long it lasted.
+  const startMs = Date.parse(outage.openedAt)
+  const duration = lastedWords(
+    outage.open || outage.resolvedAt === null
+      ? Math.max(0, nowMs - startMs)
+      : Date.parse(outage.resolvedAt) - startMs,
+  )
   return (
     <ScreenPage>
-      <p className="mb-2.5 text-[13px] text-muted-foreground">
+      <p className={CRUMB}>
         <Link href="/dashboard/incidents" className={MORE}>
           Outages
         </Link>{' '}
@@ -110,8 +128,8 @@ export function OutageScreen({
             <IncidentBadge status={outage.open ? 'open' : 'resolved'} />
             <span>
               {outage.open
-                ? `Down for ${outage.duration} so far.`
-                : `It lasted ${outage.duration}.`}
+                ? `Down for ${duration} so far.`
+                : `It lasted ${duration}.`}
             </span>
           </span>
         }
@@ -138,16 +156,10 @@ export function OutageScreen({
               </span>
             ) : null}
           </Fact>
-          <Fact name="Began">
-            <time dateTime={outage.openedAt}>{formatUtc(outage.openedAt)}</time>
-          </Fact>
-          <Fact name={outage.open ? 'Going for' : 'Lasted'}>{outage.duration}</Fact>
+          <Fact name="Began">{when(outage.openedAt)}</Fact>
+          <Fact name={outage.open ? 'Going for' : 'Lasted'}>{duration}</Fact>
           <Fact name="Resolved" className="max-lg:col-span-full lg:col-span-2">
-            {outage.resolvedAt ? (
-              <time dateTime={outage.resolvedAt}>{formatUtc(outage.resolvedAt)}</time>
-            ) : (
-              'Not yet'
-            )}
+            {outage.resolvedAt ? when(outage.resolvedAt) : 'Not yet'}
           </Fact>
         </dl>
       </section>
@@ -155,7 +167,7 @@ export function OutageScreen({
       <section aria-labelledby="timeline-title">
         <SectionHead id="timeline-title" title="What happened" />
         <p className="mt-1 text-[13px] text-muted-foreground">
-          Written by Talvext as it happened, oldest first. Times are UTC.
+          Written by Talvext as it happened, oldest first.
         </p>
         <TablePanel>
           <table aria-labelledby="timeline-title" className={TABLE}>
@@ -187,10 +199,13 @@ export function OutageScreen({
                     label: event.type,
                     tone: 'down' as const,
                   }
+                  // Stored before the product said "system" and "outage",
+                  // or after: either way it reads in today's words.
+                  const detail = outageDetail(event.detail)
                   return (
                     <tr key={event.id} className={LAST_ROW}>
                       <td className={`${TD} text-secondary-foreground sm:whitespace-nowrap`}>
-                        <time dateTime={event.at}>{formatUtc(event.at)}</time>
+                        {when(event.at)}
                       </td>
                       <td className={TD}>
                         <StatusText
@@ -201,14 +216,14 @@ export function OutageScreen({
                         />
                         {/* On a narrow screen the detail has no column of its
                             own, so it sits under the event it explains. */}
-                        {event.detail ? (
+                        {detail ? (
                           <p className="mt-px text-[13px] text-muted-foreground lg:hidden">
-                            {event.detail}
+                            {detail}
                           </p>
                         ) : null}
                       </td>
                       <td className={`${TD} text-[13px] text-muted-foreground max-lg:hidden`}>
-                        {event.detail ?? ''}
+                        {detail ?? ''}
                       </td>
                     </tr>
                   )
@@ -222,7 +237,8 @@ export function OutageScreen({
       {isAdmin || tickets.length > 0 ? (
         <section aria-labelledby="tickets-title">
           <SectionHead id="tickets-title" title="Tickets about this outage" />
-          {isAdmin ? (
+          {/* An invitation, so it goes once there is a ticket to show. */}
+          {isAdmin && tickets.length === 0 ? (
             <p className="mt-1 text-[13px] text-muted-foreground">
               Open a ticket to track the work this outage needs. It stays
               linked here.

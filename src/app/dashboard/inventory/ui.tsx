@@ -68,6 +68,29 @@ export function inventorySentence(input: { total: number; low: number }): string
   } running low.`
 }
 
+/**
+ * What the list shows for a search: the rows of the filter in force, and how
+ * many rows each filter would show.
+ *
+ * The filters keep the search when one is chosen, so their counts are taken
+ * inside it. Counted over the whole inventory, "Running low 8" beside a
+ * search that matched two healthy items would lead to an empty table.
+ *
+ * `matched` is every item the search found, whatever its stock, in the order
+ * the data layer gives (low first, then by name). With no search that is the
+ * whole inventory, and the counts are the ones the sentence gives.
+ */
+export function inventoryView<T extends Pick<InventoryItem, 'quantity' | 'min_stock'>>(
+  matched: readonly T[],
+  lowOnly: boolean,
+): { items: T[]; found: { all: number; low: number } } {
+  const low = matched.filter(isLowStock)
+  return {
+    items: lowOnly ? low : [...matched],
+    found: { all: matched.length, low: low.length },
+  }
+}
+
 /** The list's address for a choice of filter, keeping the search. */
 export function inventoryHref(input: { low: boolean; q: string }): string {
   const params = new URLSearchParams()
@@ -103,6 +126,7 @@ export function InventoryScreen({
   items,
   total,
   low,
+  found,
   q,
   lowOnly,
   nowMs,
@@ -114,6 +138,9 @@ export function InventoryScreen({
   total: number
   /** How many of those are at or under their minimum. */
   low: number
+  /** How many rows each filter shows for the search in force: the counts in
+   * the filter row. The sentence above keeps to the whole inventory. */
+  found: { all: number; low: number }
   q: string
   lowOnly: boolean
   nowMs: number
@@ -154,14 +181,14 @@ export function InventoryScreen({
                 {
                   key: 'all',
                   label: 'All',
-                  count: total,
+                  count: found.all,
                   href: inventoryHref({ low: false, q }),
                   current: !lowOnly,
                 },
                 {
                   key: 'low',
                   label: 'Running low',
-                  count: low,
+                  count: found.low,
                   href: inventoryHref({ low: true, q }),
                   current: lowOnly,
                 },
@@ -218,7 +245,7 @@ export function InventoryScreen({
                         <span className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5">
                           <Link
                             href={`${INVENTORY}/${item.id}/edit`}
-                            className={`${ROW_NAME} max-lg:-my-3 max-lg:inline-block max-lg:py-3 max-lg:leading-5`}
+                            className={`${ROW_NAME} max-lg:leading-5`}
                           >
                             {item.name}
                           </Link>
@@ -243,6 +270,14 @@ export function InventoryScreen({
                             {item.serial_number ? (
                               <span>Serial {item.serial_number}</span>
                             ) : null}
+                          </p>
+                        ) : null}
+                        {/* The narrow table has no Where column, so the
+                            place rides here. Hidden where the column shows
+                            it. An item with no place gets no line. */}
+                        {item.location ? (
+                          <p className="mt-px text-[13px] [overflow-wrap:anywhere] text-muted-foreground lg:hidden">
+                            Where: {item.location}
                           </p>
                         ) : null}
                       </td>

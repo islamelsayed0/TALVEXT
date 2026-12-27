@@ -70,20 +70,6 @@ export function TicketStatusBadge({ status }: { status: TicketStatus }) {
   )
 }
 
-/**
- * The chip marking a comment as an internal note in the admin trail. Muted
- * styling plus the word, because colour alone is not a label: an admin
- * skimming needs to know at a glance which of these the requester can read,
- * and the answer has to survive being read quickly.
- */
-export function InternalChip() {
-  return (
-    <span className="rounded-mini border border-divider px-1.5 py-0.5 text-[11px] font-medium tracking-wide text-quiet uppercase">
-      Internal
-    </span>
-  )
-}
-
 export const ticketFieldClass =
   'w-full rounded-field border border-input bg-field px-4 text-sm text-field-text transition-colors placeholder:text-placeholder focus:border-(--ring) focus:bg-field-focus'
 
@@ -104,9 +90,6 @@ export function FormError({ message }: { message?: string }) {
 
 const TABLE = 'w-full border-collapse text-[14px]'
 const ROW = `${LAST_ROW} transition-colors duration-150 hover:bg-(--tile-bg)`
-/** The name of a row, with room for a thumb on a narrow screen. The padding
- * and its negative margin give 44px without moving a line. */
-const ROW_LINK = `${ROW_NAME} max-lg:-my-3 max-lg:inline-block max-lg:py-3`
 /** The one quiet line a row may carry under its name. */
 const ROW_NOTE = 'mt-px text-[13px] text-muted-foreground'
 const STATUS_CELL = 'text-[13px] font-semibold'
@@ -124,6 +107,13 @@ function count(n: number, word: string): string {
  * as its name and the whole message as its description, so the description
  * would repeat the name word for word. The repeat is dropped and only what
  * follows it is shown. Null when nothing is left to add.
+ *
+ * It is only a repeat when the name ends where the description's own words
+ * do: at the end, at a space, or at a mark that closes a sentence. A name
+ * and a description typed apart can share their first letters ("VPN" and
+ * "VPNClient stopped responding"), and cutting there would change what the
+ * person wrote. A name that was cut short carries its own mark, so it may
+ * stop anywhere.
  */
 export function ticketNote(title: string, description: string | null): string | null {
   const text = (description ?? '').replace(/\s+/g, ' ').trim()
@@ -133,7 +123,11 @@ export function ticketNote(title: string, description: string | null): string | 
   if (name === '' || !text.toLowerCase().startsWith(name.toLowerCase())) {
     return text
   }
-  const rest = text.slice(name.length).replace(/^[\s.!?,;:]+/, '')
+  const after = text.slice(name.length)
+  // The end, a space, or closing marks with a space or the end after them.
+  // A dot inside "16.2" is neither.
+  if (!cut && !/^(?:$|\s|[.!?,;:]+(?:\s|$))/.test(after)) return text
+  const rest = after.replace(/^[\s.!?,;:]+/, '')
   if (rest === '') return null
   // A name cut short mid sentence continues here, and says so.
   return cut ? `…${rest}` : rest
@@ -290,11 +284,12 @@ function WhoHasIt({
 /**
  * The IT team's queue: a sentence that says where things stand, the views as
  * one row of filters with their counts, and one dense table. The title is the
- * strongest thing in a row, with one quiet line under it at most.
+ * strongest thing in a row, with what the person wrote under it and no more
+ * than that in the wide table.
  *
  * On a narrow screen the From and Since columns give their room to the
- * title, and what they said rides in the quiet line instead. Status and Who
- * has it are never hidden.
+ * title, and what they said rides in a quiet line of its own under what the
+ * person wrote. Status and Who has it are never hidden.
  */
 export function TicketsScreen({
   sentence,
@@ -324,23 +319,18 @@ export function TicketsScreen({
         </Link>
       </ScreenHead>
 
-      {/* Six choices wrap onto more than one line on a phone, where a full
-          pill would bulge; there the row takes the panel's corner instead. */}
-      <SegTabs
-        label="Filter tickets"
-        tabs={tabs}
-        className="mt-5 max-[700px]:rounded-[20px]"
-      />
+      <SegTabs label="Filter tickets" tabs={tabs} />
 
-      {/* The lost race, said plainly and announced on arrival. The row below
-          already shows whose it is now, so this only explains why the press
-          did not do what was asked. */}
+      {/* The lost race, said plainly and announced on arrival. It only
+          explains why the press did not do what was asked, and points at
+          nothing: on a view such as Nobody yet the ticket has just left the
+          list, so there may be no row and no name to point at. */}
       {lostRace ? (
         <p
           role="status"
           className="glass-panel mt-3 px-[18px] py-3 text-[14px] text-secondary-foreground"
         >
-          Someone else just took that one. It shows their name now.
+          Someone else just took that one.
         </p>
       ) : null}
 
@@ -384,11 +374,17 @@ export function TicketsScreen({
                     />
                   </td>
                   <td className={`${TD} max-sm:min-w-24`}>
-                    <Link href={`/dashboard/tickets/${row.id}`} className={ROW_LINK}>
+                    <Link href={`/dashboard/tickets/${row.id}`} className={ROW_NAME}>
                       {row.title}
                     </Link>
+                    {/* What the person wrote, at every width: it is what
+                        tells two tickets with the same name apart. One line
+                        in the wide table, two where the title column is
+                        narrow, and a word with no spaces in it breaks. */}
                     {row.note ? (
-                      <p className={`${ROW_NOTE} line-clamp-1 max-lg:hidden`}>
+                      <p
+                        className={`${ROW_NOTE} line-clamp-2 [overflow-wrap:anywhere] lg:line-clamp-1`}
+                      >
                         {row.note}
                       </p>
                     ) : null}
@@ -556,7 +552,7 @@ export function MyRequestsScreen({
                       />
                     </td>
                     <td className={TD}>
-                      <Link href={`/dashboard/tickets/${row.id}`} className={ROW_LINK}>
+                      <Link href={`/dashboard/tickets/${row.id}`} className={ROW_NAME}>
                         {row.title}
                       </Link>
                       {/* A phone has no room for the third column, so its

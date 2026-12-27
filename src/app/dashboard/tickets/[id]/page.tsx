@@ -15,6 +15,7 @@ import {
   TICKET_STATUSES,
 } from '@/lib/db/tickets'
 import type { TicketStatus } from '@/lib/db/types'
+import { getOrgTimezone } from '@/lib/db/usage'
 import {
   addTicketCommentAction,
   adminCloseTicketAction,
@@ -60,10 +61,14 @@ export default async function TicketDetailPage({
   const ticket = await getTicket(id)
   if (!ticket) notFound()
 
-  const [viewer, comments, events] = await Promise.all([
+  const nowMs = new Date().getTime()
+  // The zone is for the times on the page: the organization's own clock, as
+  // on the list this ticket is opened from.
+  const [viewer, comments, events, { timezone: timeZone }] = await Promise.all([
     getTicketViewer(),
     listTicketComments(ticket.id),
     listTicketEvents(ticket.id),
+    getOrgTimezone(),
   ])
   // One lookup for every person on the page, the owner included.
   const names = await resolveUserNames([
@@ -147,6 +152,8 @@ export default async function TicketDetailPage({
 
   return (
     <TicketScreen
+      nowMs={nowMs}
+      timeZone={timeZone}
       ticket={{
         id: ticket.id,
         title: ticket.title,

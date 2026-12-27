@@ -50,10 +50,6 @@ const NOTE_COPY: Record<'capped' | 'unavailable', string> = {
     'The assistant is unavailable right now. Nothing upgrades or gets charged on its own.',
 }
 
-/** The name of a row, with room for a thumb on a narrow screen. The padding
- * and its negative margin give 44px without moving a line. */
-const ROW_LINK = `${ROW_NAME} max-lg:-my-3 max-lg:inline-block max-lg:py-3`
-
 const NOTE = 'mt-5 max-w-[62ch] text-[13px] text-pretty text-muted-foreground'
 
 export function StaffHome({
@@ -178,7 +174,7 @@ export function StaffHome({
                         <td className={TD}>
                           <Link
                             href={`/dashboard/tickets/${t.id}`}
-                            className={ROW_LINK}
+                            className={ROW_NAME}
                           >
                             {t.title}
                           </Link>
@@ -203,7 +199,9 @@ export function StaffHome({
           {older ? (
             <p className={FOOTNOTE}>
               {older}{' '}
-              <Link href={own.all.href} className={MORE}>
+              {/* The whole list, not the recent one: the sentence counts
+                  requests the recent view leaves out. */}
+              <Link href={own.everything} className={MORE}>
                 See all of them
               </Link>
               .

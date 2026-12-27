@@ -13,7 +13,6 @@ import {
 import type { TicketStatus } from '@/lib/db/types'
 import { getOrgTimezone } from '@/lib/db/usage'
 
-import { sinceLabel } from '../_home/lib'
 import { summarizeTickets } from '../_overview/lib'
 import { requestLine } from '../_staff/lib'
 import { takeTicketAction } from './actions'
@@ -27,6 +26,7 @@ import {
   ticketNote,
   TicketsScreen,
 } from './ui'
+import { ticketWhen } from './when'
 
 export const metadata = { title: 'Tickets — Talvext' }
 
@@ -58,9 +58,9 @@ export default async function TicketsPage({
 
   const nowMs = new Date().getTime()
   /** When something happened, on the organization clock: the time of day
-   * for today, the date for any other day. */
-  const when = (iso: string, timeZone: string) =>
-    sinceLabel({ kind: 'ticket', since: iso }, nowMs, timeZone)
+   * for today, the date for any other day. The ticket's own page reads from
+   * the same helper. */
+  const when = (iso: string, timeZone: string) => ticketWhen(iso, nowMs, timeZone)
 
   // The requester's list has its own rule (settled longer than a week, or
   // removed by hand, drops off) so it takes its own query. Admin lists are
@@ -72,7 +72,7 @@ export default async function TicketsPage({
         listTicketsForRequester(showAll, nowMs),
         getOrgTimezone(),
       ])
-    const counts = summarizeTickets(mine, nowMs)
+    const counts = summarizeTickets(mine, nowMs, timeZone)
     // With everything shown, the hidden ones are among the rows.
     const recent = showAll ? mine.length - hiddenCount : mine.length
     const everything = showAll ? mine.length : mine.length + hiddenCount
@@ -131,7 +131,9 @@ export default async function TicketsPage({
     listTicketsWithPeople(),
     getOrgTimezone(),
   ])
-  const counts = summarizeTickets(tickets, nowMs)
+  // "Resolved today" is the organization's own day, the clock the Since
+  // column is written on.
+  const counts = summarizeTickets(tickets, nowMs, timeZone)
   const rows = filterTickets(tickets, filter)
   // Set by the take action when somebody else got there a moment earlier.
   const lostRace = asString(sp.notice) === 'already_taken'

@@ -1,7 +1,6 @@
 import Link from 'next/link'
 
 import { StatusText } from '@/components/status-mark'
-import { SUPPRESS_PRESET_HOURS } from '@/lib/db/monitors'
 import { certBand, certDaysLeft } from '@/lib/monitoring/cert-alerts'
 import type { Monitor } from '@/lib/db/types'
 
@@ -10,6 +9,7 @@ import {
   checksWords,
   sortSystems,
   spanWords,
+  systemsSentence,
   uptimeWords,
 } from '../_home/lib'
 import { MiniSpark, UptimeStrip } from '../_overview/ui'
@@ -30,12 +30,11 @@ import {
   TH_NUM,
   type SegTab,
 } from '../_shell/table'
-import { pauseMonitorAlertsAction, resumeMonitorAlertsAction } from './actions'
 
 /**
  * Shared server rendered pieces for the monitors screens. No client
- * components here: every form posts to a server action and every state
- * round trips through the URL.
+ * components here: every form posts to a server action handed in by the
+ * page, and every state round trips through the URL.
  *
  * Color rule: green, amber, and red appear here and only here as status
  * meaning (the reserved --status-* tokens). A paused monitor is not a
@@ -61,13 +60,6 @@ export const STATUS_LABEL: Record<StatusKind, string> = {
   paused: 'Paused',
 }
 
-export const STATUS_TEXT: Record<StatusKind, string> = {
-  up: 'text-status-up',
-  down: 'text-status-down',
-  pending: 'text-status-pending',
-  paused: 'text-quiet',
-}
-
 export function StatusBadge({ status }: { status: StatusKind }) {
   // The label was always here, so this was never color alone. What it lacked
   // was a second visual channel: four states drawn as the same circle meant
@@ -90,7 +82,8 @@ export function certWhen(daysLeft: number): string {
  * so a chip only ever means attention. Existing tones, no new silhouette: the
  * amber hollow ring already means "pending attention" and the red diamond
  * already means "down"; the label carries the certificate meaning, which is
- * what keeps this inside the no color alone rule.
+ * what keeps this inside the no color alone rule. The word is written out:
+ * "cert" is a word for the people who issue them.
  */
 export function CertChip({
   certExpiresAt,
@@ -105,12 +98,19 @@ export function CertChip({
   if (band === null) return null
   if (band === 'expired') {
     return (
-      <StatusText tone="down" label="Cert expired" size={7} className="text-xs font-medium" />
+      <StatusText
+        tone="down"
+        label="Certificate expired"
+        size={7}
+        className="text-xs font-medium"
+      />
     )
   }
   const daysLeft = certDaysLeft(certExpiresAt!, nowMs, timeZone)
   const label =
-    daysLeft === 0 ? 'Cert expires today' : `Cert expires ${certWhen(daysLeft)}`
+    daysLeft === 0
+      ? 'Certificate expires today'
+      : `Certificate expires ${certWhen(daysLeft)}`
   return <StatusText tone="pending" label={label} size={7} className="text-xs font-medium" />
 }
 
@@ -122,71 +122,6 @@ export function alertsPaused(
   return (
     monitor.suppress_until !== null &&
     Date.parse(monitor.suppress_until) > nowMs
-  )
-}
-
-/**
- * The pause alerts control (migration 021): duration presets rendering to a
- * concrete until time server side. Admin only by placement: every monitors
- * screen sits behind requireAdmin, and the database gate trigger is the
- * boundary the UI placement merely reflects.
- */
-export function PauseAlertsControl({ monitorId }: { monitorId: string }) {
-  return (
-    <form action={pauseMonitorAlertsAction} className="flex items-center gap-2">
-      <input type="hidden" name="id" value={monitorId} />
-      <label htmlFor="pause-hours" className="text-xs text-quiet">
-        Pause alerts for
-      </label>
-      <select
-        id="pause-hours"
-        name="hours"
-        defaultValue="1"
-        className="appearance-none rounded-button border border-(--ghost-border) bg-transparent px-3 py-2.5 text-sm font-semibold text-ghost-text"
-      >
-        {SUPPRESS_PRESET_HOURS.map((hours) => (
-          <option key={hours} value={hours}>
-            {hours === 1 ? '1 hour' : `${hours} hours`}
-          </option>
-        ))}
-      </select>
-      <button type="submit" className={ghostButton}>
-        Pause
-      </button>
-    </form>
-  )
-}
-
-/**
- * The loud state while a window is active: an amber banner with the until
- * time in the org zone and a one click resume. Impossible to miss is the
- * ruling; this sits above the stat cards, full width, in the reserved amber.
- */
-export function AlertsPausedBanner({
-  monitorId,
-  untilLabel,
-}: {
-  monitorId: string
-  untilLabel: string
-}) {
-  return (
-    <div
-      role="status"
-      className="flex flex-wrap items-center justify-between gap-3 rounded-card border border-status-pending/40 bg-wash-pending px-5 py-4"
-    >
-      <StatusText
-        tone="pending"
-        label={`Alerts paused until ${untilLabel}`}
-        size={9}
-        className="text-sm font-semibold"
-      />
-      <form action={resumeMonitorAlertsAction}>
-        <input type="hidden" name="id" value={monitorId} />
-        <button type="submit" className={ghostButton}>
-          Resume alerts
-        </button>
-      </form>
-    </div>
   )
 }
 
@@ -352,20 +287,6 @@ export function parseSystemsTab(raw: string | string[] | undefined): SystemsTab 
     : 'all'
 }
 
-/**
- * The sentence under the title: how many systems are down, out of how many.
- * It counts the last known state of each system and claims nothing more.
- */
-export function systemsSentence(total: number, down: number): string {
-  if (total === 0) return 'Talvext is not watching any systems yet.'
-  if (total === 1) {
-    return down === 1 ? 'Your one system is down.' : 'Your one system is not down.'
-  }
-  if (down === 0) return `None of your ${total} systems are down.`
-  if (down === total) return `All ${total} systems are down.`
-  return `${down} of ${total} ${down === 1 ? 'systems is' : 'systems are'} down.`
-}
-
 /** The part of an address a person recognizes: "portal.example.com". */
 export function hostOf(url: string): string {
   try {
@@ -382,12 +303,38 @@ export function checkedWords(lastCheckedAt: string | null, nowMs: number): strin
   return ms < 60_000 ? 'checked just now' : `checked ${spanWords(ms)} ago`
 }
 
+function lowerFirst(text: string): string {
+  return text.charAt(0).toLowerCase() + text.slice(1)
+}
+
 /** How often a system is checked, as the Checked cell says it: "Every 5
  * min", "Every hour", "Every 2 hours". */
 export function intervalWords(seconds: number): string {
   if (seconds === 3600) return 'Every hour'
   const words = formatInterval(seconds)
   return words.charAt(0).toUpperCase() + words.slice(1)
+}
+
+/**
+ * What the Response time and Up columns hold, as words for the quiet line
+ * that carries them under a system's name at the widths where those columns
+ * are hidden. Only what was measured: a response time is given under the
+ * same rule as its column, for a system that is up and answered, and a part
+ * with nothing behind it is left out, not filled with a placeholder.
+ */
+export function carriedFacts(system: {
+  status: StatusKind
+  lastResponseMs: number | null
+  uptimePercent30d: number | null
+}): string[] {
+  const facts: string[] = []
+  if (system.status === 'up' && system.lastResponseMs !== null) {
+    facts.push(`answered in ${system.lastResponseMs} ms`)
+  }
+  if (system.uptimePercent30d !== null) {
+    facts.push(`up ${uptimeWords(system.uptimePercent30d)} of the last 30 days`)
+  }
+  return facts
 }
 
 // What the Response time cell says when the last check has no time to show.
@@ -461,23 +408,32 @@ export function SystemsScreen({
     href: key === 'all' ? '/dashboard/monitors' : `/dashboard/monitors?tab=${key}`,
     current: key === tab,
   })
+  // The filters run in the order the table lists the systems: down, waiting
+  // for a first check, up, paused. Pending lasts only until a new system's
+  // first check, so its filter is offered only while there is something
+  // behind it.
   const tabs = [
     choice('all', 'All', rows.length),
-    choice('down', 'Down', count('down')),
-    choice('up', 'Up', count('up')),
-    choice('paused', 'Paused', count('paused')),
+    choice('down', STATUS_LABEL.down, count('down')),
+    ...(count('pending') > 0 || tab === 'pending'
+      ? [choice('pending', STATUS_LABEL.pending, count('pending'))]
+      : []),
+    choice('up', STATUS_LABEL.up, count('up')),
+    choice('paused', STATUS_LABEL.paused, count('paused')),
   ]
-  // Pending lasts only until a new system's first check, so its filter is
-  // offered only while there is something behind it.
-  if (count('pending') > 0 || tab === 'pending') {
-    tabs.push(choice('pending', STATUS_LABEL.pending, count('pending')))
-  }
 
   return (
     <ScreenPage>
       <ScreenHead
         title="Systems"
-        sentence={systemsSentence(rows.length, count('down'))}
+        // Every count, not only the ones that are down: a system that is
+        // paused or was never checked is not one that is up.
+        sentence={systemsSentence({
+          up: count('up'),
+          down: count('down'),
+          pending: count('pending'),
+          paused: count('paused'),
+        })}
       >
         {rows.length > 0 ? (
           <Link href="/dashboard/monitors/new" className={PILL}>
@@ -540,6 +496,7 @@ export function SystemsScreen({
                 ) : (
                   shown.map(({ system, status }) => {
                     const paused = status === 'paused'
+                    const carried = carriedFacts({ ...system, status })
                     // Drawn once and placed twice: in its own column, and on
                     // a phone under the name, where it has room for itself.
                     // Only one of the two is ever displayed.
@@ -579,6 +536,17 @@ export function SystemsScreen({
                           <p className="mt-px text-[13px] [overflow-wrap:anywhere] text-muted-foreground">
                             {hostOf(system.url)} ·{' '}
                             {checkedWords(system.last_checked_at, nowMs)}
+                          </p>
+                          {/* The columns on the right are hidden as the
+                              screen narrows: how often it is checked below
+                              1280px, response time and uptime below 1024px.
+                              Each rides here at the widths where its column
+                              is gone, and nowhere its column shows. */}
+                          <p className="mt-px text-[13px] text-muted-foreground xl:hidden">
+                            {`Checked ${lowerFirst(intervalWords(system.interval_seconds))}`}
+                            {carried.length > 0 ? (
+                              <span className="lg:hidden">{` · ${carried.join(' · ')}`}</span>
+                            ) : null}
                           </p>
                           <SystemNotes
                             system={system}

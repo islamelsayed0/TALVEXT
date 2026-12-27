@@ -3,7 +3,17 @@ import Link from 'next/link'
 import { StatusText } from '@/components/status-mark'
 
 import { MiniSpark, UptimeStrip } from '../_overview/ui'
-import { H2, MORE, PILL, TD, TD_EMPTY, TD_NUM, TH, TH_NUM } from '../_shell/table'
+import {
+  H2,
+  MORE,
+  PILL,
+  ROW_NAME,
+  TD,
+  TD_EMPTY,
+  TD_NUM,
+  TH,
+  TH_NUM,
+} from '../_shell/table'
 
 import {
   moreLowSentence,
@@ -160,10 +170,7 @@ function AttentionTable({
                   />
                 </td>
                 <td className={TD}>
-                  <Link
-                    href={row.href}
-                    className="font-semibold text-foreground underline decoration-transparent underline-offset-[3px] transition-colors duration-150 hover:decoration-current"
-                  >
+                  <Link href={row.href} className={ROW_NAME}>
                     {row.title}
                   </Link>
                   {row.note ? (
@@ -219,13 +226,19 @@ function SectionHead({
   )
 }
 
-/** A system's recent checks: the strip, and the response time line under it. */
+/**
+ * A system's recent checks: the strip, and the response time line under it.
+ * The box is the height of both, 16px and 4px and 12px, whether or not there
+ * is a line to draw. A system whose checks all failed, or that has none yet,
+ * has no line, and without the fixed height its row would be shorter than
+ * its neighbours.
+ */
 function RecentChecks({ row }: { row: SystemRow }) {
   return (
-    <>
+    <div className="h-8">
       <UptimeStrip marks={row.marks} label={row.checks} />
       <MiniSpark values={row.latency} />
-    </>
+    </div>
   )
 }
 
@@ -280,10 +293,7 @@ function SystemsTable({ systems }: { systems: SystemsOverview }) {
                 />
               </td>
               <td className={TD}>
-                <Link
-                  href={row.href}
-                  className="font-semibold text-foreground underline decoration-transparent underline-offset-[3px] transition-colors duration-150 hover:decoration-current"
-                >
+                <Link href={row.href} className={ROW_NAME}>
                   {row.name}
                 </Link>
                 {/* On a phone the strip sits under the name, where it has
@@ -477,7 +487,11 @@ export function DashboardHome({
     >
       <div className="flex flex-wrap items-start justify-between gap-x-5 gap-y-3">
         <div className="min-w-0">
-          <h1 className="text-[26px] leading-[1.15] font-bold tracking-[-0.022em] text-foreground">{greeting}</h1>
+          {/* A first name is as long as its owner made it. One with no space
+              in it wraps instead of pushing the page sideways. */}
+          <h1 className="text-[26px] leading-[1.15] font-bold tracking-[-0.022em] [overflow-wrap:anywhere] text-foreground">
+            {greeting}
+          </h1>
           <p className="mt-1 text-[14px] text-pretty text-muted-foreground">
             {sentence}
             {checked ? ` ${checked}` : null}

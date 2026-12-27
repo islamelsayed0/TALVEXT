@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 
 import {
   decide,
+  EVENT_DETAIL,
   nextState,
   REOPEN_COOLDOWN_MS,
   type EngineAction,
@@ -258,5 +259,42 @@ describe('the full flapping tape', () => {
 
     // Every event lands on the one incident.
     expect(new Set(timeline.map((e) => e.incidentId)).size).toBe(1)
+  })
+})
+
+describe('what each event says on the timeline', () => {
+  // The same tape: every kind of event the engine writes, at least once.
+  const { timeline } = runTape([
+    check('down', at(0)),
+    check('down', at(2)), // opened
+    check('up', at(4)), // recovered, resolved
+    check('down', at(6)),
+    check('down', at(8)), // reopened
+  ])
+
+  it('writes a sentence for every event, the one named for its kind', () => {
+    expect(new Set(timeline.map((e) => e.eventType))).toEqual(
+      new Set(['opened', 'recovered', 'resolved', 'reopened']),
+    )
+    for (const event of timeline) {
+      expect(event.detail, event.eventType).toBe(EVENT_DETAIL[event.eventType])
+    }
+  })
+
+  it('says system and outage, never monitor and incident, and writes no hyphens', () => {
+    // These sentences are stored and shown to the person reading the outage,
+    // so they use the words the product uses.
+    for (const detail of Object.values(EVENT_DETAIL)) {
+      expect(detail).not.toMatch(/monitor|incident/i)
+      expect(detail).not.toMatch(/[A-Za-z]-[A-Za-z]/)
+    }
+    expect(EVENT_DETAIL.recovered).toBe('The system answered normally again.')
+    expect(EVENT_DETAIL.resolved).toBe('Resolved by itself after the system came back.')
+    expect(EVENT_DETAIL.reopened).toBe(
+      'The system went down again within 30 minutes of coming back, so this outage reopened.',
+    )
+    expect(EVENT_DETAIL.opened).toBe(
+      'Two checks in a row failed. Downtime counts from the first failed check.',
+    )
   })
 })

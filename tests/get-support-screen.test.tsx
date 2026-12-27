@@ -208,6 +208,24 @@ describe('the recent requests', () => {
     // A link inside a sentence is underlined, never marked by color alone.
     expect(html).toMatch(/<a class="[^"]*\bunderline\b[^"]*"[^>]*>See all of them<\/a>/)
   })
+
+  it('opens the whole list from See all of them, not the recent one', () => {
+    // The sentence counts every older request, finished long ago included.
+    // The recent view leaves those out, so for a member the link has to ask
+    // for everything or it can land on an empty list.
+    const seeAll = (html: string) =>
+      /<a\b[^>]*href="([^"]*)"[^>]*>See all of them<\/a>/.exec(html)?.[1]
+    expect(ownList(false).everything).toBe('/dashboard/tickets?show=all')
+    expect(seeAll(render({ more: 2 }))).toBe('/dashboard/tickets?show=all')
+    // An admin's list is the queue, which holds every ticket whatever its
+    // age and has no recent view to fall into.
+    expect(ownList(true).everything).toBe('/dashboard/tickets')
+    expect(seeAll(render({ own: ownList(true), isAdmin: true, more: 2 }))).toBe(
+      '/dashboard/tickets',
+    )
+    // The link beside the title is still the page as the menu names it.
+    expect(ownList(false).all.href).toBe('/dashboard/tickets')
+  })
 })
 
 describe('the other places to go', () => {

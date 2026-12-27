@@ -1,16 +1,22 @@
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
 
-import { SYSTEM_WORD, systemsOverview } from '@/app/dashboard/_home/lib'
+import {
+  SYSTEM_WORD,
+  systemsOverview,
+  systemsSentence,
+  type SystemCounts,
+} from '@/app/dashboard/_home/lib'
 import { DashboardHome } from '@/app/dashboard/_home/ui'
+import { ROW_NAME } from '@/app/dashboard/_shell/table'
 import {
   STATUS_LABEL,
   SystemsScreen,
+  carriedFacts,
   checkedWords,
   intervalWords,
   monitorStatus,
   parseSystemsTab,
-  systemsSentence,
   type SystemsScreenItem,
 } from '@/app/dashboard/monitors/ui'
 
@@ -74,18 +80,102 @@ const render = (systems: SystemsScreenItem[], tab = parseSystemsTab(undefined)) 
 /** The text of a rendered page, tags removed, as a reader meets it. */
 const text = (html: string) => html.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ')
 
+/** Counts for the sentence. Anything not named is none. */
+const counts = (over: Partial<SystemCounts> = {}): SystemCounts => ({
+  up: 0,
+  down: 0,
+  pending: 0,
+  paused: 0,
+  ...over,
+})
+
 describe('the sentence under the title', () => {
   it('counts the systems that are down out of all of them', () => {
-    expect(systemsSentence(9, 2)).toBe('2 of 9 systems are down.')
-    expect(systemsSentence(9, 1)).toBe('1 of 9 systems is down.')
-    expect(systemsSentence(9, 0)).toBe('None of your 9 systems are down.')
-    expect(systemsSentence(9, 9)).toBe('All 9 systems are down.')
+    expect(systemsSentence(counts({ up: 7, down: 2 }))).toBe('2 of 9 systems are down.')
+    expect(systemsSentence(counts({ up: 8, down: 1 }))).toBe('1 of 9 systems is down.')
+    expect(systemsSentence(counts({ down: 9 }))).toBe('All 9 systems are down.')
+    expect(systemsSentence(counts({ down: 1 }))).toBe('Your one system is down.')
   })
 
-  it('has its own words for one system and for none', () => {
-    expect(systemsSentence(1, 0)).toBe('Your one system is not down.')
-    expect(systemsSentence(1, 1)).toBe('Your one system is down.')
-    expect(systemsSentence(0, 0)).toBe('Talvext is not watching any systems yet.')
+  it('says every system is up only when every one answered its last check', () => {
+    expect(systemsSentence(counts({ up: 9 }))).toBe('All 9 systems are up.')
+    expect(systemsSentence(counts({ up: 1 }))).toBe('Your one system is up.')
+  })
+
+  it('does not vouch for a system that has never been checked', () => {
+    expect(systemsSentence(counts({ pending: 1 }))).toBe(
+      'Your one system has not been checked yet.',
+    )
+    expect(systemsSentence(counts({ pending: 3 }))).toBe(
+      'None of your 3 systems have been checked yet.',
+    )
+    expect(systemsSentence(counts({ up: 8, pending: 1 }))).toBe(
+      '8 systems are up and 1 has not been checked yet.',
+    )
+    expect(systemsSentence(counts({ up: 1, pending: 2 }))).toBe(
+      '1 system is up and 2 have not been checked yet.',
+    )
+  })
+
+  it('does not vouch for a system that is paused', () => {
+    expect(systemsSentence(counts({ paused: 1 }))).toBe(
+      'Your one system is paused, so it is not being checked.',
+    )
+    expect(systemsSentence(counts({ paused: 3 }))).toBe(
+      'All 3 systems are paused, so none are being checked.',
+    )
+    expect(systemsSentence(counts({ up: 7, paused: 2 }))).toBe(
+      '7 systems are up. 2 are paused.',
+    )
+    expect(systemsSentence(counts({ up: 7, paused: 1 }))).toBe(
+      '7 systems are up. 1 is paused.',
+    )
+  })
+
+  it('says each state there is when they are mixed', () => {
+    expect(systemsSentence(counts({ up: 6, pending: 1, paused: 2 }))).toBe(
+      '6 systems are up and 1 has not been checked yet. 2 are paused.',
+    )
+    expect(systemsSentence(counts({ pending: 1, paused: 2 }))).toBe(
+      '1 system has not been checked yet. 2 are paused.',
+    )
+    expect(systemsSentence(counts({ pending: 2, paused: 1 }))).toBe(
+      '2 systems have not been checked yet. 1 is paused.',
+    )
+    expect(systemsSentence(counts({ up: 5, down: 2, pending: 1, paused: 1 }))).toBe(
+      '2 of 9 systems are down. 1 has not been checked yet. 1 is paused.',
+    )
+    expect(systemsSentence(counts({ down: 1, paused: 1 }))).toBe(
+      '1 of 2 systems is down. 1 is paused.',
+    )
+  })
+
+  it('has its own words for none', () => {
+    expect(systemsSentence(counts())).toBe('Talvext is not watching any systems yet.')
+  })
+
+  it('never gives the all clear while any system is unchecked or paused', () => {
+    // Every mix of none, one and many of each state. The only sentences that
+    // may say all is well are the ones where every system is up.
+    const some = [0, 1, 4]
+    for (const up of some) {
+      for (const down of some) {
+        for (const pending of some) {
+          for (const paused of some) {
+            const sentence = systemsSentence({ up, down, pending, paused })
+            const where = JSON.stringify({ up, down, pending, paused })
+            expect(sentence, where).not.toMatch(/not down|None of your \d+ systems are down/)
+            expect(sentence, where).not.toMatch(/\w-\w/)
+            if (pending + paused + down > 0) {
+              expect(sentence, where).not.toMatch(/^All \d+ systems are up|^Your one system is up/)
+            }
+            if (pending > 0) expect(sentence, where).toMatch(/checked yet/)
+            if (paused > 0) expect(sentence, where).toMatch(/paused/)
+            if (down > 0) expect(sentence, where).toMatch(/down/)
+          }
+        }
+      }
+    }
   })
 })
 
@@ -96,7 +186,27 @@ describe('the Systems screen', () => {
     expect(html.match(/<h1\b/g)).toHaveLength(1)
     expect(html).toMatch(/<h1[^>]*>Systems<\/h1>/)
     expect(html).toContain('id="main-content"')
-    expect(text(html)).toContain('2 of 9 systems are down.')
+    expect(text(html)).toContain('2 of 9 systems are down. 1 is paused.')
+  })
+
+  it('gives no all clear for a first system that has not been checked yet', () => {
+    const fresh = text(
+      render([system({ last_status: null, last_checked_at: null, recentChecks: [] })]),
+    )
+    expect(fresh).toContain('Your one system has not been checked yet.')
+    expect(fresh).not.toContain('not down')
+    expect(fresh).not.toMatch(/system is up|systems are up/)
+  })
+
+  it('gives no all clear for a paused system, whatever its last check said', () => {
+    for (const last_status of ['up', 'down'] as const) {
+      const paused = text(render([system({ active: false, last_status })]))
+      expect(paused).toContain('Your one system is paused, so it is not being checked.')
+      expect(paused).not.toContain('not down')
+    }
+    expect(text(render([system(), system({ id: 'b', active: false })]))).toContain(
+      '1 system is up. 1 is paused.',
+    )
   })
 
   it('counts every state in the filters, from the whole list', () => {
@@ -106,6 +216,23 @@ describe('the Systems screen', () => {
     expect(nav).toMatch(/href="\/dashboard\/monitors"[^>]*aria-current="true"|aria-current="true"[^>]*href="\/dashboard\/monitors"/)
     // Nothing is waiting for a first check, so that filter is not offered.
     expect(nav).not.toContain('Pending')
+  })
+
+  it('puts the filters in the order the table lists the systems', () => {
+    // Down, then waiting for a first check, then up, then paused: the order
+    // of the rows. A filter row in another order reads as a different list.
+    const all = render([
+      system({ id: 'a' }),
+      system({ id: 'b', last_status: 'down' }),
+      system({ id: 'c', last_status: null, last_checked_at: null, recentChecks: [] }),
+      system({ id: 'd', active: false }),
+    ])
+    const nav = /<nav aria-label="Filter systems"[\s\S]*?<\/nav>/.exec(all)![0]
+    expect(text(nav).trim()).toBe('All 4 Down 1 Pending 1 Up 1 Paused 1')
+    const statuses = [...all.matchAll(/<span aria-hidden="true"[^>]*><\/span>(\w+)<\/span>/g)].map(
+      (m) => m[1],
+    )
+    expect(statuses).toEqual(['Down', 'Pending', 'Up', 'Paused'])
   })
 
   it('is a real table with a header for every column', () => {
@@ -138,6 +265,62 @@ describe('the Systems screen', () => {
     expect(text(html)).toContain('182 ms')
     expect(text(html)).toContain('99.95%')
     expect(text(html)).toContain('Every 5 min')
+  })
+
+  it('gives each name the shared row link, with its 44px reach on a narrow screen', () => {
+    expect(html).toContain(`<a class="${ROW_NAME}" href="/dashboard/monitors/portal">`)
+    expect(html.split(`<a class="${ROW_NAME}"`).length - 1).toBe(9)
+    expect(ROW_NAME).toContain('max-lg:py-3')
+  })
+
+  it('carries the figures of a hidden column under the name, where that column is hidden', () => {
+    // Response time and uptime have no column below 1024px, and how often it
+    // is checked has none below 1280px. One quiet line holds them there.
+    const web = /<tr[^>]*>(?:(?!<\/tr>)[\s\S])*Website[\s\S]*?<\/tr>/.exec(html)![0]
+    expect(web).toMatch(
+      /<p class="[^"]*\bxl:hidden\b[^"]*">Checked every hour<span class="lg:hidden"> · answered in 182 ms · up 99\.95% of the last 30 days<\/span><\/p>/,
+    )
+    // The columns themselves are the ones hidden at those widths.
+    expect(html).toMatch(/<th scope="col" class="[^"]*max-lg:hidden[^"]*">Response time<\/th>/)
+    expect(html).toMatch(/<th scope="col" class="[^"]*max-lg:hidden[^"]*">Up, last 30 days<\/th>/)
+    expect(html).toMatch(/<th scope="col" class="[^"]*max-xl:hidden[^"]*">Checked<\/th>/)
+  })
+
+  it('carries only what was measured: no response time for a system that did not answer', () => {
+    const up = { status: 'up', lastResponseMs: 182, uptimePercent30d: 99.95 } as const
+    expect(carriedFacts(up)).toEqual(['answered in 182 ms', 'up 99.95% of the last 30 days'])
+    expect(carriedFacts({ ...up, lastResponseMs: 0 })).toEqual([
+      'answered in 0 ms',
+      'up 99.95% of the last 30 days',
+    ])
+    // Down, paused and never checked: the status says so, and the last time
+    // on record is not how fast it is answering now.
+    for (const status of ['down', 'paused', 'pending'] as const) {
+      expect(carriedFacts({ ...up, status }), status).toEqual([
+        'up 99.95% of the last 30 days',
+      ])
+    }
+    expect(carriedFacts({ ...up, lastResponseMs: null })).toEqual([
+      'up 99.95% of the last 30 days',
+    ])
+    expect(carriedFacts({ status: 'pending', lastResponseMs: null, uptimePercent30d: null })).toEqual(
+      [],
+    )
+
+    const portal = /<tr[^>]*>(?:(?!<\/tr>)[\s\S])*Client portal[\s\S]*?<\/tr>/.exec(html)![0]
+    expect(portal).toMatch(
+      /<p class="[^"]*\bxl:hidden\b[^"]*">Checked every 5 min<span class="lg:hidden"> · up 99\.00% of the last 30 days<\/span><\/p>/,
+    )
+    const fresh = render([
+      system({
+        last_status: null,
+        last_checked_at: null,
+        lastResponseMs: null,
+        uptimePercent30d: null,
+        recentChecks: [],
+      }),
+    ])
+    expect(fresh).toMatch(/<p class="[^"]*\bxl:hidden\b[^"]*">Checked every 5 min<\/p>/)
   })
 
   it('lists the systems that are down first, then the rest by name, paused last', () => {
@@ -232,6 +415,39 @@ describe('the recent checks strip on a row', () => {
     expect(strip.match(/fill-status-down/g)).toHaveLength(2)
   })
 
+  it('never cuts a mark off: on the narrowest phone the drawing is squeezed into its box', () => {
+    // The box is narrower below 360px. The drawing fills whatever box it is
+    // given, so all 40 marks get thinner there and none is clipped away,
+    // and the words that count 40 checks describe the 40 marks on screen.
+    for (const height of ['16', '12']) {
+      const boxed = new RegExp(
+        `<span class="([^"]*)"><svg([^>]*height="${height}"[^>]*)>`,
+      ).exec(portal)!
+      expect(boxed, height).not.toBeNull()
+      expect(boxed[1]).toContain('w-[198px]')
+      expect(boxed[1]).toContain('max-[359px]:w-[168px]')
+      expect(boxed[1]).not.toContain('overflow-hidden')
+      expect(boxed[2]).toContain('preserveAspectRatio="none"')
+      expect(boxed[2]).toMatch(/class="[^"]*\bw-full\b/)
+      expect(boxed[2]).toContain('viewBox="0 0 198 ')
+    }
+    const strip = /<svg[^>]*height="16"[^>]*>[\s\S]*?<\/svg>/.exec(portal)![0]
+    expect(strip.match(/<rect\b/g)).toHaveLength(40)
+    expect(portal).toContain('38 of 40 recent checks answered.')
+  })
+
+  it('starts a short history at the left edge of its column, not hugging the right', () => {
+    const short = render([system({ recentChecks: checks('up', 'down', 'up') })])
+    const strip = /<svg[^>]*height="16"[^>]*>[\s\S]*?<\/svg>/.exec(short)![0]
+    const xs = [...strip.matchAll(/<rect x="([\d.]+)"/g)].map((m) => Number(m[1]))
+    expect(xs).toEqual([0, 5, 10])
+    // The same mark width as a full strip.
+    expect(strip.match(/ width="3"/g)).toHaveLength(3)
+    // The box does not push its drawing to the right either.
+    const box = /<span class="([^"]*)"><svg[^>]*height="16"/.exec(short)![1]
+    expect(box).not.toMatch(/justify-end|text-right|ml-auto/)
+  })
+
   it('says the same thing in words built from the real checks', () => {
     expect(portal).toContain(
       '<span class="sr-only">38 of 40 recent checks answered. The latest one failed.</span>',
@@ -273,7 +489,16 @@ describe('the notes a row keeps', () => {
     const html = render([
       system({ cert_expires_at: '2026-12-30T12:00:00Z' }),
     ])
-    expect(text(html)).toMatch(/Cert expires in \d+ days/)
+    expect(text(html)).toMatch(/Certificate expires in \d+ days/)
+  })
+
+  it('writes certificate out in full, whatever state it is in', () => {
+    const soon = text(render([system({ cert_expires_at: '2026-12-30T12:00:00Z' })]))
+    const today = text(render([system({ cert_expires_at: '2026-12-25T23:00:00Z' })]))
+    const gone = text(render([system({ cert_expires_at: '2026-12-20T12:00:00Z' })]))
+    expect(today).toContain('Certificate expires today')
+    expect(gone).toContain('Certificate expired')
+    for (const words of [soon, today, gone]) expect(words).not.toMatch(/\bCert\b/)
   })
 
   it('says when alerts are paused, and stops saying it when the pause is over', () => {
@@ -368,6 +593,69 @@ describe('the systems on the dashboard', () => {
     expect(section).toMatch(/<rect[^>]*height="12"[^>]*fill-status-up/)
     expect(section).toMatch(/<rect[^>]*height="5"[^>]*fill-status-down/)
     expect(section).toMatch(/<path d="M/)
+  })
+
+  it('gives each system name the shared row link, with its 44px reach on a narrow screen', () => {
+    expect(section).toContain(`<a class="${ROW_NAME}" href="/dashboard/monitors/portal">`)
+    expect(section.split(`<a class="${ROW_NAME}"`).length - 1).toBe(5)
+  })
+
+  it('gives what needs attention the same row link', () => {
+    const withRow = renderToStaticMarkup(
+      <DashboardHome
+        greeting="Good afternoon"
+        sentence="One system is down."
+        checked={null}
+        strip={[]}
+        tabs={[]}
+        rows={[
+          {
+            key: 'incident-1',
+            href: '/dashboard/incidents/1',
+            tone: 'down',
+            status: 'Down',
+            title: 'Client portal',
+            note: null,
+            type: 'System',
+            from: 'Automatic check',
+            since: '2:02 PM, 14 minutes',
+            sinceIso: '2026-12-25T19:02:00Z',
+          },
+        ]}
+        emptyText=""
+        addSystem={false}
+        systems={null}
+        stock={{ rows: [], more: 0, low: 0, total: 0 }}
+        cloud={null}
+      />,
+    )
+    expect(withRow).toContain(`<a class="${ROW_NAME}" href="/dashboard/incidents/1">Client portal</a>`)
+  })
+
+  it('wraps a long name in the title instead of pushing the page sideways', () => {
+    // The greeting carries a first name nobody chose the length of.
+    expect(html).toMatch(/<h1 class="[^"]*\[overflow-wrap:anywhere\][^"]*">Good afternoon, Dana<\/h1>/)
+  })
+
+  it('gives every row the same height, with a response time line or without one', () => {
+    // A system whose checks all failed, and one never checked, have no line
+    // to draw. The box the strip sits in is one fixed height, so those rows
+    // are not shorter than the rest.
+    const mixed = home([
+      system({ id: 'ok', name: 'Answers' }),
+      system({ id: 'bad', name: 'Fails', last_status: 'down', recentChecks: checks('down', 'down') }),
+      system({ id: 'new', name: 'New', last_status: null, last_checked_at: null, recentChecks: [] }),
+    ])
+    const rows = [...mixed.matchAll(/<tr[^>]*>(?:(?!<\/tr>)[\s\S])*href="\/dashboard\/monitors\/(\w+)"[\s\S]*?<\/tr>/g)]
+    expect(rows.map((m) => m[1])).toEqual(['bad', 'new', 'ok'])
+    for (const [row, id] of rows) {
+      // Two copies of the strip, one per layout, each in the fixed box.
+      expect(row.match(/<div class="h-8">/g), id).toHaveLength(2)
+    }
+    const line = (id: string) => /<svg[^>]*height="12"/.test(rows.find((m) => m[1] === id)![0])
+    expect(line('ok')).toBe(true)
+    expect(line('bad')).toBe(false)
+    expect(line('new')).toBe(false)
   })
 
   it('draws no systems table for an organization that watches none', () => {

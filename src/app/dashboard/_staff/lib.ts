@@ -123,6 +123,8 @@ export type OwnList = {
   title: string
   /** The link to the full list, named as this person's menu names it. */
   all: { href: string; label: string }
+  /** Where every one of their requests is listed, the old ones included. */
+  everything: string
 }
 
 /**
@@ -130,6 +132,13 @@ export type OwnList = {
  * one page with two names: the menu calls it My requests for staff and
  * Tickets for an admin, so the link here reads the name off the menu and can
  * never disagree with it. The title follows the same noun.
+ *
+ * `everything` is where "See all of them" leads. This screen counts every
+ * request the person ever sent, and a member's list opens on its recent view,
+ * which leaves out the ones that finished more than a week ago or that they
+ * removed: the very ones the count is about. So for a member it asks for the
+ * whole list. An admin's list is the queue, which has no recent view and
+ * holds every ticket whatever its age.
  */
 export function ownList(isAdmin: boolean): OwnList {
   const label =
@@ -138,6 +147,7 @@ export function ownList(isAdmin: boolean): OwnList {
   return {
     title: isAdmin ? 'Your recent tickets' : 'Your recent requests',
     all: { href: OWN_LIST_HREF, label },
+    everything: isAdmin ? OWN_LIST_HREF : `${OWN_LIST_HREF}?show=all`,
   }
 }
 

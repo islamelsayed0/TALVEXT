@@ -1,6 +1,7 @@
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
 
+import { ROW_NAME } from '@/app/dashboard/_shell/table'
 import {
   OutagesScreen,
   lastedWords,
@@ -117,6 +118,13 @@ describe('how long and when', () => {
     expect(lastedWords(48 * 60 * 60_000)).toBe('2 days')
   })
 
+  it('adds the year when it is not this one, so an old outage is not mistaken for a recent one', () => {
+    expect(whenLabel('2025-12-23T23:16:00Z', NOW, ZONE)).toBe('Dec 23, 2025, 6:16 PM')
+    // New Year's Eve in the office is still last year at 2 AM UTC.
+    expect(whenLabel('2027-01-01T02:00:00Z', NOW, ZONE)).toBe('Dec 31, 9:00 PM')
+    expect(whenLabel('2027-01-01T12:00:00Z', NOW, ZONE)).toBe('Jan 1, 2027, 7:00 AM')
+  })
+
   it('says when on the organization clock: today with the time, else the date and the time', () => {
     expect(whenLabel('2026-12-25T19:02:00Z', NOW, ZONE)).toBe('Today, 2:02 PM')
     expect(whenLabel('2026-12-23T23:16:00Z', NOW, ZONE)).toBe('Dec 23, 6:16 PM')
@@ -147,7 +155,8 @@ describe('the Outages screen, open list', () => {
   it('is a real table with a header for every column', () => {
     expect(html.match(/<table\b/g)).toHaveLength(1)
     expect(html).not.toMatch(/<th\b(?![^>]*scope="col")/)
-    expect(headers(html)).toEqual(['Status', 'What went down', 'Started', 'Lasted'])
+    // Not "Lasted": these have not ended.
+    expect(headers(html)).toEqual(['Status', 'What went down', 'Started', 'How long'])
   })
 
   it('says the state of every open outage in a word beside its shape', () => {
@@ -162,6 +171,25 @@ describe('the Outages screen, open list', () => {
     expect(html).toMatch(
       /<a[^>]*href="\/dashboard\/incidents\/out-2"[^>]*>Front desk printer server<\/a>/,
     )
+  })
+
+  it('gives each name the shared row link, with its 44px reach on a narrow screen', () => {
+    expect(html).toContain(`<a class="${ROW_NAME}" href="/dashboard/incidents/out-1">`)
+    expect(html.split(`<a class="${ROW_NAME}"`).length - 1).toBe(2)
+  })
+
+  it('carries when it started under the name on a phone, where that column is hidden', () => {
+    expect(html).toMatch(/<th scope="col" class="[^"]*max-sm:hidden[^"]*">Started<\/th>/)
+    // Nothing else to say about this one, so the whole line is for a phone.
+    expect(html).toMatch(
+      /<p class="[^"]*\bsm:hidden\b[^"]*"><span class="sm:hidden">Started <time dateTime="2026-12-25T19:02:00Z">Today, 2:02 PM<\/time><\/span><\/p>/,
+    )
+    // This one has a note at every width. The start rides in front of it.
+    expect(html).toMatch(
+      /<p class="(?![^"]*sm:hidden)[^"]*"><span class="sm:hidden">Started <time dateTime="2026-12-23T23:16:00Z">Dec 23, 6:16 PM<\/time> · <\/span>It came back and went down again twice\.<\/p>/,
+    )
+    // How long is in its own column at every width, so it is not repeated.
+    expect(html.match(/14 minutes so far/g)).toHaveLength(1)
   })
 
   it('says when each began and how long it has been so far', () => {
@@ -221,6 +249,18 @@ describe('the Outages screen, fixed list', () => {
   it('marks its own filter as the one in force', () => {
     const current = /<a[^>]*aria-current="true"[^>]*>/.exec(html)![0]
     expect(current).toContain('href="/dashboard/incidents?tab=fixed"')
+  })
+
+  it('carries how long it lasted under the name on a phone, where that column is hidden', () => {
+    expect(html).toMatch(/<th scope="col" class="[^"]*max-sm:hidden[^"]*">Lasted<\/th>/)
+    expect(html).toMatch(
+      /<p class="[^"]*\bsm:hidden\b[^"]*"><span class="sm:hidden">Lasted 4 minutes<\/span><\/p>/,
+    )
+    expect(html).toMatch(
+      /<p class="(?![^"]*sm:hidden)[^"]*"><span class="sm:hidden">Lasted 1 hour 12 minutes · <\/span>It came back and went down again once\.<\/p>/,
+    )
+    // When it ended keeps its column on a phone, so it is not repeated.
+    expect(html.match(/Dec 22, 11:12 AM/g)).toHaveLength(1)
   })
 
   it('says so when the list was cut off, and only then', () => {

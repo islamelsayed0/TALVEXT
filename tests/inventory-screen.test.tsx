@@ -6,6 +6,7 @@ import {
   inventoryHref,
   InventoryScreen,
   inventorySentence,
+  inventoryView,
   StockChip,
 } from '@/app/dashboard/inventory/ui'
 import { sortInventory } from '@/lib/db/inventory'
@@ -52,6 +53,7 @@ const render = (over: Partial<Parameters<typeof InventoryScreen>[0]> = {}) =>
       items={ITEMS}
       total={ITEMS.length}
       low={2}
+      found={{ all: ITEMS.length, low: 2 }}
       q=""
       lowOnly={false}
       nowMs={NOW}
@@ -105,6 +107,23 @@ describe('the inventory list', () => {
     )
   })
 
+  it('counts in each filter the rows it will show for the search in force', () => {
+    // A search for "key" finds one healthy item. "Running low 2" beside it
+    // would lead to an empty table, so the filters count inside the search
+    // while the sentence above keeps describing the whole inventory.
+    const searching = render({
+      q: 'key',
+      items: ITEMS.filter((i) => i.name === 'Keyboards'),
+      found: { all: 1, low: 0 },
+    })
+    const nav = /<nav aria-label="Filter items"[\s\S]*?<\/nav>/.exec(searching)?.[0] ?? ''
+    const links = [...nav.matchAll(/<a\b([^>]*)>([\s\S]*?)<\/a>/g)]
+    expect(links.map((m) => text(m[2]).trim())).toEqual(['All 1', 'Running low 0'])
+    expect(links[1][1]).toContain('href="/dashboard/inventory?low=1&amp;q=key"')
+    expect(searching).toContain('2 of 4 items are running low.')
+    expect(text(searching)).toContain('Showing 1 of 4.')
+  })
+
   it('keeps the search when the filter changes, and the filter when searching', () => {
     expect(inventoryHref({ low: true, q: 'toner' })).toBe('/dashboard/inventory?low=1&q=toner')
     expect(inventoryHref({ low: false, q: '' })).toBe('/dashboard/inventory')
@@ -152,6 +171,23 @@ describe('the inventory list', () => {
     expect(html).toContain('<time dateTime="2026-12-23T18:00:00Z">')
   })
 
+  it('keeps the place on a narrow screen, in a quiet line under the name', () => {
+    // Below the wide table the Where column is gone, and where a spare is
+    // kept is the thing a person looking for it on a phone needs.
+    const toner = rowOf(html, 'Black toner')
+    const cells = [...toner.matchAll(/<td\b[\s\S]*?<\/td>/g)].map((m) => m[0])
+    const line = /<p class="([^"]*)">Where: Supply closet<\/p>/.exec(cells[0])
+    expect(line).not.toBeNull()
+    const classes = (line?.[1] ?? '').split(' ')
+    expect(classes).toContain('lg:hidden')
+    // A long place with no spaces breaks instead of widening the table.
+    expect(classes).toContain('[overflow-wrap:anywhere]')
+    // The column itself still gives way below the wide table.
+    expect(cells[3]).toMatch(/<td class="[^"]*\bmax-lg:hidden\b[^"]*">Supply closet<\/td>/)
+    // An item with no place gets no line, and nothing is invented for it.
+    expect(rowOf(html, 'Headsets')).not.toContain('Where:')
+  })
+
   it('draws nothing the page has no data or action for', () => {
     // One action, one filter, one search. No paging, no second button.
     expect(html.match(/pill-primary/g)).toHaveLength(1)
@@ -160,6 +196,36 @@ describe('the inventory list', () => {
     expect(html.match(/<form/g)).toHaveLength(1)
     expect(html).not.toMatch(/Show all|Showing \d/)
     expect(html).not.toMatch(/<h2|<select|type="checkbox"/)
+  })
+})
+
+describe('inventoryView', () => {
+  // What the page hands the screen: the rows the search matched, cut down to
+  // the filter in force, and the count each filter would show.
+  const matched = sortInventory([
+    item({ id: 't1', name: 'Black toner', quantity: 1 }),
+    item({ id: 't2', name: 'Cyan toner', quantity: 9 }),
+    item({ id: 't3', name: 'Toner waste box', quantity: 6 }),
+  ])
+
+  it('counts every match under All and the low ones under Running low', () => {
+    const view = inventoryView(matched, false)
+    expect(view.found).toEqual({ all: 3, low: 1 })
+    expect(view.items.map((i) => i.id)).toEqual(['t1', 't2', 't3'])
+  })
+
+  it('shows on Running low exactly as many rows as that filter counted', () => {
+    const view = inventoryView(matched, true)
+    expect(view.items.map((i) => i.id)).toEqual(['t1'])
+    expect(view.found).toEqual({ all: 3, low: 1 })
+    expect(view.items).toHaveLength(view.found.low)
+    expect(inventoryView(matched, false).items).toHaveLength(view.found.all)
+  })
+
+  it('counts nothing as low when the search matched only healthy items', () => {
+    const healthy = matched.slice(1)
+    expect(inventoryView(healthy, true)).toEqual({ items: [], found: { all: 2, low: 0 } })
+    expect(inventoryView([], false)).toEqual({ items: [], found: { all: 0, low: 0 } })
   })
 })
 

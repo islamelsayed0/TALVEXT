@@ -4,10 +4,18 @@ import type { TicketOwnership } from '@/lib/db/tickets'
 import type { TicketStatus } from '@/lib/db/types'
 
 import { ALERT, FIELD_AREA, FIELD_HINT, FIELD_LABEL } from '../../_shell/glass'
-import { H2, MORE, PILL, PILL_PLAIN, ScreenHead, ScreenPage } from '../../_shell/table'
+import {
+  CRUMB,
+  H2,
+  MORE,
+  PILL,
+  PILL_PLAIN,
+  ScreenHead,
+  ScreenPage,
+} from '../../_shell/table'
 import { IncidentBadge } from '../../incidents/ui'
-import { formatUtc } from '../../monitors/ui'
 import { STATUS_LABEL, TicketStatusBadge } from '../ui'
+import { isToday, ticketMoment, ticketMomentInline } from '../when'
 
 /**
  * One ticket, as the IT team and the person who sent it both see it: the
@@ -18,6 +26,9 @@ import { STATUS_LABEL, TicketStatusBadge } from '../ui'
  * database refuses a write the reader is not allowed, whatever a stale or
  * forged page posts. The server actions arrive as props, so this file can be
  * rendered with no session and no database behind it.
+ *
+ * Every time is written on the organization's clock, through the same
+ * labels as the list this page is opened from (../when).
  */
 
 type FormAction = (formData: FormData) => Promise<void>
@@ -36,7 +47,15 @@ export type ThreadEntry =
     }
   | { kind: 'event'; key: string; who: string; at: string; text: string }
 
+/** The moment the page is read and the organization's zone: what every time
+ * on it is written against. */
+type Clock = { nowMs: number; timeZone: string }
+
 export type TicketScreenProps = {
+  /** When the page is read. */
+  nowMs: number
+  /** The organization's timezone. */
+  timeZone: string
   ticket: {
     id: string
     title: string
@@ -95,11 +114,19 @@ const SELECT =
 
 const AREA = `${FIELD_AREA} block resize-y`
 
-function When({ at }: { at: string }) {
+/** A moment standing on its own: "Today, 9:30 AM", "Dec 22, 10:00 AM". */
+function When({ at, clock }: { at: string; clock: Clock }) {
   return (
     <time dateTime={at} className="text-[12.5px] whitespace-nowrap text-muted-foreground">
-      {formatUtc(at)}
+      {ticketMoment(at, clock.nowMs, clock.timeZone)}
     </time>
+  )
+}
+
+/** A moment inside a sentence: "today at 9:30 AM", "Dec 22 at 10:00 AM". */
+function Moment({ at, clock }: { at: string; clock: Clock }) {
+  return (
+    <time dateTime={at}>{ticketMomentInline(at, clock.nowMs, clock.timeZone)}</time>
   )
 }
 
@@ -112,7 +139,7 @@ function initials(name: string): string {
   return `${first}${last}`.toUpperCase()
 }
 
-function Thread({ entries }: { entries: ThreadEntry[] }) {
+function Thread({ entries, clock }: { entries: ThreadEntry[]; clock: Clock }) {
   return (
     <ol className="px-[18px] pt-1 pb-1.5 max-[359px]:px-3">
       {entries.map((entry, index) => {
@@ -127,7 +154,7 @@ function Thread({ entries }: { entries: ThreadEntry[] }) {
               <span className="min-w-0 text-center text-pretty">
                 {entry.text}{' '}
                 <span className="text-muted-foreground">
-                  {entry.who}, <When at={entry.at} />
+                  {entry.who}, <When at={entry.at} clock={clock} />
                 </span>
               </span>
             </li>
@@ -159,7 +186,7 @@ function Thread({ entries }: { entries: ThreadEntry[] }) {
                     Internal
                   </span>
                 ) : null}
-                <When at={entry.at} />
+                <When at={entry.at} clock={clock} />
               </p>
               {entry.internal ? (
                 <p className="mt-0.5 text-[13px] text-muted-foreground">
@@ -364,6 +391,8 @@ function CloseTicket({
 }
 
 export function TicketScreen({
+  nowMs,
+  timeZone,
   ticket,
   viewer,
   settled,
@@ -379,234 +408,240 @@ export function TicketScreen({
   drafts,
   actions,
 }: TicketScreenProps) {
+  const clock: Clock = { nowMs, timeZone }
   return (
-    <ScreenPage width="max-w-[920px]">
-      <p className="mb-2.5 text-[13px] text-muted-foreground">
-        <Link href="/dashboard/tickets" className={MORE}>
-          {viewer.isAdmin ? 'Tickets' : 'My requests'}
-        </Link>{' '}
-        <span aria-hidden>/</span>{' '}
-        {viewer.isAdmin ? `Ticket from ${ticket.sentBy}` : 'Your request'}
-      </p>
-
-      <ScreenHead
-        title={ticket.title}
-        sentence={
-          <span className="inline-flex flex-wrap items-baseline gap-x-3 gap-y-1">
-            <TicketStatusBadge status={ticket.status} />
-            <span>
-              Sent by {ticket.sentBy} on{' '}
-              <time dateTime={ticket.createdAt}>{formatUtc(ticket.createdAt)}</time>.
-            </span>
-          </span>
-        }
-      />
-
-      {justSent ? (
-        <p
-          role="status"
-          className="glass-panel mt-5 px-[18px] py-3 text-[14px] text-pretty text-secondary-foreground max-[359px]:px-3"
-        >
-          Your request is in. The team has it from here, and anything that
-          happens shows up below.
+    <ScreenPage>
+      {/* The reading width sits inside the page's own column, so the ticket
+          starts on the same left edge as the list it was opened from. */}
+      <div className="max-w-[920px]">
+        <p className={CRUMB}>
+          <Link href="/dashboard/tickets" className={MORE}>
+            {viewer.isAdmin ? 'Tickets' : 'My requests'}
+          </Link>{' '}
+          <span aria-hidden>/</span>{' '}
+          {viewer.isAdmin ? `Ticket from ${ticket.sentBy}` : 'Your request'}
         </p>
-      ) : null}
 
-      {/* One place for whatever the last press was refused for, above the
-          forms, since any of them can have sent the reader back here. */}
-      {error ? (
-        <p role="alert" className={`${ALERT} mt-5`}>
-          {error}
-        </p>
-      ) : null}
-
-      <div className="mt-5 grid items-start gap-x-7 gap-y-5 xl:grid-cols-[minmax(0,1fr)_272px]">
-        <div className="min-w-0">
-          <section aria-labelledby="thread-title" className="glass-panel">
-            <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-0.5 px-[18px] pt-3.5 pb-1 max-[359px]:px-3">
-              <h2 id="thread-title" className={H2}>
-                Conversation
-              </h2>
-              <p className="text-[12.5px] text-muted-foreground">
-                Oldest first. Times are UTC.
-              </p>
-            </div>
-
-            <Thread entries={thread} />
-
-            {/* Every state takes a reply. A settled ticket somebody wants to
-                add one more thing to is not a problem worth refusing. */}
-            <form
-              action={actions.addComment}
-              className={`border-t ${HAIRLINE} px-[18px] pt-4 pb-[18px] max-[359px]:px-3`}
-            >
-              <input type="hidden" name="id" value={ticket.id} />
-              <label htmlFor="reply" className={`${FIELD_LABEL} mb-2 block`}>
-                {viewer.isAdmin ? 'Write a reply' : 'Reply to your IT team'}
-              </label>
-              <textarea
-                id="reply"
-                name="body"
-                required
-                rows={3}
-                maxLength={10000}
-                defaultValue={drafts.body}
-                placeholder="Anything new, or anything we should know?"
-                className={AREA}
-              />
-              <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-2">
-                {viewer.isAdmin ? (
-                  <label className="flex min-h-11 items-center gap-2.5 text-[13.5px] text-secondary-foreground">
-                    <input
-                      type="checkbox"
-                      name="is_internal"
-                      className="size-4 flex-none accent-(--primary)"
-                    />
-                    Internal note, not shown to the person who asked
-                  </label>
-                ) : null}
-                <button type="submit" className={`${PILL} ml-auto cursor-pointer`}>
-                  Send reply
-                </button>
-              </div>
-            </form>
-          </section>
-
-          {viewer.isAdmin && !settled ? (
-            <CloseTicket
-              ticketId={ticket.id}
-              sentBy={ticket.sentBy}
-              message={drafts.message}
-              note={drafts.note}
-              adminClose={actions.adminClose}
-            />
-          ) : null}
-
-          {viewer.isRequester ? (
-            <RequesterActions
-              ticketId={ticket.id}
-              status={ticket.status}
-              explanation={drafts.explanation}
-              memberSetStatus={actions.memberSetStatus}
-              memberHide={actions.memberHide}
-            />
-          ) : null}
-        </div>
-
-        <section
-          aria-labelledby="about-title"
-          className="glass-panel px-5 py-[18px] max-[359px]:px-3"
-        >
-          <h2 id="about-title" className={H2}>
-            {viewer.isAdmin ? 'About this ticket' : 'About your request'}
-          </h2>
-          <dl className="mt-3">
-            <Fact name="Status">
+        <ScreenHead
+          title={ticket.title}
+          sentence={
+            <span className="inline-flex flex-wrap items-baseline gap-x-3 gap-y-1">
               <TicketStatusBadge status={ticket.status} />
-              {/* The team can set any status, in either direction. Nothing is
-                  final, so this is offered in every state. */}
-              {viewer.isAdmin ? (
-                <>
-                  <form
-                    action={actions.updateStatus}
-                    className="mt-2 flex flex-wrap items-center gap-2"
-                  >
-                    <input type="hidden" name="id" value={ticket.id} />
-                    <label htmlFor="ticket-status" className="sr-only">
-                      Change the status
+              <span>
+                Sent by {ticket.sentBy}{' '}
+                {isToday(ticket.createdAt, nowMs, timeZone) ? null : 'on '}
+                <Moment at={ticket.createdAt} clock={clock} />.
+              </span>
+            </span>
+          }
+        />
+
+        {justSent ? (
+          <p
+            role="status"
+            className="glass-panel mt-5 px-[18px] py-3 text-[14px] text-pretty text-secondary-foreground max-[359px]:px-3"
+          >
+            Your request is in. The team has it from here, and anything that
+            happens shows up below.
+          </p>
+        ) : null}
+
+        {/* One place for whatever the last press was refused for, above the
+            forms, since any of them can have sent the reader back here. */}
+        {error ? (
+          <p role="alert" className={`${ALERT} mt-5`}>
+            {error}
+          </p>
+        ) : null}
+
+        <div className="mt-5 grid items-start gap-x-7 gap-y-5 xl:grid-cols-[minmax(0,1fr)_272px]">
+          <div className="min-w-0">
+            <section aria-labelledby="thread-title" className="glass-panel">
+              <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-0.5 px-[18px] pt-3.5 pb-1 max-[359px]:px-3">
+                <h2 id="thread-title" className={H2}>
+                  Conversation
+                </h2>
+                <p className="text-[12.5px] text-muted-foreground">Oldest first.</p>
+              </div>
+
+              <Thread entries={thread} clock={clock} />
+
+              {/* Every state takes a reply. A settled ticket somebody wants to
+                  add one more thing to is not a problem worth refusing. */}
+              <form
+                action={actions.addComment}
+                className={`border-t ${HAIRLINE} px-[18px] pt-4 pb-[18px] max-[359px]:px-3`}
+              >
+                <input type="hidden" name="id" value={ticket.id} />
+                <label htmlFor="reply" className={`${FIELD_LABEL} mb-2 block`}>
+                  {viewer.isAdmin ? 'Write a reply' : 'Reply to your IT team'}
+                </label>
+                <textarea
+                  id="reply"
+                  name="body"
+                  required
+                  rows={3}
+                  maxLength={10000}
+                  defaultValue={drafts.body}
+                  placeholder="Anything new, or anything we should know?"
+                  className={AREA}
+                />
+                <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-2">
+                  {viewer.isAdmin ? (
+                    <label className="flex min-h-11 items-center gap-2.5 text-[13.5px] text-secondary-foreground">
+                      <input
+                        type="checkbox"
+                        name="is_internal"
+                        className="size-4 flex-none accent-(--primary)"
+                      />
+                      Internal note, not shown to the person who asked
                     </label>
-                    <select
-                      id="ticket-status"
-                      name="status"
-                      defaultValue={ticket.status}
-                      className={SELECT}
+                  ) : null}
+                  <button type="submit" className={`${PILL} ml-auto cursor-pointer`}>
+                    Send reply
+                  </button>
+                </div>
+              </form>
+            </section>
+
+            {viewer.isAdmin && !settled ? (
+              <CloseTicket
+                ticketId={ticket.id}
+                sentBy={ticket.sentBy}
+                message={drafts.message}
+                note={drafts.note}
+                adminClose={actions.adminClose}
+              />
+            ) : null}
+
+            {viewer.isRequester ? (
+              <RequesterActions
+                ticketId={ticket.id}
+                status={ticket.status}
+                explanation={drafts.explanation}
+                memberSetStatus={actions.memberSetStatus}
+                memberHide={actions.memberHide}
+              />
+            ) : null}
+          </div>
+
+          <section
+            aria-labelledby="about-title"
+            className="glass-panel px-5 py-[18px] max-[359px]:px-3"
+          >
+            <h2 id="about-title" className={H2}>
+              {viewer.isAdmin ? 'About this ticket' : 'About your request'}
+            </h2>
+            <dl className="mt-3">
+              <Fact name="Status">
+                <TicketStatusBadge status={ticket.status} />
+                {/* The team can set any status, in either direction. Nothing is
+                    final, so this is offered in every state. */}
+                {viewer.isAdmin ? (
+                  <>
+                    <form
+                      action={actions.updateStatus}
+                      className="mt-2 flex flex-wrap items-center gap-2"
                     >
-                      {statuses.map((s) => (
-                        <option key={s} value={s}>
-                          {STATUS_LABEL[s]}
-                        </option>
-                      ))}
-                    </select>
+                      <input type="hidden" name="id" value={ticket.id} />
+                      <label htmlFor="ticket-status" className="sr-only">
+                        Change the status
+                      </label>
+                      <select
+                        id="ticket-status"
+                        name="status"
+                        defaultValue={ticket.status}
+                        className={SELECT}
+                      >
+                        {statuses.map((s) => (
+                          <option key={s} value={s}>
+                            {STATUS_LABEL[s]}
+                          </option>
+                        ))}
+                      </select>
+                      <button type="submit" className={PILL_SMALL}>
+                        Update status
+                      </button>
+                    </form>
+                    <p className="mt-2 text-[13px] text-pretty text-muted-foreground">
+                      Nothing here is permanent. Any of these can be changed again.
+                    </p>
+                  </>
+                ) : null}
+              </Fact>
+
+              <Fact name="Who has it">
+                {/* Losing the race is news, not an error: said on arrival
+                    without taking the focus. */}
+                {lostRace && ownership.kind !== 'mine' ? (
+                  <p role="status" className="mb-1">
+                    Someone else just took this one.
+                  </p>
+                ) : null}
+                <p>
+                  {whoHasIt}
+                  {ticket.takenAt && ownership.kind !== 'nobody' ? (
+                    <span className="text-muted-foreground">
+                      {' '}
+                      Since <Moment at={ticket.takenAt} clock={clock} />.
+                    </span>
+                  ) : null}
+                </p>
+                {ownership.canTake ? (
+                  <form action={actions.take} className="mt-2">
+                    <input type="hidden" name="id" value={ticket.id} />
+                    <input type="hidden" name="from" value="detail" />
                     <button type="submit" className={PILL_SMALL}>
-                      Update status
+                      Take ticket
                     </button>
                   </form>
-                  <p className="mt-2 text-[13px] text-pretty text-muted-foreground">
-                    Nothing here is permanent. Any of these can be changed again.
-                  </p>
-                </>
-              ) : null}
-            </Fact>
-
-            <Fact name="Who has it">
-              {/* Losing the race is news, not an error: said on arrival
-                  without taking the focus. */}
-              {lostRace && ownership.kind !== 'mine' ? (
-                <p role="status" className="mb-1">
-                  Someone else just took this one.
-                </p>
-              ) : null}
-              <p>
-                {whoHasIt}
-                {ticket.takenAt && ownership.kind !== 'nobody' ? (
-                  <span className="text-muted-foreground">
-                    {' '}
-                    Since <time dateTime={ticket.takenAt}>{formatUtc(ticket.takenAt)}</time>.
-                  </span>
                 ) : null}
-              </p>
-              {ownership.canTake ? (
-                <form action={actions.take} className="mt-2">
-                  <input type="hidden" name="id" value={ticket.id} />
-                  <input type="hidden" name="from" value="detail" />
-                  <button type="submit" className={PILL_SMALL}>
-                    Take ticket
-                  </button>
-                </form>
-              ) : null}
-              {ownership.canHandBack ? (
-                <form action={actions.handBack} className="mt-2">
-                  <input type="hidden" name="id" value={ticket.id} />
-                  <input type="hidden" name="from" value="detail" />
-                  <button type="submit" className={PILL_SMALL}>
-                    Hand it back
-                  </button>
-                </form>
-              ) : null}
-            </Fact>
+                {ownership.canHandBack ? (
+                  <form action={actions.handBack} className="mt-2">
+                    <input type="hidden" name="id" value={ticket.id} />
+                    <input type="hidden" name="from" value="detail" />
+                    <button type="submit" className={PILL_SMALL}>
+                      Hand it back
+                    </button>
+                  </form>
+                ) : null}
+              </Fact>
 
-            <Fact name="Sent by">{ticket.sentBy}</Fact>
+              <Fact name="Sent by">{ticket.sentBy}</Fact>
 
-            <Fact name="Opened">
-              <time dateTime={ticket.createdAt}>{formatUtc(ticket.createdAt)}</time>
-            </Fact>
+              <Fact name="Opened">
+                <time dateTime={ticket.createdAt}>
+                  {ticketMoment(ticket.createdAt, nowMs, timeZone)}
+                </time>
+              </Fact>
 
-            {outage ? (
-              <Fact name="From an outage">
-                <Link href={`/dashboard/incidents/${outage.id}`} className={MORE}>
-                  {outage.systemName}
-                </Link>
-                <span className="mt-1 flex flex-wrap items-baseline gap-x-2.5 gap-y-0.5">
-                  <IncidentBadge status={outage.open ? 'open' : 'resolved'} />
-                  <span className="text-[13px] text-muted-foreground">
-                    Began <time dateTime={outage.openedAt}>{formatUtc(outage.openedAt)}</time>
+              {outage ? (
+                <Fact name="From an outage">
+                  <Link href={`/dashboard/incidents/${outage.id}`} className={MORE}>
+                    {outage.systemName}
+                  </Link>
+                  <span className="mt-1 flex flex-wrap items-baseline gap-x-2.5 gap-y-0.5">
+                    <IncidentBadge status={outage.open ? 'open' : 'resolved'} />
+                    <span className="text-[13px] text-muted-foreground">
+                      Began <Moment at={outage.openedAt} clock={clock} />
+                    </span>
                   </span>
-                </span>
-              </Fact>
-            ) : null}
+                </Fact>
+              ) : null}
 
-            {chat ? (
-              <Fact name="From a chat">
-                <Link href={`/dashboard/chat/${chat.id}`} className={MORE}>
-                  {chat.title}
-                </Link>
-                <span className="mt-1 block text-[13px] text-muted-foreground">
-                  Open it to read the full conversation.
-                </span>
-              </Fact>
-            ) : null}
-          </dl>
-        </section>
+              {chat ? (
+                <Fact name="From a chat">
+                  <Link href={`/dashboard/chat/${chat.id}`} className={MORE}>
+                    {chat.title}
+                  </Link>
+                  <span className="mt-1 block text-[13px] text-muted-foreground">
+                    Open it to read the full conversation.
+                  </span>
+                </Fact>
+              ) : null}
+            </dl>
+          </section>
+        </div>
       </div>
     </ScreenPage>
   )

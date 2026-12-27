@@ -21,6 +21,7 @@ import {
   buildStrip,
   checkedLabel,
   cloudOverview,
+  countSystems,
   filterAttention,
   greeting,
   lowStock,
@@ -153,7 +154,7 @@ export default async function DashboardPage({
   const cloud = cloudOverview(accounts, timeZone)
 
   const stock = lowStock(items)
-  const ticketCounts = summarizeTickets(tickets, nowMs)
+  const ticketCounts = summarizeTickets(tickets, nowMs, timeZone)
 
   // Staleness suppresses the sentence rather than decorating it. Every
   // monitor keeps its last known status when the sweep dies, so without this
@@ -170,7 +171,7 @@ export default async function DashboardPage({
         recovered: recovered.count,
         recoveredCapped: recovered.capped,
         watching,
-        monitors: monitors.length,
+        systems: countSystems(statuses.map((m) => m.status)),
         sweepStale: stale,
       })}
       checked={monitors.length === 0 ? null : checkedLabel(sweep)}

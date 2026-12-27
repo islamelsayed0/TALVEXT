@@ -39,38 +39,42 @@ export function DocumentsScreen({
 }) {
   const empty = folders.length === 0
   return (
-    <ScreenPage width="max-w-[980px]">
-      <ScreenHead title="Documents" sentence={sentence} />
+    <ScreenPage>
+      {/* The reading width sits inside the page's own column, so this list
+          starts on the same left edge as every other screen. */}
+      <div className="max-w-[980px]">
+        <ScreenHead title="Documents" sentence={sentence} />
 
-      {empty && !q ? null : (
-        <div className="mt-5 flex flex-wrap items-center gap-x-4 gap-y-3">
-          <SearchForm
-            action={READING_LIST}
-            id="documents-q"
-            label="Search documents"
-            placeholder="Search documents"
-            q={q}
-            className="max-sm:w-full"
-          />
-          {found ? (
-            <NarrowedLine sentence={found} href={READING_LIST} all="Show every document" />
-          ) : null}
-        </div>
-      )}
+        {empty && !q ? null : (
+          <div className="mt-5 flex flex-wrap items-center gap-x-4 gap-y-3">
+            <SearchForm
+              action={READING_LIST}
+              id="documents-q"
+              label="Search documents"
+              placeholder="Search documents"
+              q={q}
+              className="max-sm:w-full"
+            />
+            {found ? (
+              <NarrowedLine sentence={found} href={READING_LIST} all="Show every document" />
+            ) : null}
+          </div>
+        )}
 
-      {empty ? null : <FolderList label="Folders" folders={folders} manage={false} />}
+        {empty ? null : <FolderList label="Folders" folders={folders} manage={false} />}
 
-      <p className={FOOTNOTE}>
-        Need something that is not here?{' '}
-        <Link href={REQUEST} className={MORE}>
-          Send a request
-        </Link>{' '}
-        and your IT team will help directly.{' '}
-        <Link href={HOME} className={MORE}>
-          Back to home
-        </Link>
-        .
-      </p>
+        <p className={FOOTNOTE}>
+          Need something that is not here?{' '}
+          <Link href={REQUEST} className={MORE}>
+            Send a request
+          </Link>{' '}
+          and your IT team will help directly.{' '}
+          <Link href={HOME} className={MORE}>
+            Back to home
+          </Link>
+          .
+        </p>
+      </div>
     </ScreenPage>
   )
 }
