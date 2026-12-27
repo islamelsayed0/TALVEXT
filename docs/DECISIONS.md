@@ -65,6 +65,13 @@ Discord column has only the first of the three. Slack does not copy that gap.
 The sender also refuses redirects and gives up after five seconds, so a slow
 Slack cannot use up the sweep's time.
 
+**Decided: the landing page lists Slack as live, inside the alerts row.** The
+"not yet" row for Slack is gone, and nothing replaced it, so that list is
+empty and the count sentence above the table no longer mentions it. The
+alerts row now reads "Alerts by email, Discord and Slack", which keeps the
+table at three rows. Its check in `tests/landing-copy.test.ts` asks for a
+sender for each channel and for the fan out to call all three.
+
 **What this cost.** An address on any other Slack host is refused, including
 Slack's separate government service and the workflow trigger addresses, which
 take a different message. The address is shown in full to an admin on the
@@ -81,7 +88,9 @@ rate limit, which neither channel has today.
 `src/lib/notifications/slack.ts`, `src/lib/notifications/dispatch.ts`,
 `src/lib/db/notification-settings.ts`,
 `src/app/dashboard/settings/notifications/`,
-`src/app/(legal)/_content/`, `tests/slack.test.ts`,
+`src/app/(legal)/_content/`, `src/app/_landing/copy.ts`,
+`tests/landing-copy.test.ts`, `tests/legal-pages.test.ts`,
+`tests/slack.test.ts`,
 `tests/slack-settings.test.ts`,
 `tests/isolation/notification-settings-isolation.test.ts`.
 
