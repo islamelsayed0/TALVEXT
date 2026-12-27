@@ -43,12 +43,12 @@ describe('the glass frame', () => {
     expect(block(css, '.dash-lit {')).toContain('var(--background)')
   })
 
-  it('makes the count strip, the filter and all three tables panes of glass', () => {
+  it('makes the count strip, the filter and all four tables panes of glass', () => {
     expect(home).toMatch(/aria-label="Counts"\s+className="glass-panel/)
     expect(home).toMatch(/aria-label="Filter what needs your attention"\s+className="glass-seg/)
     // The pane is the wrapper, so its shadow is not cut and a wide table
     // scrolls inside it.
-    expect(home.match(/<div className="glass-panel mt-3 overflow-x-auto">\s*<table/g)).toHaveLength(3)
+    expect(home.match(/<div className="glass-panel mt-3 overflow-x-auto">\s*<table/g)).toHaveLength(4)
   })
 
   it('keeps a space between a filter choice and its count', () => {

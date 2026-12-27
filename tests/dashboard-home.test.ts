@@ -8,14 +8,18 @@ import {
   attentionTabs,
   buildAttention,
   buildStrip,
+  checkMarks,
   checkedLabel,
+  checksWords,
   clockLabel,
   cloudOverview,
   dayOrClockLabel,
   filterAttention,
   greeting,
+  latencyPath,
   lowStock,
   moreLowSentence,
+  moreSystemsSentence,
   outageNote,
   parseShow,
   partOfDay,
@@ -23,8 +27,11 @@ import {
   sinceLabel,
   spanWords,
   statusSentence,
+  STRIP_SLOTS,
+  systemsOverview,
   unconfirmedDown,
   type CloudAccount,
+  type SystemStatus,
 } from '../src/app/dashboard/_home/lib'
 
 // The dashboard home says whether anything is wrong, counts what there is,
@@ -673,6 +680,172 @@ describe('running low', () => {
   })
 })
 
+describe('the recent checks strip', () => {
+  const run = (...statuses: string[]) => statuses.map((status) => ({ status }))
+
+  it('gives each outcome its own kind of mark, so shape carries it', () => {
+    expect(checkMarks(run('up', 'down', 'timeout'), false)).toEqual([
+      'up',
+      'down',
+      'unknown',
+    ])
+  })
+
+  it('draws every mark of a paused system as paused', () => {
+    expect(checkMarks(run('up', 'down'), true)).toEqual(['paused', 'paused'])
+  })
+
+  it('keeps only the newest checks the strip has room for', () => {
+    const long = [...run('down'), ...Array.from({ length: STRIP_SLOTS }, () => ({ status: 'up' }))]
+    const marks = checkMarks(long, false)
+    expect(marks).toHaveLength(STRIP_SLOTS)
+    expect(marks).not.toContain('down')
+    // The words count the same checks the marks show.
+    expect(checksWords(long, false)).toBe(`All ${STRIP_SLOTS} recent checks answered.`)
+  })
+
+  it('says the strip in words built from the same checks', () => {
+    const up = (n: number) => Array.from({ length: n }, () => ({ status: 'up' }))
+    expect(checksWords(up(40), false)).toBe('All 40 recent checks answered.')
+    expect(checksWords([...up(19), ...run('down', 'down'), ...up(19)], false)).toBe(
+      '38 of 40 recent checks answered.',
+    )
+    expect(checksWords([...up(38), ...run('down', 'down')], false)).toBe(
+      '38 of 40 recent checks answered. The latest one failed.',
+    )
+    expect(checksWords(run('down', 'down', 'down'), false)).toBe(
+      'None of the 3 recent checks answered.',
+    )
+    expect(checksWords(run('up'), false)).toBe('The one recent check answered.')
+    expect(checksWords(run('down'), false)).toBe('The one recent check failed.')
+  })
+
+  it('never counts a check with an unknown outcome as answered', () => {
+    expect(checksWords(run('up', 'timeout'), false)).toBe(
+      '1 of 2 recent checks answered. The latest one failed.',
+    )
+  })
+
+  it('says so when there is nothing to count', () => {
+    expect(checksWords([], false)).toBe('No checks yet.')
+    expect(checksWords(run('up', 'up'), true)).toBe(
+      'Paused, so it is not being checked.',
+    )
+  })
+
+  it('draws no response time line below two timed checks', () => {
+    expect(latencyPath([])).toBeNull()
+    expect(latencyPath([120])).toBeNull()
+    expect(latencyPath([120, null, null])).toBeNull()
+  })
+
+  it('puts each response time under its own mark, newest on the right', () => {
+    // Two checks sit in the last two of the forty slots: x is 190 + 1.5 and
+    // 195 + 1.5. The slower one is drawn higher, which is a smaller y.
+    expect(latencyPath([100, 300])).toBe('M191.5,10.0 L196.5,2.0')
+  })
+
+  it('breaks the line where a check has no time, and keeps a lone point', () => {
+    const path = latencyPath([100, 200, null, 300])
+    expect(path).not.toBeNull()
+    // Two pen strokes: the pair before the failed check, and a dash after it.
+    expect(path!.match(/M/g)).toHaveLength(2)
+    expect(path).toMatch(/M195\.5,2\.0 L197\.5,2\.0$/)
+  })
+
+  it('draws a flat history through the middle', () => {
+    expect(latencyPath([150, 150])).toBe('M191.5,6.0 L196.5,6.0')
+  })
+})
+
+describe('the systems on the dashboard', () => {
+  const system = (
+    id: string,
+    status: SystemStatus,
+    over: Partial<{
+      uptimePercent30d: number | null
+      recentChecks: Array<{ status: string; responseMs: number | null }>
+    }> = {},
+  ) => ({
+    id,
+    name: `System ${id}`,
+    status,
+    uptimePercent30d: 99.95,
+    recentChecks: [
+      { status: 'up', responseMs: 120 },
+      { status: 'up', responseMs: 140 },
+    ],
+    ...over,
+  })
+
+  it('is absent for an organization that watches nothing', () => {
+    expect(systemsOverview([])).toBeNull()
+  })
+
+  it('lists the ones that are down first, and keeps the given order inside a state', () => {
+    const overview = systemsOverview([
+      system('a', 'up'),
+      system('b', 'paused'),
+      system('c', 'down'),
+      system('d', 'pending'),
+      system('e', 'down'),
+      system('f', 'up'),
+    ])
+    expect(overview!.rows.map((r) => r.id)).toEqual(['c', 'e', 'd', 'a', 'f'])
+    expect(overview!.more).toBe(1)
+  })
+
+  it('turns a system into the words, the marks and the link of its row', () => {
+    const [row] = systemsOverview([
+      system('a', 'down', {
+        uptimePercent30d: 97.5,
+        recentChecks: [
+          { status: 'up', responseMs: 120 },
+          { status: 'down', responseMs: null },
+        ],
+      }),
+    ])!.rows
+    expect(row).toEqual({
+      id: 'a',
+      href: '/dashboard/monitors/a',
+      name: 'System a',
+      status: 'down',
+      word: 'Down',
+      marks: ['up', 'down'],
+      checks: '1 of 2 recent checks answered. The latest one failed.',
+      latency: [120, null],
+      uptime: '97.50%',
+    })
+  })
+
+  it('says every state in a word, never by color alone', () => {
+    const rows = systemsOverview(
+      (['up', 'down', 'pending', 'paused'] as const).map((s) => system(s, s)),
+    )!.rows
+    expect(rows.map((r) => r.word).sort()).toEqual(['Down', 'Paused', 'Pending', 'Up'])
+  })
+
+  it('draws no response time line for a paused system, and invents no uptime', () => {
+    const [row] = systemsOverview([
+      system('a', 'paused', { uptimePercent30d: null }),
+    ])!.rows
+    expect(row.marks).toEqual(['paused', 'paused'])
+    expect(row.latency).toEqual([])
+    expect(row.uptime).toBe('Nothing yet')
+  })
+
+  it('says how many systems the table leaves out', () => {
+    const nine = Array.from({ length: 9 }, (_, n) => system(`s${n}`, 'up'))
+    const overview = systemsOverview(nine)!
+    expect(overview.rows).toHaveLength(5)
+    expect(moreSystemsSentence(overview.more)).toBe(
+      'Four more systems are not shown here.',
+    )
+    expect(moreSystemsSentence(1)).toBe('One more system is not shown here.')
+    expect(moreSystemsSentence(0)).toBeNull()
+  })
+})
+
 describe('cloud costs this month', () => {
   const timeZone = 'America/New_York'
   const fresh = { kind: 'fresh', at: '2026-12-24T11:00:00Z' } as const
@@ -915,9 +1088,19 @@ describe('what the dashboard does not draw', () => {
   })
 
   it('uses real tables with column headers', () => {
-    expect(ui.match(/<table\b/g)).toHaveLength(3)
+    // What needs attention, the systems, what is running low, cloud costs.
+    expect(ui.match(/<table\b/g)).toHaveLength(4)
     expect(ui).not.toMatch(/<th\b(?![^>]*scope="col")/)
-    for (const header of ['Status', 'What', 'Type', 'From', 'Since']) {
+    for (const header of [
+      'Status',
+      'What',
+      'Type',
+      'From',
+      'Since',
+      'Name',
+      'Recent checks',
+      'Up, last 30 days',
+    ]) {
       expect(ui, header).toMatch(new RegExp(`>\\s*${header}\\s*</th>`))
     }
   })

@@ -5,6 +5,31 @@ import { SUPPRESS_PRESET_HOURS } from '@/lib/db/monitors'
 import { certBand, certDaysLeft } from '@/lib/monitoring/cert-alerts'
 import type { Monitor } from '@/lib/db/types'
 
+import {
+  checkMarks,
+  checksWords,
+  sortSystems,
+  spanWords,
+  uptimeWords,
+} from '../_home/lib'
+import { MiniSpark, UptimeStrip } from '../_overview/ui'
+import {
+  FOOTNOTE,
+  H2,
+  LAST_ROW,
+  PILL,
+  ROW_NAME,
+  ScreenHead,
+  ScreenPage,
+  SegTabs,
+  TablePanel,
+  TD,
+  TD_EMPTY,
+  TD_NUM,
+  TH,
+  TH_NUM,
+  type SegTab,
+} from '../_shell/table'
 import { pauseMonitorAlertsAction, resumeMonitorAlertsAction } from './actions'
 
 /**
@@ -310,5 +335,319 @@ export function MonitorForm({
         </Link>
       </div>
     </form>
+  )
+}
+
+// ---------------------------------------------------------------------------
+// The Systems screen: the list of everything Talvext watches.
+
+/** Which systems the list shows. Anything else in the address means all. */
+export type SystemsTab = 'all' | StatusKind
+
+/** Reads the `tab` search parameter. An unknown value is all, never an
+ * error: a link somebody mistyped still opens the page. */
+export function parseSystemsTab(raw: string | string[] | undefined): SystemsTab {
+  return raw === 'down' || raw === 'up' || raw === 'paused' || raw === 'pending'
+    ? raw
+    : 'all'
+}
+
+/**
+ * The sentence under the title: how many systems are down, out of how many.
+ * It counts the last known state of each system and claims nothing more.
+ */
+export function systemsSentence(total: number, down: number): string {
+  if (total === 0) return 'Talvext is not watching any systems yet.'
+  if (total === 1) {
+    return down === 1 ? 'Your one system is down.' : 'Your one system is not down.'
+  }
+  if (down === 0) return `None of your ${total} systems are down.`
+  if (down === total) return `All ${total} systems are down.`
+  return `${down} of ${total} ${down === 1 ? 'systems is' : 'systems are'} down.`
+}
+
+/** The part of an address a person recognizes: "portal.example.com". */
+export function hostOf(url: string): string {
+  try {
+    return new URL(url).host
+  } catch {
+    return url
+  }
+}
+
+/** "checked 3 minutes ago", for the quiet line under a system's name. */
+export function checkedWords(lastCheckedAt: string | null, nowMs: number): string {
+  if (lastCheckedAt === null) return 'not checked yet'
+  const ms = Math.max(0, nowMs - Date.parse(lastCheckedAt))
+  return ms < 60_000 ? 'checked just now' : `checked ${spanWords(ms)} ago`
+}
+
+/** How often a system is checked, as the Checked cell says it: "Every 5
+ * min", "Every hour", "Every 2 hours". */
+export function intervalWords(seconds: number): string {
+  if (seconds === 3600) return 'Every hour'
+  const words = formatInterval(seconds)
+  return words.charAt(0).toUpperCase() + words.slice(1)
+}
+
+// What the Response time cell says when the last check has no time to show.
+const NO_RESPONSE: Record<StatusKind, string> = {
+  up: 'Nothing yet',
+  down: 'Failed',
+  pending: 'Not checked yet',
+  paused: 'Not checked',
+}
+
+// What the table says when the chosen filter holds nothing.
+const NONE_IN_TAB: Record<SystemsTab, string> = {
+  all: 'Talvext is not watching any systems yet.',
+  down: 'No systems are down.',
+  up: 'No systems are up.',
+  pending: 'No systems are waiting for a first check.',
+  paused: 'No systems are paused.',
+}
+
+/** One system as the list needs it: a monitor with its recent checks. */
+export type SystemsScreenItem = Pick<
+  Monitor,
+  | 'id'
+  | 'name'
+  | 'url'
+  | 'active'
+  | 'last_status'
+  | 'last_checked_at'
+  | 'interval_seconds'
+  | 'cert_expires_at'
+  | 'suppress_until'
+> & {
+  lastResponseMs: number | null
+  uptimePercent30d: number | null
+  recentChecks: Array<{ status: string; responseMs: number | null }>
+}
+
+/**
+ * The whole Systems screen, from rows the page has already fetched. One
+ * table: the state of each system in a word, its name, its recent checks as
+ * a strip with the response time line under it, and three figures.
+ *
+ * Presentation only. Every count comes from the rows it is given, so the
+ * sentence, the filters and the table can never disagree.
+ */
+export function SystemsScreen({
+  systems,
+  tab,
+  nowMs,
+  timeZone,
+}: {
+  /** Every system of the organization, by name. */
+  systems: SystemsScreenItem[]
+  tab: SystemsTab
+  nowMs: number
+  /** The organization clock, for when a certificate runs out. */
+  timeZone: string
+}) {
+  // What is down leads the list, as it does on the dashboard.
+  const rows = sortSystems(
+    systems.map((system) => ({ system, status: monitorStatus(system) })),
+  )
+  const count = (status: StatusKind) =>
+    rows.filter((row) => row.status === status).length
+  const shown = tab === 'all' ? rows : rows.filter((row) => row.status === tab)
+
+  const choice = (key: SystemsTab, label: string, n: number): SegTab => ({
+    key,
+    label,
+    count: n,
+    href: key === 'all' ? '/dashboard/monitors' : `/dashboard/monitors?tab=${key}`,
+    current: key === tab,
+  })
+  const tabs = [
+    choice('all', 'All', rows.length),
+    choice('down', 'Down', count('down')),
+    choice('up', 'Up', count('up')),
+    choice('paused', 'Paused', count('paused')),
+  ]
+  // Pending lasts only until a new system's first check, so its filter is
+  // offered only while there is something behind it.
+  if (count('pending') > 0 || tab === 'pending') {
+    tabs.push(choice('pending', STATUS_LABEL.pending, count('pending')))
+  }
+
+  return (
+    <ScreenPage>
+      <ScreenHead
+        title="Systems"
+        sentence={systemsSentence(rows.length, count('down'))}
+      >
+        {rows.length > 0 ? (
+          <Link href="/dashboard/monitors/new" className={PILL}>
+            Add a system
+          </Link>
+        ) : null}
+      </ScreenHead>
+
+      {rows.length === 0 ? (
+        <section
+          aria-labelledby="no-systems-title"
+          className="glass-panel mt-5 max-w-xl px-[18px] py-5"
+        >
+          <h2 id="no-systems-title" className={H2}>
+            No systems yet
+          </h2>
+          <p className="mt-2 text-[14px] leading-relaxed text-pretty text-secondary-foreground">
+            A system is a web address that Talvext checks on a schedule. Each
+            check records whether the address answered and how fast. Add your
+            first one and Talvext starts watching it for you.
+          </p>
+          <Link href="/dashboard/monitors/new" className={`${PILL} mt-4`}>
+            Add your first system
+          </Link>
+        </section>
+      ) : (
+        <>
+          <SegTabs label="Filter systems" tabs={tabs} />
+          <TablePanel>
+            <table aria-label="Systems" className="w-full border-collapse text-[14px]">
+              <thead>
+                <tr>
+                  <th scope="col" className={TH}>
+                    Status
+                  </th>
+                  <th scope="col" className={TH}>
+                    Name
+                  </th>
+                  <th scope="col" className={`${TH} max-sm:hidden`}>
+                    Recent checks
+                  </th>
+                  <th scope="col" className={`${TH_NUM} max-lg:hidden`}>
+                    Response time
+                  </th>
+                  <th scope="col" className={`${TH_NUM} max-lg:hidden`}>
+                    Up, last 30 days
+                  </th>
+                  <th scope="col" className={`${TH} max-xl:hidden`}>
+                    Checked
+                  </th>
+                </tr>
+              </thead>
+              <tbody>
+                {shown.length === 0 ? (
+                  <tr className={LAST_ROW}>
+                    <td colSpan={6} className={`${TD_EMPTY} py-6`}>
+                      {NONE_IN_TAB[tab]}
+                    </td>
+                  </tr>
+                ) : (
+                  shown.map(({ system, status }) => {
+                    const paused = status === 'paused'
+                    // Drawn once and placed twice: in its own column, and on
+                    // a phone under the name, where it has room for itself.
+                    // Only one of the two is ever displayed.
+                    const checks = (
+                      <>
+                        <UptimeStrip
+                          marks={checkMarks(system.recentChecks, paused)}
+                          label={checksWords(system.recentChecks, paused)}
+                        />
+                        {paused ? null : (
+                          <MiniSpark
+                            values={system.recentChecks.map((c) => c.responseMs)}
+                          />
+                        )}
+                      </>
+                    )
+                    return (
+                      <tr
+                        key={system.id}
+                        className={`${LAST_ROW} transition-colors duration-150 hover:bg-(--tile-bg)`}
+                      >
+                        <td className={`${TD} whitespace-nowrap`}>
+                          <StatusText
+                            tone={status}
+                            label={STATUS_LABEL[status]}
+                            size={10}
+                            className="text-[13px] font-semibold"
+                          />
+                        </td>
+                        <td className={TD}>
+                          <Link
+                            href={`/dashboard/monitors/${system.id}`}
+                            className={ROW_NAME}
+                          >
+                            {system.name}
+                          </Link>
+                          <p className="mt-px text-[13px] [overflow-wrap:anywhere] text-muted-foreground">
+                            {hostOf(system.url)} ·{' '}
+                            {checkedWords(system.last_checked_at, nowMs)}
+                          </p>
+                          <SystemNotes
+                            system={system}
+                            nowMs={nowMs}
+                            timeZone={timeZone}
+                          />
+                          <div className="mt-2 sm:hidden">{checks}</div>
+                        </td>
+                        <td className={`${TD} max-sm:hidden`}>{checks}</td>
+                        <td className={`${TD_NUM} text-secondary-foreground max-lg:hidden`}>
+                          {status === 'up' && system.lastResponseMs !== null
+                            ? `${system.lastResponseMs} ms`
+                            : NO_RESPONSE[status]}
+                        </td>
+                        <td className={`${TD_NUM} text-secondary-foreground max-lg:hidden`}>
+                          {uptimeWords(system.uptimePercent30d)}
+                        </td>
+                        <td
+                          className={`${TD} whitespace-nowrap text-secondary-foreground max-xl:hidden`}
+                        >
+                          {intervalWords(system.interval_seconds)}
+                        </td>
+                      </tr>
+                    )
+                  })
+                )}
+              </tbody>
+            </table>
+          </TablePanel>
+          <p className={FOOTNOTE}>
+            Each mark is one check, oldest on the left. A tall mark is a check
+            that answered and a short mark is one that failed. The line under
+            the marks is how long each answer took.
+          </p>
+        </>
+      )}
+    </ScreenPage>
+  )
+}
+
+/** The warnings a row carries under its name: a certificate about to run
+ * out, and alerts switched off for now. Nothing at all when neither holds. */
+function SystemNotes({
+  system,
+  nowMs,
+  timeZone,
+}: {
+  system: Pick<Monitor, 'cert_expires_at' | 'suppress_until'>
+  nowMs: number
+  timeZone: string
+}) {
+  const cert = certBand(system.cert_expires_at, nowMs, timeZone) !== null
+  const quiet = alertsPaused(system, nowMs)
+  if (!cert && !quiet) return null
+  return (
+    <p className="mt-1 flex flex-wrap gap-x-3 gap-y-1">
+      <CertChip
+        certExpiresAt={system.cert_expires_at}
+        nowMs={nowMs}
+        timeZone={timeZone}
+      />
+      {quiet ? (
+        <StatusText
+          tone="paused"
+          label="Alerts paused"
+          size={7}
+          className="text-xs font-medium"
+        />
+      ) : null}
+    </p>
   )
 }

@@ -527,6 +527,229 @@ export function attentionRows(
 }
 
 // ---------------------------------------------------------------------------
+// Systems: the recent checks strip, and the short table on the dashboard.
+
+/** How many checks the strip has room for. The newest sits on the right. */
+export const STRIP_SLOTS = 40
+/** The width of one mark and the step from one mark to the next, in pixels. */
+export const STRIP_MARK = 3
+export const STRIP_PITCH = 5
+export const STRIP_WIDTH = STRIP_SLOTS * STRIP_PITCH - (STRIP_PITCH - STRIP_MARK)
+/** The height of the response time line drawn under the strip. */
+export const SPARK_HEIGHT = 12
+
+/**
+ * One mark of the strip. Each kind is drawn as its own shape, so the strip
+ * reads with the color taken away: up is a tall mark, down a short one,
+ * paused a flat line, and a check with any other outcome a hollow mark.
+ */
+export type CheckMark = 'up' | 'down' | 'unknown' | 'paused'
+
+/**
+ * The marks for a system's recent checks, oldest first. A paused system is
+ * not being checked, so every mark it has is drawn as paused: what it
+ * answered before it was paused says nothing about now.
+ */
+export function checkMarks(
+  checks: Array<{ status: string }>,
+  paused: boolean,
+): CheckMark[] {
+  return checks.slice(-STRIP_SLOTS).map((c) => {
+    if (paused) return 'paused'
+    if (c.status === 'up') return 'up'
+    if (c.status === 'down') return 'down'
+    return 'unknown'
+  })
+}
+
+/**
+ * The strip in words, for a reader who cannot see it. Built from the same
+ * checks the marks are, so the two can never disagree. "Answered" is a check
+ * that came back up; anything else did not.
+ */
+export function checksWords(
+  checks: Array<{ status: string }>,
+  paused: boolean,
+): string {
+  if (paused) return 'Paused, so it is not being checked.'
+  const recent = checks.slice(-STRIP_SLOTS)
+  const total = recent.length
+  if (total === 0) return 'No checks yet.'
+  const answered = recent.filter((c) => c.status === 'up').length
+  if (total === 1) {
+    return answered === 1
+      ? 'The one recent check answered.'
+      : 'The one recent check failed.'
+  }
+  if (answered === total) return `All ${total} recent checks answered.`
+  const count =
+    answered === 0
+      ? `None of the ${total} recent checks answered.`
+      : `${answered} of ${total} recent checks answered.`
+  // Where the failures are matters as much as how many: one at the end means
+  // the system is failing now.
+  const latestFailed = recent[total - 1].status !== 'up'
+  return latestFailed && answered > 0 ? `${count} The latest one failed.` : count
+}
+
+/**
+ * The response time line under the strip, as an SVG path. Each value sits
+ * under its own mark, so the line and the strip share one clock. A check with
+ * no response time (it never connected) breaks the line instead of being
+ * drawn through. Null below two timed checks: one point is not a line.
+ */
+export function latencyPath(values: Array<number | null>): string | null {
+  const recent = values.slice(-STRIP_SLOTS)
+  const timed = recent.filter((v): v is number => v !== null)
+  if (timed.length < 2) return null
+  const min = Math.min(...timed)
+  const max = Math.max(...timed)
+  const first = STRIP_SLOTS - recent.length
+  const x = (i: number) => (first + i) * STRIP_PITCH + STRIP_MARK / 2
+  // A flat history is a line through the middle, not one along the floor.
+  const y = (v: number) =>
+    max === min
+      ? SPARK_HEIGHT / 2
+      : SPARK_HEIGHT - 2 - ((v - min) / (max - min)) * (SPARK_HEIGHT - 4)
+
+  const runs: Array<Array<[number, number]>> = []
+  let run: Array<[number, number]> = []
+  recent.forEach((v, i) => {
+    if (v === null) {
+      if (run.length > 0) runs.push(run)
+      run = []
+      return
+    }
+    run.push([x(i), y(v)])
+  })
+  if (run.length > 0) runs.push(run)
+
+  const at = ([px, py]: [number, number]) => `${px.toFixed(1)},${py.toFixed(1)}`
+  return runs
+    .map((points) => {
+      // A timed check alone between two failures is still shown, as a dash.
+      if (points.length === 1) {
+        const [px, py] = points[0]
+        return `M${at([px - 1, py])} L${at([px + 1, py])}`
+      }
+      return `M${points.map(at).join(' L')}`
+    })
+    .join(' ')
+}
+
+/** The state of a system. The same four the Systems page has. */
+export type SystemStatus = 'up' | 'down' | 'pending' | 'paused'
+
+/** Each state in a word, as the Systems page says it. */
+export const SYSTEM_WORD: Record<SystemStatus, string> = {
+  up: 'Up',
+  down: 'Down',
+  pending: 'Pending',
+  paused: 'Paused',
+}
+
+/** Uptime when there is no history to work it out from. */
+export const NO_UPTIME = 'Nothing yet'
+
+/** "99.95%", or words when there is nothing to report. */
+export function uptimeWords(percent: number | null): string {
+  return percent === null ? NO_UPTIME : `${percent.toFixed(2)}%`
+}
+
+/** How many systems the dashboard lists before pointing at the full page. */
+export const SYSTEMS_SHOWN = 5
+
+/** One system, as the words and the marks its row shows. */
+export type SystemRow = {
+  id: string
+  href: string
+  name: string
+  status: SystemStatus
+  /** The state in a word, shown beside the shape. */
+  word: string
+  marks: CheckMark[]
+  /** The strip in words. */
+  checks: string
+  /** Response times under the marks, or empty for a paused system. */
+  latency: Array<number | null>
+  /** Uptime over the last 30 days. */
+  uptime: string
+}
+
+export type SystemsOverview = {
+  rows: SystemRow[]
+  /** Systems past the ones shown. */
+  more: number
+}
+
+// What is wrong comes first. Pending sits above up because a system nobody
+// has checked yet is a question, and up is an answer.
+const SYSTEM_ORDER: Record<SystemStatus, number> = {
+  down: 0,
+  pending: 1,
+  up: 2,
+  paused: 3,
+}
+
+/**
+ * Systems in the order a person wants them: the ones that are down first.
+ * Within a state they keep the order they arrived in, which is by name.
+ */
+export function sortSystems<T extends { status: SystemStatus }>(systems: T[]): T[] {
+  return systems
+    .map((system, index) => ({ system, index }))
+    .sort(
+      (a, b) =>
+        SYSTEM_ORDER[a.system.status] - SYSTEM_ORDER[b.system.status] ||
+        a.index - b.index,
+    )
+    .map(({ system }) => system)
+}
+
+/**
+ * The first few systems for the dashboard, the ones that are down first.
+ * Null with no systems: the page offers the way to add one instead of an
+ * empty table.
+ */
+export function systemsOverview(
+  systems: Array<{
+    id: string
+    name: string
+    status: SystemStatus
+    uptimePercent30d: number | null
+    recentChecks: Array<{ status: string; responseMs: number | null }>
+  }>,
+  shown: number = SYSTEMS_SHOWN,
+): SystemsOverview | null {
+  if (systems.length === 0) return null
+  return {
+    rows: sortSystems(systems).slice(0, shown).map((s) => {
+      const paused = s.status === 'paused'
+      return {
+        id: s.id,
+        href: `/dashboard/monitors/${s.id}`,
+        name: s.name,
+        status: s.status,
+        word: SYSTEM_WORD[s.status],
+        marks: checkMarks(s.recentChecks, paused),
+        checks: checksWords(s.recentChecks, paused),
+        latency: paused ? [] : s.recentChecks.map((c) => c.responseMs),
+        uptime: uptimeWords(s.uptimePercent30d),
+      }
+    }),
+    more: Math.max(0, systems.length - shown),
+  }
+}
+
+/** The line under the systems table when it does not show everything. */
+export function moreSystemsSentence(more: number): string | null {
+  if (more <= 0) return null
+  return more === 1
+    ? 'One more system is not shown here.'
+    : `${capitalize(countWord(more))} more systems are not shown here.`
+}
+
+// ---------------------------------------------------------------------------
 // Running low.
 
 /** How many low items the dashboard lists before pointing at the full page. */

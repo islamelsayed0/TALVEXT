@@ -2,15 +2,19 @@ import Link from 'next/link'
 
 import { StatusText } from '@/components/status-mark'
 
+import { MiniSpark, UptimeStrip } from '../_overview/ui'
 import { H2, MORE, PILL, TD, TD_EMPTY, TD_NUM, TH, TH_NUM } from '../_shell/table'
 
 import {
   moreLowSentence,
+  moreSystemsSentence,
   type AttentionRow,
   type AttentionTab,
   type CloudOverview,
   type LowStock,
   type StripCell,
+  type SystemRow,
+  type SystemsOverview,
 } from './lib'
 
 /**
@@ -215,6 +219,97 @@ function SectionHead({
   )
 }
 
+/** A system's recent checks: the strip, and the response time line under it. */
+function RecentChecks({ row }: { row: SystemRow }) {
+  return (
+    <>
+      <UptimeStrip marks={row.marks} label={row.checks} />
+      <MiniSpark values={row.latency} />
+    </>
+  )
+}
+
+/**
+ * The systems, the ones that are down first, each with its recent checks:
+ * one mark per check and the response time line under them. The strip is a
+ * drawing, so it carries its own words for a reader who cannot see it.
+ */
+function SystemsTable({ systems }: { systems: SystemsOverview }) {
+  const more = moreSystemsSentence(systems.more)
+  return (
+    <section aria-labelledby="systems-title">
+      <SectionHead
+        id="systems-title"
+        title="Systems"
+        href="/dashboard/monitors"
+        more="All systems"
+      />
+      <div className="glass-panel mt-3 overflow-x-auto">
+      <table
+        aria-labelledby="systems-title"
+        className="w-full border-collapse text-[14px]"
+      >
+        <thead>
+          <tr>
+            <th scope="col" className={TH}>
+              Status
+            </th>
+            <th scope="col" className={`${TH} w-[44%]`}>
+              Name
+            </th>
+            <th scope="col" className={`${TH} max-sm:hidden`}>
+              Recent checks
+            </th>
+            <th scope="col" className={`${TH_NUM} max-lg:hidden`}>
+              Up, last 30 days
+            </th>
+          </tr>
+        </thead>
+        <tbody className="[&>tr:last-child>*]:border-b-0">
+          {systems.rows.map((row) => (
+            <tr
+              key={row.id}
+              className="transition-colors duration-150 hover:bg-(--tile-bg)"
+            >
+              <td className={`${TD} whitespace-nowrap`}>
+                <StatusText
+                  tone={row.status}
+                  label={row.word}
+                  size={10}
+                  className="text-[13px] font-semibold"
+                />
+              </td>
+              <td className={TD}>
+                <Link
+                  href={row.href}
+                  className="font-semibold text-foreground underline decoration-transparent underline-offset-[3px] transition-colors duration-150 hover:decoration-current"
+                >
+                  {row.name}
+                </Link>
+                {/* On a phone the strip sits under the name, where it has
+                    room for itself. Only one of the two is ever displayed. */}
+                <div className="mt-2 sm:hidden">
+                  <RecentChecks row={row} />
+                </div>
+              </td>
+              <td className={`${TD} max-sm:hidden`}>
+                <RecentChecks row={row} />
+              </td>
+              <td className={`${TD_NUM} text-secondary-foreground max-lg:hidden`}>
+                {row.uptime}
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      </div>
+      {more ? (
+        <p className="mt-2.5 px-3 text-[13px] text-muted-foreground">{more}</p>
+      ) : null}
+    </section>
+  )
+}
+
 function LowStockTable({ stock }: { stock: LowStock }) {
   const more = moreLowSentence(stock.more)
   return (
@@ -340,7 +435,9 @@ function CloudTable({ cloud }: { cloud: CloudOverview }) {
 /**
  * The whole screen, from values the page has already worked out. The cloud
  * cell and the cloud table exist only when `cloud` does: an organization with
- * no cloud account connected sees four cells and one table at the foot.
+ * no cloud account connected sees four cells and one table at the foot. The
+ * systems table exists only when `systems` does: an organization watching
+ * none is offered the way to add one, not an empty table.
  */
 export function DashboardHome({
   greeting,
@@ -351,6 +448,7 @@ export function DashboardHome({
   rows,
   emptyText,
   addSystem,
+  systems,
   stock,
   cloud,
 }: {
@@ -367,6 +465,8 @@ export function DashboardHome({
   emptyText: string
   /** Offer the way to add a system, for an organization that watches none. */
   addSystem: boolean
+  /** The first few systems with their recent checks, or null with none. */
+  systems: SystemsOverview | null
   stock: LowStock
   cloud: CloudOverview | null
 }) {
@@ -406,6 +506,8 @@ export function DashboardHome({
           </p>
         ) : null}
       </section>
+
+      {systems ? <SystemsTable systems={systems} /> : null}
 
       <div className="grid gap-x-7 min-[700px]:grid-cols-2">
         <LowStockTable stock={stock} />
