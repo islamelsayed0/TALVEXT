@@ -125,9 +125,9 @@ during an outage this page cheerfully said everything was fine for hours,
 because every monitor kept its last known status. A claim computed from stale
 data is not a weaker claim, it is a false one.
 
-### Beat 3 — Add a monitor, and break something (1:45 to 3:00)
+### Beat 3 — Add a system, and break something (1:45 to 3:00)
 
-**Do.** Monitors, Add monitor. Name it something the audience will recognize.
+**Do.** Systems, Add a system. Name it something the audience will recognize.
 Paste the target URL. Leave the interval at five minutes, which is the minimum
 and the default. Save. Then switch to
 the tab with the target open, turn on deployment protection, and reload it in
