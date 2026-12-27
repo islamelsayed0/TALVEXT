@@ -6,6 +6,7 @@ import {
   deriveOverallState,
   formatUptime,
   heatmapTone,
+  isPublicStatusPage,
   isValidStatusSlug,
   lastDays,
 } from '../src/lib/status/status-view'
@@ -109,5 +110,21 @@ describe('lastDays and buildHeatmap', () => {
     // 99.5% is partial, not up: the up bucket is 99.99% and above.
     expect(cells.map((c) => c.tone)).toEqual(['none', 'partial', 'none'])
     expect(cells[1].uptime).toBe(99.5)
+  })
+})
+
+describe('isPublicStatusPage (one question for the page, its title and its preview)', () => {
+  it('is false for an unknown slug or a disabled page, which both come back as nothing', () => {
+    expect(isPublicStatusPage(null)).toBe(false)
+  })
+
+  // The row exists, so a check for "is there a page" says yes, and the name
+  // would reach the tab title of a page that then answers 404.
+  it('is false for an organization with no monitors', () => {
+    expect(isPublicStatusPage({ org: { name: 'Northwind Legal' }, monitors: [] })).toBe(false)
+  })
+
+  it('is true once there is something to show', () => {
+    expect(isPublicStatusPage({ org: { name: 'Northwind Legal' }, monitors: [{ id: 'm1' }] })).toBe(true)
   })
 })

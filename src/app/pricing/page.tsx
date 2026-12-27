@@ -1,6 +1,7 @@
 import Link from 'next/link'
 
 import { SiteFooter } from '@/components/site-footer'
+import { pageMeta } from '@/lib/meta'
 
 import {
   AI_ADDON,
@@ -10,10 +11,11 @@ import {
   PRICING_TIERS,
 } from './copy'
 
-export const metadata = {
+export const metadata = pageMeta({
   title: 'Pricing — Talvext',
   description: PRICING_HERO.sub,
-}
+  path: '/pricing',
+})
 
 /**
  * The public pricing page (F13 PR 4). Public by construction like the legal
@@ -88,10 +90,15 @@ export default function PricingPage() {
                 </ul>
                 <Link
                   href={tier.cta.href}
-                  className="mt-4 inline-flex items-center justify-center rounded-button border border-(--ghost-border) px-3 py-2 text-[13px] font-semibold text-ghost-text transition-colors hover:border-(--ghost-border-hover) hover:bg-(--ghost-hover-bg)"
+                  className="mt-4 inline-flex items-center justify-center rounded-button border border-(--ghost-border) px-3 py-2 text-[13px] font-semibold whitespace-nowrap text-ghost-text transition-colors hover:border-(--ghost-border-hover) hover:bg-(--ghost-hover-bg)"
                 >
                   {tier.cta.label}
                 </Link>
+                {/* Every card holds this line, with or without a note, so the
+                    five buttons sit on one row. */}
+                <p className="mt-2 min-h-[18px] text-center text-[12px] leading-[18px] text-quiet">
+                  {tier.cta.note}
+                </p>
               </section>
             ))}
           </div>

@@ -24,6 +24,19 @@ export function isValidStatusSlug(slug: string): boolean {
   return slug.length >= 3 && slug.length <= 63 && SLUG_PATTERN.test(slug)
 }
 
+/**
+ * Whether a looked up status page is shown to the public. An unknown slug and
+ * a disabled page come back as null. An organization with no monitors comes
+ * back as a real row, and is still not public: there is nothing to show. The
+ * page, its tab title and its link preview all ask this one question, so none
+ * of them can name an organization whose page answers 404.
+ */
+export function isPublicStatusPage<T extends { monitors: readonly unknown[] }>(
+  page: T | null,
+): page is T {
+  return page !== null && page.monitors.length > 0
+}
+
 export type OverallState = {
   operational: boolean
   downCount: number

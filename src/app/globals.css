@@ -33,13 +33,6 @@
 
   /* Page */
   --background: #0b0a08;
-  --page-gradient: radial-gradient(
-    130% 100% at 50% -8%,
-    #17140f 0%,
-    #0d0b09 55%,
-    #0b0a08 100%
-  );
-  --glow: rgba(61, 139, 255, 0.07);
 
   /* Text */
   --foreground: #f6f4f0;
@@ -133,6 +126,10 @@
    * put on text, a control or a mark, so it says nothing about state. Named
    * here so tests/design-tokens.test.ts allows it by name and nowhere else. */
   --ambient-warm: rgba(255, 176, 102, 0.1);
+  /* A fine grain, laid over wide soft gradients so their shades do not show
+   * as stripes (.dash-lit). The opacity is in the image itself, so it can sit
+   * as one background layer among others. */
+  --grain: url('data:image/svg+xml;utf8,<svg xmlns="http://www.w3.org/2000/svg" width="120" height="120"><filter id="n"><feTurbulence type="fractalNoise" baseFrequency="0.9" numOctaves="2"/></filter><rect width="100%25" height="100%25" filter="url(%23n)" opacity="0.014"/></svg>');
 
   /* Theme toggle */
   --toggle-bg: rgba(255, 255, 255, 0.05);
@@ -299,6 +296,43 @@
     font-family: var(--font-sans);
   }
 
+  /* Code text: the zero carries a slash, so it cannot be read as the letter
+   * O in an account number, a key or an address. Geist Mono draws its zero
+   * that way with no help (checked by rendering it), so this is for the
+   * moment before it loads and for a device that falls back to its own mono
+   * face. The variable is the one Tailwind's numeric utilities compose from,
+   * so `tabular-nums` on the same element keeps the slash. */
+  code,
+  pre,
+  kbd,
+  samp,
+  .font-mono {
+    --tw-slashed-zero: slashed-zero;
+    font-variant-numeric: slashed-zero;
+  }
+
+  /* An opening quote mark at the start of a heading or a quotation hangs
+   * outside the text edge, so the letters line up and not the mark. Browsers
+   * without the property (all but Safari today) ignore it; .hang-quote is the
+   * fallback for a line known to open with a quote. */
+  h1,
+  h2,
+  h3,
+  h4,
+  blockquote,
+  q {
+    hanging-punctuation: first;
+  }
+  .hang-quote {
+    text-indent: -0.42em;
+  }
+  @supports (hanging-punctuation: first) {
+    .hang-quote {
+      text-indent: 0;
+      hanging-punctuation: first;
+    }
+  }
+
   /*
    * The focus ring. One rule, everything, no exceptions.
    *
@@ -391,33 +425,6 @@
     background-color: color-mix(in srgb, var(--quiet) 25%, transparent);
   }
 
-  /* Full viewport auth chrome: page gradient, accent glow, film grain.
-   * Children that must sit above the overlays need position relative. */
-  .page-auth {
-    position: relative;
-    background: var(--page-gradient);
-    transition: background 0.3s ease;
-  }
-  .page-auth::before {
-    content: "";
-    position: absolute;
-    inset: 0;
-    background: radial-gradient(
-      48% 32% at 50% 24%,
-      var(--glow),
-      transparent 70%
-    );
-    pointer-events: none;
-  }
-  .page-auth::after {
-    content: "";
-    position: absolute;
-    inset: 0;
-    opacity: 0.45;
-    pointer-events: none;
-    background-image: url('data:image/svg+xml;utf8,<svg xmlns="http://www.w3.org/2000/svg" width="120" height="120"><filter id="n"><feTurbulence type="fractalNoise" baseFrequency="0.9" numOctaves="2"/></filter><rect width="100%25" height="100%25" filter="url(%23n)" opacity="0.025"/></svg>');
-  }
-
   /* Glass chrome: the ONE translucent treatment in the flat variant, used by
    * the nav pill, org pill, AI button and floating pill (built in the shell
    * PR). Cards are flat; only the chrome is glass. The consumer sets its own
@@ -462,7 +469,7 @@
     backdrop-filter: blur(12px);
     box-shadow:
       inset 0 1px 1px rgba(255, 255, 255, 0.14),
-      0 14px 34px -12px rgba(0, 0, 0, 0.7),
+      0 14px 34px -12px rgba(7, 22, 52, 0.7),
       0 6px 18px -8px rgba(61, 139, 255, 0.5);
   }
   .glass-accent::before {
@@ -646,7 +653,11 @@
    * ------------------------------------------------------------------ */
   .dash-lit {
     background-color: var(--background);
+    /* The first layer is a fine grain. Three wide, faint lights on a near
+     * black page step through so few shades that the steps show as stripes;
+     * the grain breaks the steps up. It is too faint to see as texture. */
     background-image:
+      var(--grain),
       radial-gradient(62vw 54vh at 6% -8%, rgba(61, 139, 255, 0.24), transparent 68%),
       radial-gradient(48vw 44vh at 104% 108%, var(--ambient-warm), transparent 70%),
       radial-gradient(40vw 30vh at 58% 34%, rgba(120, 170, 255, 0.055), transparent 70%);
@@ -843,23 +854,72 @@
     box-shadow: none;
   }
 
-  /* Start screen header is the wordmark and subhead (copy set in
-   * src/lib/theme/clerk-localization.ts). */
-  .cl-headerTitle {
-    font-size: 27px;
-    line-height: 1;
+  /* The header is a sentence that says what the page is for, left aligned
+   * on the column's one edge (copy set in src/lib/theme/clerk-localization.ts).
+   * .auth-title and .auth-subtitle are the same two lines drawn by the page
+   * itself: by the placeholder shown before the widget mounts, and by the
+   * choose an organization page, which owns its heading. They share these
+   * rules so the heading does not move or restyle when the widget arrives. */
+  .auth-shell .cl-header,
+  .auth-shell .cl-header > * {
+    align-items: flex-start;
+    text-align: left;
+  }
+  .cl-headerTitle,
+  .auth-title {
+    /* Scales down on a narrow phone so the longer of the two headings
+     * ("Create your Talvext account") stays on one line at 320px. */
+    font-size: clamp(20px, 6.4vw, 26px);
+    line-height: 1.15;
     font-weight: 600;
     letter-spacing: -0.022em;
     color: var(--foreground);
   }
+  /* These alignment rules are scoped to the screens before the app
+   * (.auth-shell, set by AuthShell). The same widget classes appear in the
+   * profile and organization dialogs inside the app, which keep the
+   * provider's own layout. */
+  .auth-shell .cl-headerTitle,
+  .auth-shell .cl-headerSubtitle,
+  .auth-title,
+  .auth-subtitle {
+    text-align: left;
+  }
+  /* The widget sets its two header lines 4px apart and the page's own copy
+   * has no such gap, so the margins differ by that much and the line lands
+   * on the same pixel either way. */
   .cl-headerSubtitle {
-    margin: 13px auto 0;
-    max-width: 280px;
+    margin: 4px 0 0;
+  }
+  .auth-shell .cl-signIn-start .cl-headerSubtitle {
+    display: none;
+  }
+  .auth-subtitle {
+    margin: 8px 0 0;
+  }
+  .cl-headerSubtitle,
+  .auth-subtitle {
+    max-width: none;
     font-size: 14.5px;
     line-height: 1.55;
     font-weight: 400;
     color: var(--muted-foreground);
     text-wrap: pretty;
+  }
+
+  /* The placeholder that holds the widget's place until it mounts
+   * (AuthFormSkeleton in src/components/auth-shell.tsx). Quiet blocks the
+   * size of the controls to come; no shimmer, because nothing here should
+   * move while the page loads. */
+  .auth-skeleton-blocks {
+    display: flex;
+    flex-direction: column;
+    gap: 24px;
+    margin-top: 32px;
+  }
+  .auth-skeleton-block {
+    background: var(--tile-bg);
+    border: 1px solid var(--tile-border);
   }
 
   /* Continue with Google: the primary and only accent action. */
@@ -906,22 +966,18 @@
     color: var(--quiet);
   }
 
-  /* Fields are placeholder first, like the reference. Labels stay in the
-   * accessibility tree but leave the visual layout; the label row keeps the
-   * right aligned "Forgot password?" action. */
+  /* Every field shows its label. A placeholder is gone the moment someone
+   * types or a password manager fills the field, and then nothing on screen
+   * says what the field is. The label row also holds the right aligned
+   * "Forgot password?" action. */
   .cl-formFieldLabel {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    padding: 0;
-    margin: -1px;
-    overflow: hidden;
-    clip: rect(0, 0, 0, 0);
-    white-space: nowrap;
-    border: 0;
+    font-size: 13px;
+    line-height: 1.3;
+    font-weight: 500;
+    color: var(--secondary-foreground);
   }
   .cl-formFieldLabelRow {
-    justify-content: flex-end;
+    justify-content: space-between;
   }
   .cl-formFieldInput {
     height: 48px;
@@ -980,12 +1036,38 @@
   .cl-footer {
     background: transparent;
   }
+  /* On the screens before the app, everything under the form keeps the
+   * column's one left edge, the provider's own lines included. They are
+   * moved, never hidden. */
+  .auth-shell .cl-footer {
+    align-items: flex-start;
+  }
+  .auth-shell .cl-footerAction,
+  .auth-shell .cl-footerItem,
+  .auth-shell .cl-footerItem * {
+    justify-content: flex-start;
+    margin-inline: 0;
+    text-align: left;
+  }
+  .auth-shell .cl-footerAction {
+    align-items: baseline;
+  }
+  .auth-shell .cl-footerItem > * {
+    align-items: flex-start;
+  }
+  .auth-shell .cl-footerItem p {
+    align-self: flex-start;
+  }
   .cl-footerActionText {
     font-size: 12px;
     color: var(--quiet);
   }
+  /* A link inside a sentence is underlined, not just tinted. */
   .cl-footerActionLink {
     color: var(--link);
+    font-size: 12px;
+    text-decoration: underline;
+    text-underline-offset: 2px;
   }
   .cl-footerActionLink:hover {
     color: var(--foreground);

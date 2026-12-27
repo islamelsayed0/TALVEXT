@@ -4,11 +4,13 @@ import { cache } from 'react'
 import { SiteFooter } from '@/components/site-footer'
 import { StatusMark, StatusText, statusTextClass } from '@/components/status-mark'
 import { getStatusPage, type PublicStatusIncident } from '@/lib/db/status-page'
+import { pageMeta } from '@/lib/meta'
 import {
   aggregateUptime,
   buildHeatmap,
   deriveOverallState,
   formatUptime,
+  isPublicStatusPage,
   type HeatmapCell,
   type HeatmapTone,
 } from '@/lib/status/status-view'
@@ -37,13 +39,17 @@ export async function generateMetadata({
 }) {
   const { slug } = await params
   const page = await loadStatusPage(slug)
-  // A missing page gets a generic title, never a "not found" that would confirm
-  // the slug does not exist.
-  if (!page) return { title: 'Status' }
-  return {
+  // A page that will answer 404 gets a generic title, never a "not found"
+  // that would confirm the slug, and never the organization's name. The test
+  // is the page's own (isPublicStatusPage), so the two cannot disagree: an
+  // organization with no monitors used to get its name in the title of a
+  // page that then answered 404.
+  if (!isPublicStatusPage(page)) return { title: 'Status' }
+  return pageMeta({
     title: `${page.org.name} status`,
     description: `Live service status for ${page.org.name}.`,
-  }
+    path: `/status/${slug}`,
+  })
 }
 
 /* Each heatmap tone gets a fill pattern as well as a color, so a reader who
@@ -139,7 +145,7 @@ export default async function StatusPage({
   const { slug } = await params
   const page = await loadStatusPage(slug)
   // Unknown slug, disabled page, or empty org: one 404, indistinguishable.
-  if (!page || page.monitors.length === 0) notFound()
+  if (!isPublicStatusPage(page)) notFound()
 
   const now = new Date()
   const nowMs = now.getTime()

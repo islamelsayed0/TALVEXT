@@ -89,7 +89,7 @@ export function Hero({
   const at = accent ? title.indexOf(accent) : -1
   return (
     <div className="py-[clamp(36px,7vh,76px)] text-center">
-      <h1 className="font-display text-[clamp(44px,6.6vw,92px)] font-normal leading-[1.04] tracking-[-0.028em] text-balance text-foreground">
+      <h1 className="font-display text-[length:clamp(34px,max(6.6vw,min(11vw,44px)),92px)] font-normal leading-[1.04] tracking-[-0.028em] text-balance text-foreground">
         {accent && at >= 0 ? (
           <>
             {title.slice(0, at)}

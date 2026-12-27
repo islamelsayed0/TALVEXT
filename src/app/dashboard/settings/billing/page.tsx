@@ -19,7 +19,7 @@ import { openPortalAction, startCheckoutAction } from './actions'
 import { PendingRefresh } from './pending-refresh'
 import { ADDON_DOLLARS, Eyebrow, PLAN_DOLLARS, PLAN_NAMES, PriceMark } from './ui'
 
-export const metadata = { title: 'Settings — Talvext' }
+export const metadata = { title: 'Billing — Talvext' }
 
 /**
  * The billing screen (F13 PR 2). Admin gated like every settings tab; the

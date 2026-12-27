@@ -11,7 +11,7 @@ import { SettingsNav } from '../nav'
 import { saveStatusPageSettingsAction } from './actions'
 import { CopyLink } from './copy-link'
 
-export const metadata = { title: 'Settings — Talvext' }
+export const metadata = { title: 'Status page — Talvext' }
 
 /**
  * Status page settings (F9), admin only like the other settings surfaces. One

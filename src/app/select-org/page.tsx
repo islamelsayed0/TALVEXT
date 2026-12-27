@@ -1,7 +1,6 @@
 import { OrganizationList } from "@clerk/nextjs";
 
 import { AuthShell } from "@/components/auth-shell";
-import { LogoMark } from "@/components/brand/logo-mark";
 
 /**
  * Landing spot for signed in sessions with no active organization.
@@ -13,17 +12,17 @@ import { LogoMark } from "@/components/brand/logo-mark";
  * an organization. hidePersonal matches the switcher: personal workspaces
  * do not exist in this product.
  *
- * Styled after exploration 3c in docs/design/sign-in-explorations.html. The
- * page owns the heading, so the widget's own header is hidden here.
+ * Uses the same shell as sign in: the brand in the corner, one left aligned
+ * column. The page owns the heading, so the widget's own header is hidden
+ * here.
  */
+export const metadata = { title: "Choose an organization — Talvext" };
+
 export default function SelectOrgPage() {
   return (
-    <AuthShell width={356}>
-      <LogoMark size={46} />
-      <h1 className="mt-[22px] text-title text-foreground">
-        Choose an organization
-      </h1>
-      <p className="mt-3 max-w-[296px] text-sm leading-relaxed text-muted-foreground">
+    <AuthShell width={380}>
+      <h1 className="auth-title">Choose an organization</h1>
+      <p className="auth-subtitle">
         Everything in Talvext belongs to an organization. Pick one or create
         your first.
       </p>

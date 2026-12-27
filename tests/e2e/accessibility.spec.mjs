@@ -57,7 +57,9 @@ const PUBLIC_PAGES = [
   { name: 'privacy', path: '/privacy' },
   { name: 'accessibility', path: '/accessibility' },
   { name: 'status page', path: `/status/${STATUS_SLUG}` },
+  { name: 'pricing', path: '/pricing' },
   { name: 'sign in', path: '/sign-in' },
+  { name: 'sign up', path: '/sign-up' },
 ]
 
 const SIGNED_IN_PAGES = [
@@ -142,7 +144,7 @@ async function scan(page, url) {
   await page.goto(url, { waitUntil: 'networkidle' })
   // Clerk mounts its widget after hydration; scanning before it lands would
   // pass by scanning an empty box.
-  if (url.includes('/sign-in')) {
+  if (url.includes('/sign-in') || url.includes('/sign-up')) {
     await page.waitForSelector('.cl-rootBox', { timeout: 20000 })
   }
   return new AxeBuilder({ page }).withTags(TAGS).analyze()
@@ -178,6 +180,84 @@ try {
       failures += report(p.name, results.violations)
     }
     await authed.close()
+  }
+
+  // Three things axe does not look at, on the smallest phone we support:
+  // nothing scrolls sideways, the page shows exactly one h1, and nothing
+  // jumps while it loads.
+  //
+  // Each page gets a browser context of its own, so nothing is cached from
+  // the page before it: a warm cache is exactly what hides a late mount. The
+  // connection is slowed for the same reason. The shift is the browser's own
+  // measure, Cumulative Layout Shift: the worst burst of shifts, where a
+  // burst is shifts under a second apart and at most five seconds long.
+  console.log('small phone (320px)')
+  for (const p of PUBLIC_PAGES) {
+    const phone = await browser.newContext({ viewport: { width: 320, height: 640 } })
+    const phonePage = await phone.newPage()
+    const cdp = await phone.newCDPSession(phonePage)
+    await cdp.send('Network.enable')
+    await cdp.send('Network.emulateNetworkConditions', {
+      offline: false,
+      latency: 300,
+      downloadThroughput: (1.6 * 1024 * 1024) / 8,
+      uploadThroughput: (750 * 1024) / 8,
+    })
+    await phonePage.addInitScript(() => {
+      window.__cls = 0
+      let windowValue = 0
+      let windowStart = 0
+      let last = 0
+      new PerformanceObserver((list) => {
+        for (const e of list.getEntries()) {
+          if (e.hadRecentInput) continue
+          const sameWindow =
+            windowValue > 0 && e.startTime - last < 1000 && e.startTime - windowStart < 5000
+          if (sameWindow) {
+            windowValue += e.value
+          } else {
+            windowValue = e.value
+            windowStart = e.startTime
+          }
+          last = e.startTime
+          if (windowValue > window.__cls) window.__cls = windowValue
+        }
+      }).observe({ type: 'layout-shift', buffered: true })
+    })
+
+    const problems = []
+    const response = await phonePage.goto(`${BASE_URL}${p.path}`, { waitUntil: 'networkidle' })
+    // A missing page has one h1 and no sideways scroll, so it would pass
+    // everything below. It has to be the page that was asked for.
+    if (!response || !response.ok()) {
+      problems.push(`answered ${response ? response.status() : 'nothing'}`)
+    }
+    const landed = new URL(phonePage.url()).pathname
+    if (landed !== p.path) problems.push(`landed on ${landed}`)
+
+    const isAuth = p.path.includes('/sign-in') || p.path.includes('/sign-up')
+    if (isAuth && problems.length === 0) {
+      await phonePage.waitForSelector('.cl-rootBox', { state: 'visible', timeout: 30000 })
+    }
+    await phonePage.waitForTimeout(1200)
+    const m = await phonePage.evaluate(() => ({
+      over: document.documentElement.scrollWidth - window.innerWidth,
+      // A heading that is in the page but not shown does not count: the sign
+      // in form mounts hidden before its placeholder leaves.
+      h1: [...document.querySelectorAll('h1')].filter((h) => h.getClientRects().length > 0).length,
+      shift: window.__cls,
+    }))
+    if (m.over > 0) problems.push(`scrolls sideways by ${m.over}px`)
+    if (m.h1 !== 1) problems.push(`shows ${m.h1} h1 elements`)
+    // 0.1 is the line the Core Web Vitals draw for a good page.
+    if (m.shift > 0.1) problems.push(`shifts by ${m.shift.toFixed(3)} while loading`)
+    if (problems.length > 0) {
+      console.log(`  FAIL ${p.name}: ${problems.join(', ')}`)
+      failures += 1
+    } else {
+      console.log(`  ok   ${p.name} (shift ${m.shift.toFixed(3)})`)
+    }
+    await phone.close()
   }
 
   // The keyboard promises, checked rather than assumed.

@@ -667,3 +667,69 @@ Had production held an old resolved ticket, that step would have failed every
 five minutes and posted to the operator channel until the merge. It did not,
 but the ordering to prefer in future is to land the code that stops writing a
 value before the migration that forbids it.
+
+---
+
+## 2026-12-27 — Migrations 027 to 032 applied, then the release merged (PR #86)
+
+Applied and merged under Islam Elsayed's explicit go ahead on 2026-12-27
+("when CI is green, apply 027 to 032 to the live database, then merge PR 86").
+Database first, code second, so main was never ahead of the database.
+
+**Checked first.**
+- The shared project recorded 26 migrations, 001 to 026. 026 had been applied
+  in September with the first Azure pull request, and its file is unchanged
+  since, so six were pending, not seven.
+- What production held: 7 tickets, 24 audit rows, 4 organizations, no Azure
+  connections, one heartbeat row (`sweep`). Every audit action in use is on
+  the list that 030 restates.
+- None of the six drops or rewrites a column, which is the case
+  `docs/RUNBOOK.md` requires a dump for. 029 drops a NOT NULL from
+  `azure_connections.encrypted_secret`, on a table with no rows. No dump was
+  taken.
+- All eight checks on the pull request were green.
+
+**What ran.** Each migration's statements in one transaction with its own
+`schema_migrations` row, carrying the file's version and name, through the
+Supabase SQL path. The command line tool on the operator's machine was not
+linked to the project, so `supabase db push` was not available. This is the
+method used for 009. 032 was sent twice: the first attempt expired waiting for
+a confirmation and changed nothing, which was read back before the second.
+
+**Verified after, against the files.** A local database was rebuilt from all
+32 migration files, and one query fingerprinted everything the six migrations
+touch on both sides: columns, constraints, indexes, policies, triggers, table
+and column grants, comments, row level security, function bodies, function
+permissions, and the migration ledger, for eight tables and nine functions.
+- 79 of 88 fingerprints are identical, the ledger among them: 32 versions,
+  matching the 32 files.
+- The 9 that differ are the function permission lists, and they differ the
+  same way for a function that predates this release, so it is the platform's
+  default grants and not this apply. Read directly on production: the
+  SECURITY DEFINER trigger functions are executable by `postgres` and
+  `service_role` only, and `take_ticket` and `hand_back_ticket` by
+  `authenticated`, as the files intend.
+- 7 tickets and 24 audit rows, unchanged.
+
+**The window between apply and merge** was about forty minutes of old code on
+new schema. Everything added is additive for that code: new nullable columns,
+new tables, wider check constraints, and an anon policy narrowed to the one
+heartbeat row the old code reads.
+
+**The merge.** PR #86 merged as a merge commit at 06:00 UTC, keeping each
+branch's history. Vercel reported the production deployment complete.
+
+**State after, read from the live site.**
+- `/`, `/sign-in`, `/accessibility` and `/api/health` return 200.
+- `/dashboard`, `/dashboard/costs` and `/dashboard/tickets` redirect a signed
+  out browser to sign in.
+- `/api/cron/collect-costs` exists and refuses a request with no secret (401).
+- The monitoring sweep's heartbeat was 165 seconds old and healthy after the
+  deploy. The `costs` heartbeat row exists and has not run yet: its first run
+  is the next 06:00 UTC schedule.
+- No runtime errors in the hour around the deploy.
+
+**Not verified.** Nobody has signed in to the live site since the deploy, so
+the new dashboard, the cloud costs pages and taking a ticket have not been
+seen running in production. No cloud account is connected, so no cost pull has
+run against a real Azure subscription or AWS account.
