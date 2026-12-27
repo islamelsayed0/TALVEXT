@@ -152,7 +152,7 @@ describe('the system screen', () => {
   })
 
   it('says when it was last checked, or that it has not been', () => {
-    expect(text(render())).toMatch(/Last checked Today, 9:15 AM \./)
+    expect(text(render())).toMatch(/Last checked today, 9:15 AM \./)
     expect(
       text(render({ system: { ...base.system, lastCheckedAt: null }, checks: [] })),
     ).toContain('Not checked yet.')
@@ -173,10 +173,12 @@ describe('the system screen', () => {
     const words = text(html)
     expect(words).not.toContain('UTC')
     expect(words).not.toMatch(/\b\d\d:\d\d\b(?! [AP]M)/)
-    // The head and the fact: today, with the time of day.
+    // The fact and the newest check: today, with the time of day. The head
+    // says the same inside a sentence, so its "today" has no capital.
     expect(html.split('<time dateTime="2026-12-24T14:15:00Z">Today, 9:15 AM</time>').length - 1).toBe(
-      3,
+      2,
     )
+    expect(html).toContain('<time dateTime="2026-12-24T14:15:00Z">today, 9:15 AM</time>')
     // An outage from another day: the date and the time, as on Outages.
     expect(html).toContain('<time dateTime="2026-12-20T10:00:00Z">Dec 20, 5:00 AM</time>')
     // Each check, newest first. The oldest was yesterday.
@@ -186,7 +188,7 @@ describe('the system screen', () => {
     expect(html).toContain('<time dateTime="2027-01-05T17:00:00Z">Jan 5, 2027, 12:00 PM</time>')
 
     // Another office, another clock: the same instant reads differently.
-    expect(text(render({ timeZone: 'Europe/London' }))).toMatch(/Last checked Today, 2:15 PM \./)
+    expect(text(render({ timeZone: 'Europe/London' }))).toMatch(/Last checked today, 2:15 PM \./)
   })
 
   it('says how long an outage ran in the words the Outages list uses', () => {

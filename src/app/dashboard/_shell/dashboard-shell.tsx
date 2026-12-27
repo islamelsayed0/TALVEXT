@@ -351,10 +351,13 @@ export function DashboardShell({
         </div>
       ) : null}
 
-      {/* Content column, scrolls on its own. */}
+      {/* Content column, scrolls on its own. The scroll padding keeps a control
+          that takes focus clear of what floats over the column: the sticky bar
+          at the top of a narrow screen, and the assistant button at the bottom
+          of every screen, which would otherwise sit on top of the focus ring. */}
       <div
         inert={mobileOpen}
-        className="flex min-w-0 flex-1 flex-col overflow-y-auto max-lg:scroll-pt-[72px]"
+        className="flex min-w-0 flex-1 flex-col overflow-y-auto scroll-pb-[88px] max-lg:scroll-pt-[72px]"
       >
         {/* Narrow top bar with the menu button. Glass, and the page scrolls under it. */}
         <div className="glass-bar sticky top-0 z-30 flex items-center gap-3 px-4 py-2 lg:hidden">

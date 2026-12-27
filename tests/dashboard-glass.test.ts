@@ -201,3 +201,17 @@ describe('text on glass', () => {
     expect(contrast(hex('foreground'), surface)).toBeGreaterThanOrEqual(7)
   })
 })
+
+describe('focus is never hidden by what floats over the page', () => {
+  // WCAG 2.2 has its own rule for this (focus not obscured). The assistant
+  // button is fixed over the bottom right of every screen and the top bar is
+  // stuck over the top of a narrow one, so the column that scrolls keeps room
+  // for both whenever it brings a focused control into view.
+  it('keeps scroll room at the bottom for the assistant button, at every width', () => {
+    const column = /className="(flex min-w-0 flex-1 flex-col overflow-y-auto[^"]*)"/.exec(shell)
+    expect(column).not.toBeNull()
+    const classes = column![1].split(/\s+/)
+    expect(classes).toContain('scroll-pb-[88px]')
+    expect(classes).toContain('max-lg:scroll-pt-[72px]')
+  })
+})

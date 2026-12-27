@@ -130,9 +130,16 @@ export function SystemScreen({
   timeZone,
 }: SystemScreenProps) {
   const latest = checks[0]
-  const when = (iso: string) => (
-    <time dateTime={iso}>{whenLabel(iso, nowMs, timeZone)}</time>
-  )
+  const when = (iso: string, inSentence = false) => {
+    const label = whenLabel(iso, nowMs, timeZone)
+    // "Today" and "Yesterday" open a label with a capital; inside a sentence
+    // they are ordinary words.
+    return (
+      <time dateTime={iso}>
+        {inSentence ? label.replace(/^(Today|Yesterday)/, (word) => word.toLowerCase()) : label}
+      </time>
+    )
+  }
   return (
     <ScreenPage>
       <p className={CRUMB}>
@@ -149,7 +156,7 @@ export function SystemScreen({
             <StatusBadge status={system.status} />
             <span>
               {system.lastCheckedAt ? (
-                <>Last checked {when(system.lastCheckedAt)}.</>
+                <>Last checked {when(system.lastCheckedAt, true)}.</>
               ) : (
                 'Not checked yet.'
               )}
