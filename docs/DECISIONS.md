@@ -6,6 +6,58 @@ future work; do not log routine implementation details.
 
 ---
 
+## 2026-12-27 — Terms and privacy revised for AI use and New York law, a nonprofit offer with no code behind it yet, and the docs rewritten
+
+**Decided: the terms of service and the privacy policy are revised, and the
+notice that no attorney has reviewed them stays.** The owner asked for the two
+pages to cover how the assistant uses AI and what New York law expects of a
+small service run from New York. The earlier decision still binds: the notice
+at the top of both pages comes off only when an attorney has reviewed them.
+
+What changed on the pages:
+
+- **Every statement was checked against the code.** Two sentences from August
+  were false and are gone: alerts by text message, and a data export tool.
+  Neither exists.
+- **AI use has its own section on each page.** The assistant is software and
+  not a person. Its answers can be wrong. The privacy page says what is sent to
+  which provider and under whose key, what Talvext keeps, and that admins can
+  read conversations. Talvext has no model and trains none.
+- **New York.** Governing law and venue were already New York. The pages now
+  describe the real safeguards, promise breach notice as the law requires,
+  state renewal and cancellation plainly, and say that the service is not
+  built for student records and is not an Education Law 2 d agreement.
+- **The processor list is generated.** `PROCESSORS` in the privacy content
+  file is the list on the page, and a test fails when the code calls an
+  outside service that the list does not name.
+- **The effective date moved to 2026-12-27.** It is also the version the
+  checkout records, so an acceptance from this day on names these words.
+
+**Open, and the owner's to decide.** Whether existing admins are told of the
+change by email. The legal name on the terms. Whether to offer schools a data
+agreement. An attorney's review.
+
+**Decided: schools, charities and other nonprofits may use Talvext with the
+price waived, each one approved by the owner by hand.** They ask by opening an
+issue on the repository. **This is an offer and not yet a feature.** Billing
+is written only by the Stripe webhook, and there is no comped plan, no
+override and no operator tool. Until one exists, a waiver means a manual step
+by the owner. Building the grant path, with an audit entry, is queued.
+
+**Decided: the public documents carry no tool credit, and history is left
+alone.** The README, the architecture document, the technical write up, the
+demo script and the runbook were rewritten to match the code as it is, with
+every number counted again, and a one page summary was added at
+`docs/SUMMARY.md`. The paragraph crediting a coding tool is gone from the
+README, and the footer line is gone from four old pull request descriptions.
+Old commit messages were not rewritten: that would mean forcing a new history
+onto the main branch, which this project does not do.
+
+**Affects.** `src/app/(legal)/_content/`, `tests/legal-pages.test.ts`,
+`README.md`, `docs/`.
+
+---
+
 ## 2026-12-27 — Every signed in screen rebuilt to the approved look, from one shared kit
 
 **Decided: the look the owner approved on the local preview is what the real

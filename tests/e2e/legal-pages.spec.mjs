@@ -108,8 +108,8 @@ try {
   }
 
   // 3. Heading order has no hole in it: h1 then h2s, never a skipped level.
-  //    The minimums are per document: the terms run to 21 numbered sections
-  //    plus Contact, the privacy policy to 11 plus Contact.
+  //    The minimums are per document: the count of second level headings
+  //    in the terms and in the privacy policy as they stand.
   for (const [path, minHeadings] of [
     ['/terms', 23],
     ['/privacy', 13],
