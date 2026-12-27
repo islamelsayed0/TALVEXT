@@ -32,7 +32,7 @@ type EmbeddedRow = Incident & {
 function toListItem({ monitors, incident_events, ...incident }: EmbeddedRow): IncidentListItem {
   return {
     ...incident,
-    monitorName: monitors?.name ?? 'Deleted monitor',
+    monitorName: monitors?.name ?? 'Deleted system',
     reopenCount: incident_events.filter((e) => e.event_type === 'reopened').length,
   }
 }
@@ -85,7 +85,7 @@ export async function getIncident(
   const { monitors, ...incident } = data
   return {
     ...incident,
-    monitorName: monitors?.name ?? 'Deleted monitor',
+    monitorName: monitors?.name ?? 'Deleted system',
     monitorUrl: monitors?.url ?? '',
   }
 }

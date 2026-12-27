@@ -8,7 +8,9 @@ import {
   attentionTabs,
   buildAttention,
   buildStrip,
+  checkMarks,
   checkedLabel,
+  checksWords,
   clockLabel,
   cloudOverview,
   dayOrClockLabel,
@@ -16,6 +18,7 @@ import {
   greeting,
   lowStock,
   moreLowSentence,
+  moreSystemsSentence,
   outageNote,
   parseShow,
   partOfDay,
@@ -23,8 +26,11 @@ import {
   sinceLabel,
   spanWords,
   statusSentence,
+  STRIP_SLOTS,
+  systemsOverview,
   unconfirmedDown,
   type CloudAccount,
+  type SystemStatus,
 } from '../src/app/dashboard/_home/lib'
 
 // The dashboard home says whether anything is wrong, counts what there is,
@@ -226,9 +232,10 @@ describe('statusSentence', () => {
     recovered: 0,
     recoveredCapped: false,
     watching: [] as string[],
-    monitors: 4,
+    systems: { up: 4, down: 0, pending: 0, paused: 0 },
     sweepStale: false,
   }
+  const NONE = { up: 0, down: 0, pending: 0, paused: 0 }
   const CALM = 'Nothing is down and nobody is waiting.'
 
   /**
@@ -304,13 +311,61 @@ describe('statusSentence', () => {
   })
 
   it('does not vouch for systems when none are being watched', () => {
-    const s = statusSentence({ ...base, monitors: 0 })
+    const s = statusSentence({ ...base, systems: NONE })
     expect(s).toBe('Nobody is waiting. No systems are being watched yet.')
     expect(s).not.toContain('Nothing is down')
     // A waiting ticket still comes first, systems or not.
-    expect(statusSentence({ ...base, monitors: 0, waiting: 1 })).toBe(
+    expect(statusSentence({ ...base, systems: NONE, waiting: 1 })).toBe(
       'One request is waiting.',
     )
+  })
+
+  it('does not vouch for a system that has never been checked', () => {
+    expect(statusSentence({ ...base, systems: { ...NONE, pending: 1 } })).toBe(
+      'Nobody is waiting. Your one system has not been checked yet.',
+    )
+    expect(statusSentence({ ...base, systems: { ...NONE, pending: 3 } })).toBe(
+      'Nobody is waiting. None of your three systems have been checked yet.',
+    )
+    expect(statusSentence({ ...base, systems: { ...NONE, up: 8, pending: 1 } })).toBe(
+      'Nobody is waiting. Eight systems are up and one has not been checked yet.',
+    )
+    expect(statusSentence({ ...base, systems: { ...NONE, up: 12, pending: 1 } })).toBe(
+      'Nobody is waiting. 12 systems are up and one has not been checked yet.',
+    )
+  })
+
+  it('does not vouch for a system that is paused', () => {
+    expect(statusSentence({ ...base, systems: { ...NONE, paused: 1 } })).toBe(
+      'Nobody is waiting. Your one system is paused, so it is not being checked.',
+    )
+    expect(statusSentence({ ...base, systems: { ...NONE, up: 7, paused: 2 } })).toBe(
+      'Nobody is waiting. Seven systems are up. Two are paused.',
+    )
+    expect(
+      statusSentence({
+        ...base,
+        systems: { ...NONE, up: 3, paused: 1 },
+        recovered: 1,
+      }),
+    ).toBe(
+      'Nobody is waiting. Three systems are up. One is paused. One came back on its own today.',
+    )
+  })
+
+  it('says nothing is down only when every system answered its last check', () => {
+    const some = [0, 1, 4]
+    for (const up of some) {
+      for (const pending of some) {
+        for (const paused of some) {
+          const s = statusSentence({ ...base, systems: { up, down: 0, pending, paused } })
+          const where = JSON.stringify({ up, pending, paused })
+          const allUp = up > 0 && pending + paused === 0
+          expect(s.includes('Nothing is down'), where).toBe(allUp)
+          expect(s, where).not.toContain('-')
+        }
+      }
+    }
   })
 
   it('does not state an exact count it cannot know', () => {
@@ -328,7 +383,7 @@ describe('statusSentence', () => {
       statusSentence({ ...base, sweepStale: true }),
       statusSentence({ ...base, down: 2, waiting: 1, recovered: 1 }),
       statusSentence({ ...base, watching: ['Mail'] }),
-      statusSentence({ ...base, monitors: 0 }),
+      statusSentence({ ...base, systems: NONE }),
     ]) {
       expect(s).not.toContain('-')
     }
@@ -618,7 +673,9 @@ describe('the list of what needs attention', () => {
     expect(attentionEmpty('all', false)).toBe(
       'Nothing needs your attention right now.',
     )
-    expect(attentionEmpty('systems', false)).toBe('No systems are down.')
+    // The list holds open outages, so that is what its empty line speaks
+    // for. "No systems are down" would vouch for a system nobody has checked.
+    expect(attentionEmpty('systems', false)).toBe('No outages are open.')
     expect(attentionEmpty('requests', false)).toBe('No requests are waiting.')
   })
 
@@ -627,6 +684,7 @@ describe('the list of what needs attention', () => {
       const text = attentionEmpty(show, true)
       expect(text).toContain('monitoring has not run recently')
       expect(text).not.toContain('No systems are down')
+      expect(text).not.toContain('No outages are open')
       expect(text).not.toContain('Nothing needs your attention')
     }
     // Requests do not come from monitoring.
@@ -670,6 +728,157 @@ describe('running low', () => {
 
   it('is empty for an organization with no inventory', () => {
     expect(lowStock([])).toEqual({ rows: [], more: 0, low: 0, total: 0 })
+  })
+})
+
+describe('the recent checks strip', () => {
+  const run = (...statuses: string[]) => statuses.map((status) => ({ status }))
+
+  it('gives each outcome its own kind of mark, so shape carries it', () => {
+    expect(checkMarks(run('up', 'down'), false)).toEqual(['up', 'down'])
+  })
+
+  it('draws and words a check that is neither up nor down the same way, as a failure', () => {
+    // The database allows only up and down. If anything else ever arrives,
+    // the mark and the hidden sentence must not give it two meanings: the
+    // same input goes through both, and both call it a failed check.
+    const odd = run('timeout')
+    expect(checkMarks(odd, false)).toEqual(checkMarks(run('down'), false))
+    expect(checksWords(odd, false)).toBe(checksWords(run('down'), false))
+    expect(checksWords(odd, false)).toBe('The one recent check failed.')
+
+    const mixed = run('up', 'timeout')
+    expect(checkMarks(mixed, false)).toEqual(['up', 'down'])
+    expect(checksWords(mixed, false)).toBe(checksWords(run('up', 'down'), false))
+  })
+
+  it('draws every mark of a paused system as paused', () => {
+    expect(checkMarks(run('up', 'down'), true)).toEqual(['paused', 'paused'])
+  })
+
+  it('keeps only the newest checks the strip has room for', () => {
+    const long = [...run('down'), ...Array.from({ length: STRIP_SLOTS }, () => ({ status: 'up' }))]
+    const marks = checkMarks(long, false)
+    expect(marks).toHaveLength(STRIP_SLOTS)
+    expect(marks).not.toContain('down')
+    // The words count the same checks the marks show.
+    expect(checksWords(long, false)).toBe(`All ${STRIP_SLOTS} recent checks answered.`)
+  })
+
+  it('says the strip in words built from the same checks', () => {
+    const up = (n: number) => Array.from({ length: n }, () => ({ status: 'up' }))
+    expect(checksWords(up(40), false)).toBe('All 40 recent checks answered.')
+    expect(checksWords([...up(19), ...run('down', 'down'), ...up(19)], false)).toBe(
+      '38 of 40 recent checks answered.',
+    )
+    expect(checksWords([...up(38), ...run('down', 'down')], false)).toBe(
+      '38 of 40 recent checks answered. The latest one failed.',
+    )
+    expect(checksWords(run('down', 'down', 'down'), false)).toBe(
+      'None of the 3 recent checks answered.',
+    )
+    expect(checksWords(run('up'), false)).toBe('The one recent check answered.')
+    expect(checksWords(run('down'), false)).toBe('The one recent check failed.')
+  })
+
+  it('never counts a check with an unknown outcome as answered', () => {
+    expect(checksWords(run('up', 'timeout'), false)).toBe(
+      '1 of 2 recent checks answered. The latest one failed.',
+    )
+  })
+
+  it('says so when there is nothing to count', () => {
+    expect(checksWords([], false)).toBe('No checks yet.')
+    expect(checksWords(run('up', 'up'), true)).toBe(
+      'Paused, so it is not being checked.',
+    )
+  })
+})
+
+describe('the systems on the dashboard', () => {
+  const system = (
+    id: string,
+    status: SystemStatus,
+    over: Partial<{
+      uptimePercent30d: number | null
+      recentChecks: Array<{ status: string; responseMs: number | null }>
+    }> = {},
+  ) => ({
+    id,
+    name: `System ${id}`,
+    status,
+    uptimePercent30d: 99.95,
+    recentChecks: [
+      { status: 'up', responseMs: 120 },
+      { status: 'up', responseMs: 140 },
+    ],
+    ...over,
+  })
+
+  it('is absent for an organization that watches nothing', () => {
+    expect(systemsOverview([])).toBeNull()
+  })
+
+  it('lists the ones that are down first, and keeps the given order inside a state', () => {
+    const overview = systemsOverview([
+      system('a', 'up'),
+      system('b', 'paused'),
+      system('c', 'down'),
+      system('d', 'pending'),
+      system('e', 'down'),
+      system('f', 'up'),
+    ])
+    expect(overview!.rows.map((r) => r.id)).toEqual(['c', 'e', 'd', 'a', 'f'])
+    expect(overview!.more).toBe(1)
+  })
+
+  it('turns a system into the words, the marks and the link of its row', () => {
+    const [row] = systemsOverview([
+      system('a', 'down', {
+        uptimePercent30d: 97.5,
+        recentChecks: [
+          { status: 'up', responseMs: 120 },
+          { status: 'down', responseMs: null },
+        ],
+      }),
+    ])!.rows
+    expect(row).toEqual({
+      id: 'a',
+      href: '/dashboard/monitors/a',
+      name: 'System a',
+      status: 'down',
+      word: 'Down',
+      marks: ['up', 'down'],
+      checks: '1 of 2 recent checks answered. The latest one failed.',
+      uptime: '97.50%',
+    })
+  })
+
+  it('says every state in a word, never by color alone', () => {
+    const rows = systemsOverview(
+      (['up', 'down', 'pending', 'paused'] as const).map((s) => system(s, s)),
+    )!.rows
+    expect(rows.map((r) => r.word).sort()).toEqual(['Down', 'Paused', 'Pending', 'Up'])
+  })
+
+  it('draws every mark of a paused system as paused, and invents no uptime', () => {
+    const [row] = systemsOverview([
+      system('a', 'paused', { uptimePercent30d: null }),
+    ])!.rows
+    expect(row.marks).toEqual(['paused', 'paused'])
+    expect(row.checks).toBe('Paused, so it is not being checked.')
+    expect(row.uptime).toBe('Nothing yet')
+  })
+
+  it('says how many systems the table leaves out', () => {
+    const nine = Array.from({ length: 9 }, (_, n) => system(`s${n}`, 'up'))
+    const overview = systemsOverview(nine)!
+    expect(overview.rows).toHaveLength(5)
+    expect(moreSystemsSentence(overview.more)).toBe(
+      'Four more systems are not shown here.',
+    )
+    expect(moreSystemsSentence(1)).toBe('One more system is not shown here.')
+    expect(moreSystemsSentence(0)).toBeNull()
   })
 })
 
@@ -915,9 +1124,19 @@ describe('what the dashboard does not draw', () => {
   })
 
   it('uses real tables with column headers', () => {
-    expect(ui.match(/<table\b/g)).toHaveLength(3)
+    // What needs attention, the systems, what is running low, cloud costs.
+    expect(ui.match(/<table\b/g)).toHaveLength(4)
     expect(ui).not.toMatch(/<th\b(?![^>]*scope="col")/)
-    for (const header of ['Status', 'What', 'Type', 'From', 'Since']) {
+    for (const header of [
+      'Status',
+      'What',
+      'Type',
+      'From',
+      'Since',
+      'Name',
+      'Recent checks',
+      'Up, last 30 days',
+    ]) {
       expect(ui, header).toMatch(new RegExp(`>\\s*${header}\\s*</th>`))
     }
   })

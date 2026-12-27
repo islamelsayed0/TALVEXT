@@ -35,6 +35,23 @@
 
 export const REOPEN_COOLDOWN_MS = 30 * 60 * 1000
 
+/**
+ * The sentence stored with each timeline event. A person reads these on the
+ * outage's page, so they use the product's words: a system and an outage,
+ * never a monitor and an incident. They are written once and never edited,
+ * so rows stored before this wording still carry the old sentences; the
+ * outage screen translates those when it shows them (outageDetail in
+ * src/app/dashboard/incidents/ui.tsx).
+ */
+export const EVENT_DETAIL = {
+  opened:
+    'Two checks in a row failed. Downtime counts from the first failed check.',
+  reopened:
+    'The system went down again within 30 minutes of coming back, so this outage reopened.',
+  recovered: 'The system answered normally again.',
+  resolved: 'Resolved by itself after the system came back.',
+} as const satisfies Record<IncidentEventInput['eventType'], string>
+
 export type EngineCheck = {
   /** id of the monitor_checks row this result was recorded as. */
   id: string
@@ -97,13 +114,13 @@ export function decide(state: EngineState, check: EngineCheck): EngineAction {
             eventType: 'recovered',
             occurredAt: check.checkedAt,
             checkId: check.id,
-            detail: 'The monitor responded normally again.',
+            detail: EVENT_DETAIL.recovered,
           },
           {
             eventType: 'resolved',
             occurredAt: check.checkedAt,
             checkId: null,
-            detail: 'Resolved automatically after the monitor recovered.',
+            detail: EVENT_DETAIL.resolved,
           },
         ],
       }
@@ -141,8 +158,7 @@ export function decide(state: EngineState, check: EngineCheck): EngineAction {
           eventType: 'reopened',
           occurredAt: downAgainAt,
           checkId: check.id,
-          detail:
-            'The monitor went down again within 30 minutes of recovering, so this incident reopened.',
+          detail: EVENT_DETAIL.reopened,
         },
       ],
     }
@@ -156,8 +172,7 @@ export function decide(state: EngineState, check: EngineCheck): EngineAction {
         eventType: 'opened',
         occurredAt: downAgainAt,
         checkId: check.id,
-        detail:
-          'Two checks in a row failed. Downtime counts from the first failed check.',
+        detail: EVENT_DETAIL.opened,
       },
     ],
   }

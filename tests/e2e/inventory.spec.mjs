@@ -67,12 +67,11 @@ async function shot(page, name) {
   await page.screenshot({ path: `${OUT}/${name}.png`, fullPage: true })
 }
 
-/** The list row that carries our item, chip text included. */
+/** The table row that carries our item, its Low mark included. */
 function itemRow(page) {
   return page
-    .locator('div.border-t, div.grid')
+    .getByRole('row')
     .filter({ has: page.getByRole('link', { name: ITEM_NAME }) })
-    .last()
 }
 
 // ---------- ADMIN: create, watch the chip, delete ----------
@@ -105,21 +104,23 @@ function itemRow(page) {
     'the created item is listed',
     (await page.getByRole('link', { name: ITEM_NAME }).count()) === 1,
   )
+  // The list marks only what is running low: a healthy item carries no mark.
   check(
-    'a healthy quantity shows In stock',
-    (await itemRow(page).getByText('In stock').count()) === 1,
+    'a healthy quantity carries no Low mark',
+    (await itemRow(page).count()) === 1 &&
+      (await itemRow(page).getByText('Low', { exact: true }).count()) === 0,
   )
   await shot(page, 'inventory-01-admin-list')
 
-  // Quantity down to the minimum: the chip must flip to Low stock.
+  // Quantity down to the minimum: the row must say Low.
   await page.getByRole('link', { name: ITEM_NAME }).click()
   await page.waitForURL('**/edit**')
   await page.fill('input[name="quantity"]', '2')
   await page.getByRole('button', { name: 'Save changes' }).click()
   await page.waitForURL('**/dashboard/inventory', { timeout: 15000 })
   check(
-    'quantity at the minimum shows the Low stock chip',
-    (await itemRow(page).getByText('Low stock').count()) === 1,
+    'quantity at the minimum shows the Low mark',
+    (await itemRow(page).getByText('Low', { exact: true }).count()) === 1,
   )
   await shot(page, 'inventory-02-low-stock')
 

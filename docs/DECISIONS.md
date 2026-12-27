@@ -6,6 +6,280 @@ future work; do not log routine implementation details.
 
 ---
 
+## 2026-12-27 — Two reviews before release: an organization that could not be deleted, a plan that kept charging, and docs cut back to what the code does
+
+**Decided: the release was held until two independent reviews of the branch
+were answered.** Both reviewers read the same four commits and both said not
+ready. Every finding was checked against the code before anything changed.
+What follows is what was real, what was done, and what was declined.
+
+**Two faults in the product, both fixed.**
+
+- An organization that held a stored AI key could not be deleted. The key
+  trail writer from migration 007 records the acting admin and refuses a row
+  without one. The webhook that deletes an organization has no acting admin,
+  so the cascade was refused and the whole delete rolled back. Migration 035
+  has the writer skip when the organization itself is going, which is the rule
+  the audit log writers have followed since migration 013. The test for this
+  case had ignored a refused key insert, so it deleted an organization that
+  never held a key. It now adds the key as an admin and checks it is there.
+- Deleting an organization did not cancel its paid plan. The billing row
+  cascades away with the organization, so nothing remembered that Stripe was
+  still charging. The subscription is now canceled before the delete. If
+  Stripe refuses, the organization is still deleted, because the sign in
+  provider has already removed it, and the operator channel is told which
+  subscription to cancel by hand. That report carries the subscription
+  identifier. It is the one place such an identifier is logged, and the
+  privacy page says so.
+
+**Two faults in the assistant, both fixed.** A long conversation could send an
+old window of messages in place of the newest forty. A ticket draft could go to
+the first provider on the list when another provider had answered. Each has a
+test that fails on the old behavior.
+
+**The docs and legal pages claim less.** About thirty statements were tightened.
+The ones that matter most:
+
+- The outside watcher is scheduled every 30 minutes and does not run that
+  often. Measured over 1,126 scheduled runs from July 30 to December 27, the
+  median gap in recent months was five to six hours, and the job was switched
+  off by its host for 48 days from November 8 for inactivity. The docs state
+  the measured figures. A scheduler outside that host calling the same check
+  would fix it and is not built.
+- The Azure connection uses the built in Cost Management Reader role, which
+  reads costs and also allows opening support requests. The docs name the role
+  and no longer say it can change nothing.
+- A public status page is public in full. Anyone can find which organizations
+  have one, and history older than the page shows can be read from the
+  database. The privacy page says so. Bounding it would take a migration and
+  is not done.
+- The list of outside services names the code host, the outside scheduler and
+  the operator error channel, and says that monitoring sends requests to
+  addresses the customer chose.
+- The legal tests read the real constants, so changing a limit in code without
+  changing the page fails the build.
+
+**Declined, with reasons.**
+
+- Both reviewers asked for a different shape for the faint marks that stand
+  for checks not yet run. The owner approved that look, and the marks differ
+  from an answered mark by lightness and not by hue alone. Left as approved,
+  and raised with the owner.
+- Enlarged touch targets follow the primary pointer. A laptop whose main
+  pointer is a mouse and which also has a touch screen keeps mouse sizes.
+  Treating any touch screen as touch first would enlarge every control on
+  those laptops, which is the worse trade.
+- The sentence on the legal pages that calls the service free was left word
+  for word. Changing it is the owner's decision.
+
+**Recorded so it is not lost.**
+
+- One older entry in this log was reworded in place earlier today, to remove
+  the name of the owner's other business at his request. The decision it
+  records is unchanged. Dated entries are otherwise left as written.
+- The terms promise notice of a material change. On the day of this release
+  the live database held four organizations, none on a paid plan, and one
+  recorded acceptance of the terms. No notice was sent. The runbook now has a
+  section on how to send one by hand.
+- The checkout records the latest acceptance of the terms for an organization
+  and overwrites the one before. Keeping every acceptance would need its own
+  table.
+- A ticket draft made from a conversation travels in the address of the page,
+  and so does what a person typed when a form comes back with an error. The
+  privacy page discloses it. Holding drafts on the server for a short time
+  would remove it and needs a migration.
+
+---
+
+## 2026-12-27 — The landing page rebuilt: the product's own sentences over renders of the real screens, a moving background that stays, and a page that cannot make a sound
+
+**Decided: the landing page is rebuilt from the mock the owner approved.** The
+headline is "Your office IT, in plain sentences." Every signed in screen opens
+with one sentence that says the state of things, so the page is those
+sentences, each set large above the screen that says it. The order is the
+hero with the dashboard, then Systems, Outages, Get support, Tickets,
+Documents, Cloud costs, Also live, Price, How it is built and Your office.
+
+**Decided: the pictures are renders of the real screens, and a test holds the
+words to them.** Each picture is the real component drawn with sample data for
+Northwind Legal, a made up law office, and the page says so under the first
+picture. The capture step reads each screen's heading and opening sentence
+from the page it drew and writes them, with every picture's size, to
+`src/app/_landing/shots.ts`. `tests/landing-copy.test.ts` fails when a
+sentence in `src/app/_landing/copy.ts` is not one the screen showed, when a
+picture is missing, or when a file's real size differs from the size the page
+declares. The example of the assistant answering is typeset and labeled as an
+example. It is not a picture of a chat. The four old pictures are deleted.
+Each picture ships as WebP in three cuts, for a phone, a tablet and a wide
+screen, each at two densities, with its width and height in the markup so
+nothing jumps while it loads.
+
+**Decided: the moving background stays, at the owner's request.** It is the
+same video and the same poster frame, hidden from assistive technology. What
+changed is where it sits and when it loads. It is now behind the hero only
+and fades into the page partway down the first picture, where before it was
+pinned behind everything. The poster is what paints first. The video is
+fetched only after the page is running, and only when it will play. For a
+visitor who asked for reduced motion, or who has data saving on, it is not
+fetched at all and the hero stays still. The old page did not do that: it
+played for everyone. A button under the hero text stops and starts it, which
+WCAG 2.2.2 asks of anything that moves for more than five seconds, and it
+stops by itself while the hero is off screen. The words over it hold at least
+4.5 to 1 against the brightest pixel behind them in any frame, measured every
+half second of the video at eight widths.
+
+**Decided: the page is silent by construction, and a test keeps it so.** The
+video file holds one picture track and no sound track. A test reads the file's
+own structure and fails if a sound track ever appears. The same test file
+holds the element to `muted` with no controls, and fails on any audio element
+or audio code under `src/app/page.tsx` or `src/app/_landing`.
+
+**Decided: the page is shorter than the mock, at the owner's request.** The
+separate Dashboard section is gone, because the hero already shows the
+dashboard and its sentence. The Also live table went from eight rows to four: three that are live and one that is not built yet.
+Each row that left was checked so that no claim elsewhere on the page was left
+leaning on it.
+
+**Decided: the copy says only what the code does.** Four corrections from the
+mock. The assistant answers everyday IT questions and uses the published
+documents the asker may read, naming the ones it used, so the page no longer
+says it answers only from documents. The nonprofit offer says the price is
+waived, that each organization is approved by hand, and that the way to ask is
+an issue on the public repository. It promises nothing about later plans.
+Alerts are email and Discord, an outage opens after two failed checks in a
+row, and the five minute check is true on the free plan. The cloud costs
+sentence is the one the real screen writes for the sample subscription. Every
+row of the Also live table maps to a check in the test file, and so does the
+one row that says "not yet".
+
+**Decided: the page does not link to the pricing page.** That page is public,
+but `tests/pricing-page.test.ts` already holds the landing page to not linking
+it while billing runs in test mode. The Price section says what the free plan
+covers, from the same limits the code enforces, and that nobody is charged
+yet.
+
+**What it affects.** The landing page has its own footer now, with the same
+legal links as the shared one, and a test ties the two lists together. The
+header's wide layout starts at 900 pixels. The share image keeps the shorter
+line "IT, in plain sentences", because the full headline does not fit the
+width the share image test allows. When Slack alerts merge, the "not yet" row
+for Slack must move to the live rows: its check fails on purpose the moment
+any Slack code appears under `src/lib/notifications`.
+
+---
+
+## 2026-12-27 — Terms and privacy revised for AI use and New York law, a nonprofit offer with no code behind it yet, and the docs rewritten
+
+**Decided: the terms of service and the privacy policy are revised, and the
+notice that no attorney has reviewed them stays.** The owner asked for the two
+pages to cover how the assistant uses AI and what New York law expects of a
+small service run from New York. The earlier decision still binds: the notice
+at the top of both pages comes off only when an attorney has reviewed them.
+
+What changed on the pages:
+
+- **Every statement was checked against the code.** Two sentences from August
+  were false and are gone: alerts by text message, and a data export tool.
+  Neither exists.
+- **AI use has its own section on each page.** The assistant is software and
+  not a person. Its answers can be wrong. The privacy page says what is sent to
+  which provider and under whose key, what Talvext keeps, and that admins can
+  read conversations. Talvext has no model and trains none.
+- **New York.** Governing law and venue were already New York. The pages now
+  describe the real safeguards, promise breach notice as the law requires,
+  state renewal and cancellation plainly, and say that the service is not
+  built for student records and is not an Education Law 2 d agreement.
+- **The processor list is generated.** `PROCESSORS` in the privacy content
+  file is the list on the page, and a test fails when the code calls an
+  outside service that the list does not name.
+- **The effective date moved to 2026-12-27.** It is also the version the
+  checkout records, so an acceptance from this day on names these words.
+
+**Open, and the owner's to decide.** Whether existing admins are told of the
+change by email. The legal name on the terms. Whether to offer schools a data
+agreement. An attorney's review.
+
+**Decided: schools, charities and other nonprofits may use Talvext with the
+price waived, each one approved by the owner by hand.** They ask by opening an
+issue on the repository. **This is an offer and not yet a feature.** Billing
+is written only by the Stripe webhook, and there is no comped plan, no
+override and no operator tool. Until one exists, a waiver means a manual step
+by the owner. Building the grant path, with an audit entry, is queued.
+
+**Decided: the public documents carry no tool credit, and history is left
+alone.** The README, the architecture document, the technical write up, the
+demo script and the runbook were rewritten to match the code as it is, with
+every number counted again, and a one page summary was added at
+`docs/SUMMARY.md`. The paragraph crediting a coding tool is gone from the
+README, and the footer line is gone from four old pull request descriptions.
+Old commit messages were not rewritten: that would mean forcing a new history
+onto the main branch, which this project does not do.
+
+**Affects.** `src/app/(legal)/_content/`, `tests/legal-pages.test.ts`,
+`README.md`, `docs/`.
+
+---
+
+## 2026-12-27 — Every signed in screen rebuilt to the approved look, from one shared kit
+
+**Decided: the look the owner approved on the local preview is what the real
+screens are, and they are all built from one small kit.** Until now only the
+dashboard carried that look. The screens approved beside it were hand written
+sketches with sample data, so the live app still showed the older card layout
+on Get support, My requests, Tickets, Documents, Inventory, Systems, Outages
+and the pages behind each row. The owner reviewed the live site, found it did
+not match what had been approved, and asked for the approved screens to be the
+real ones.
+
+What was done:
+
+- **One kit.** `src/app/dashboard/_shell/table.tsx` holds the head of a
+  screen (one h1, one sentence that says where things stand), the segmented
+  filters with their counts, the glass panel a table sits on, and the cell,
+  link and pill classes. The dashboard was the source; it now imports them
+  like every other screen.
+- **Pages decide, screens draw.** Each `page.tsx` fetches and decides. The
+  markup lives in a pure `...Screen` component in the route's `ui.tsx`, which
+  takes values and server actions as props and can be rendered in a test with
+  no session and no database. That is also how the local preview is made: the
+  same components, rendered with sample data.
+- **Nothing drawn that is not real.** A control in a sketch with nothing
+  behind it in the app was left out: topic chips and routing to teams, adding
+  a picture, a board view of tickets, departments on documents, an owner on an
+  outage. The sketch line "goes to the right team" became "goes straight to
+  your IT team", because there are no teams yet.
+- **Documents is a file organizer.** The owner asked for this after seeing the
+  flat table. A folder is the document's category, opened in place with the
+  browser's own disclosure element, so it works with no script and with the
+  keyboard. The row of category pills is gone because the folders are the
+  categories; an address that carries `category` still narrows the list.
+- **The recent checks strip stays, and says more.** The owner asked to keep
+  it on Systems and to add it to the dashboard. A check that answered is a
+  solid mark and one that failed is a hollow mark of the same height, so the
+  strip no longer relies on color, and a hidden sentence gives the same
+  checks in words. A short history keeps the full width, with a faint mark
+  for each check that has not happened yet.
+- **Sentences only claim what the data supports.** "Your one system is not
+  down" was wrong for a system that had never been checked or was paused. The
+  sentences on Systems and on the dashboard are now built from all four
+  counts and say "up" only for what is up.
+- **One clock.** Lists and the pages behind them show the organization's
+  time in the same words. The detail pages used to show UTC.
+- **A phone keeps the data.** Where a column is hidden on a narrow screen,
+  its value rides in the quiet line under the row's name.
+- **Product words.** People read "system" and "outage". The outage timeline
+  now writes its events in those words, and the three sentences already
+  stored in the old wording are translated when shown. Alert emails and
+  Discord messages still say "monitor"; that is a separate change.
+
+An outside review of the first pass found two faults that would have blocked
+it (the false all clear above, and the missing category control, which was
+answered by the folders) and thirteen lesser ones, which were fixed before the
+branch was pushed. Not rebuilt in this pass: the settings screens, the
+assistant chat, and the add and edit forms.
+
+---
+
 ## 2026-12-27 — Sixteen look and feel rules, and the sign in page rebuilt to meet them
 
 **Decided: the site is held to sixteen rules about how it looks and moves,
@@ -1422,10 +1696,11 @@ lands the org cost ceiling the August audit called M4 and the 2026-08-06
 entry below deferred to this design: the ceiling is the entitlement, enforced
 in F13 PR 3 against the F11 counters, authoritative in the database.
 
-**Decided: the Stripe account.** Talvext bills under the Simsim agency Stripe
+**Decided: the Stripe account.** Talvext bills under the owner's existing Stripe
 account rather than a fresh one. What makes that presentable is the statement
 descriptor: it is set to TALVEXT in the Stripe dashboard by hand, so a
-customer's card statement names the product they bought, not the agency. That
+customer's card statement names the product they bought, not the account
+holder. That
 dashboard click is a human act and one of the live gates below.
 
 **Decided: live mode is a human switch, and everything in this repo is test

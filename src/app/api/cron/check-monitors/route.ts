@@ -13,6 +13,7 @@ import {
   type CertThreshold,
 } from '@/lib/monitoring/cert-alerts'
 import { runMonitorCheck } from '@/lib/monitoring/check'
+import { RETENTION_DAYS } from '@/lib/monitoring/retention'
 import { isAuthorizedCronRequest } from '@/lib/monitoring/cron-auth'
 import {
   decide,
@@ -101,7 +102,6 @@ export const dynamic = 'force-dynamic'
 // second per check timeout, this comfortably covers Phase 1 monitor counts.
 export const maxDuration = 60
 
-const RETENTION_DAYS = 30
 const BATCH_SIZE = 10
 
 function utcDay(date: Date): string {

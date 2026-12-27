@@ -18,18 +18,9 @@ vi.mock('@/lib/db/client', () => ({
   createOrgScopedClient: async () => ({ client: { rpc }, orgId: 'org_1' }),
 }))
 
-// The buttons post to server actions, which drag in next/cache and
-// next/navigation. Rendering only needs something to put in `action`.
-vi.mock('@/app/dashboard/tickets/actions', () => ({
-  takeTicketAction: async () => {},
-  handBackTicketAction: async () => {},
-}))
-
-import {
-  OwnerCell,
-  OwnerPanel,
-  ownershipSentence,
-} from '@/app/dashboard/tickets/owner-ui'
+import { TicketScreen } from '@/app/dashboard/tickets/[id]/ui'
+import { ownershipSentence } from '@/app/dashboard/tickets/owner-ui'
+import { TicketsScreen } from '@/app/dashboard/tickets/ui'
 import {
   describeOwnership,
   filterTickets,
@@ -326,43 +317,130 @@ describe('handBackTicket', () => {
 })
 
 // ---------------------------------------------------------------------------
-// Rendering. Four states on each of the two screens.
+// Rendering. Four states on each of the two screens, drawn by the screens
+// people actually open (TicketsScreen and TicketScreen), from what
+// describeOwnership really answers. A flag that drifted, or a screen that
+// stopped reading it, fails here.
 
 const NOBODY: TicketOwnership = describeOwnership(free, ADMIN, null)
 const MINE: TicketOwnership = describeOwnership(mineRow, ADMIN, 'Alex Admin')
 const THEIRS: TicketOwnership = describeOwnership(mineRow, OTHER_ADMIN, 'Alex Admin')
 const MEMBER_FREE: TicketOwnership = describeOwnership(free, MEMBER, null)
 const MEMBER_TAKEN: TicketOwnership = describeOwnership(mineRow, MEMBER, 'Alex Admin')
+const SETTLED_FREE: TicketOwnership = describeOwnership(
+  { status: 'resolved', owned_by: null },
+  ADMIN,
+  null,
+)
 
+const TITLE = 'Printer on floor 2 is jammed'
+const noop = async () => {}
+
+/** The whole queue, holding the one ticket. */
+function queuePage(
+  ownership: TicketOwnership,
+  filter: TicketListFilter = { kind: 'all' },
+  settled = false,
+  title = TITLE,
+): string {
+  return renderToStaticMarkup(
+    createElement(TicketsScreen, {
+      sentence: '1 ticket is open.',
+      tabs: [],
+      filter,
+      rows: [
+        {
+          id: 'ticket_1',
+          title,
+          note: null,
+          status: settled ? 'resolved' : 'open',
+          from: 'Priya Shah',
+          via: null,
+          ownership,
+          settled,
+          since: 'Dec 26',
+          sinceIso: '2026-12-26T14:00:00Z',
+        },
+      ],
+      lostRace: false,
+      newHref: '/dashboard/help',
+      takeAction: noop,
+    }),
+  )
+}
+
+/** The Who has it cell of that ticket's row: the fourth of five. */
 function cell(
   ownership: TicketOwnership,
   filter: TicketListFilter = { kind: 'all' },
   settled = false,
 ): string {
+  const html = queuePage(ownership, filter, settled)
+  const row = [...html.matchAll(/<tr\b[\s\S]*?<\/tr>/g)]
+    .map((m) => m[0])
+    .find((r) => r.includes('href="/dashboard/tickets/ticket_1"'))
+  const cells = [...(row ?? '').matchAll(/<td\b[\s\S]*?<\/td>/g)].map((m) => m[0])
+  expect(cells).toHaveLength(5)
+  return cells[3]
+}
+
+type PanelOptions = {
+  settled?: boolean
+  /** When it was taken, as the database stores it. */
+  takenAt?: string
+  lostRace?: boolean
+  /** The reader: the IT team by default, or the person who asked. */
+  reader?: 'admin' | 'requester'
+}
+
+/** The whole ticket page. */
+function ticketPage(ownership: TicketOwnership, extra: PanelOptions = {}): string {
+  const settled = extra.settled ?? false
+  const requester = extra.reader === 'requester'
   return renderToStaticMarkup(
-    createElement(OwnerCell, {
-      ticketId: 'ticket_1',
-      ticketTitle: 'Printer on floor 2 is jammed',
-      ownership,
+    createElement(TicketScreen, {
+      // The morning of December 27 in New York.
+      nowMs: Date.parse('2026-12-27T15:00:00Z'),
+      timeZone: 'America/New_York',
+      ticket: {
+        id: 'ticket_1',
+        title: TITLE,
+        status: settled ? 'resolved' : 'open',
+        sentBy: 'Priya Shah',
+        createdAt: '2026-12-26T13:00:00Z',
+        takenAt: extra.takenAt ?? null,
+      },
+      viewer: { isAdmin: !requester, isRequester: requester },
       settled,
-      filter,
+      ownership,
+      // The sentence the page passes, from the same helper.
+      whoHasIt: ownershipSentence(ownership, settled),
+      statuses: TICKET_STATUSES,
+      thread: [],
+      outage: null,
+      chat: null,
+      justSent: false,
+      lostRace: extra.lostRace ?? false,
+      drafts: { body: '', message: '', note: '', explanation: '' },
+      actions: {
+        addComment: noop,
+        adminClose: noop,
+        updateStatus: noop,
+        memberSetStatus: noop,
+        memberHide: noop,
+        take: noop,
+        handBack: noop,
+      },
     }),
   )
 }
 
-function panel(
-  ownership: TicketOwnership,
-  extra: { settled?: boolean; since?: string; lostRace?: boolean } = {},
-): string {
-  return renderToStaticMarkup(
-    createElement(OwnerPanel, {
-      ticketId: 'ticket_1',
-      ownership,
-      settled: extra.settled ?? false,
-      since: extra.since,
-      lostRace: extra.lostRace,
-    }),
-  )
+/** The Who has it fact on the ticket page: its name and everything under it. */
+function panel(ownership: TicketOwnership, extra: PanelOptions = {}): string {
+  const html = ticketPage(ownership, extra)
+  const fact = /<dt[^>]*>Who has it<\/dt><dd[^>]*>[\s\S]*?<\/dd>/.exec(html)?.[0]
+  expect(fact, 'the Who has it fact').toBeTruthy()
+  return fact ?? ''
 }
 
 /** Visible text only: tags out, entities back. React appends a small form
@@ -380,10 +458,16 @@ function text(html: string): string {
 const buttons = (html: string) =>
   [...html.matchAll(/<button\b[^>]*>(.*?)<\/button>/g)].map((m) => text(m[1]))
 
+/** The form a button sits in. */
+const formOf = (html: string, label: string) =>
+  [...html.matchAll(/<form\b[\s\S]*?<\/form>/g)]
+    .map((m) => m[0])
+    .find((f) => buttons(f).includes(label)) ?? ''
+
 describe('the Who has it cell in the queue', () => {
   it('unassigned: says Nobody yet and offers Take it', () => {
     const html = cell(NOBODY)
-    expect(text(html)).toContain('Nobody yet')
+    expect(text(html)).toBe('Nobody yet Take it')
     expect(buttons(html)).toEqual(['Take it'])
   })
 
@@ -396,15 +480,7 @@ describe('the Who has it cell in the queue', () => {
   })
 
   it('escapes a hostile title in that accessible name', () => {
-    const html = renderToStaticMarkup(
-      createElement(OwnerCell, {
-        ticketId: 'ticket_1',
-        ticketTitle: '"><script>alert(1)</script>',
-        ownership: NOBODY,
-        settled: false,
-        filter: { kind: 'all' },
-      }),
-    )
+    const html = queuePage(NOBODY, { kind: 'all' }, false, '"><script>alert(1)</script>')
     expect(html).not.toContain('<script>alert')
     expect(html).toContain('&lt;script&gt;alert(1)&lt;/script&gt;')
   })
@@ -413,23 +489,38 @@ describe('the Who has it cell in the queue', () => {
     const html = cell(MINE)
     expect(text(html)).toBe('You')
     expect(buttons(html)).toEqual([])
+    expect(html).not.toContain('<form')
   })
 
   it('taken by someone else: shows their name, with nothing to press', () => {
     const html = cell(THEIRS)
     expect(text(html)).toBe('Alex Admin')
     expect(buttons(html)).toEqual([])
+    expect(html).not.toContain('<form')
   })
 
   it('settled and never taken: says Nobody, without the promise or the button', () => {
-    const settled = describeOwnership({ status: 'resolved', owned_by: null }, ADMIN, null)
-    const html = cell(settled, { kind: 'all' }, true)
+    const html = cell(SETTLED_FREE, { kind: 'all' }, true)
     expect(text(html)).toBe('Nobody')
     expect(buttons(html)).toEqual([])
   })
 
-  it('carries the view it was pressed in, so the action can come back to it', () => {
+  it('offers no take to anyone the database would refuse', () => {
+    // canTake is false for a member and for every ticket somebody has. The
+    // queue is an admin screen, but the cell must follow the flag and not
+    // the screen it happens to be on.
+    for (const ownership of [MEMBER_FREE, MEMBER_TAKEN, MINE, THEIRS, SETTLED_FREE]) {
+      expect(ownership.canTake).toBe(false)
+      const whole = queuePage(ownership)
+      expect(buttons(whole)).toEqual([])
+      expect(whole).not.toContain('<form')
+    }
+  })
+
+  it('carries the ticket and the view it was pressed in, so the action can come back to it', () => {
+    expect(cell(NOBODY)).toContain('name="id" value="ticket_1"')
     expect(cell(NOBODY)).toContain('name="from" value="list"')
+    expect(cell(NOBODY)).not.toMatch(/name="(who|status)"/)
     expect(cell(NOBODY, { kind: 'nobody' })).toContain('name="who" value="nobody"')
     expect(cell(NOBODY, { kind: 'status', status: 'open' })).toContain(
       'name="status" value="open"',
@@ -438,12 +529,16 @@ describe('the Who has it cell in the queue', () => {
     expect(cell(NOBODY, { kind: 'nobody' })).not.toMatch(/value="\/|value="http/)
   })
 
-  it('gives the button a 44px floor', () => {
-    expect(cell(NOBODY)).toMatch(/<button[^>]*class="[^"]*\bmin-h-11\b/)
+  it('gives the button 44px under a thumb', () => {
+    // A link sized button: 20px of line and 12px of padding above and below
+    // on a narrow screen.
+    const button = /<button\b[^>]*>/.exec(cell(NOBODY))?.[0] ?? ''
+    expect(button).toMatch(/class="[^"]*\bmax-lg:py-3\b/)
+    expect(button).toMatch(/class="[^"]*\bmax-lg:leading-5\b/)
   })
 })
 
-describe('the Who has it panel on the ticket', () => {
+describe('the Who has it fact on the ticket', () => {
   it('unassigned, admin: the plain line and a Take ticket button', () => {
     const html = panel(NOBODY)
     expect(text(html)).toContain('Nobody has picked this up yet.')
@@ -451,9 +546,10 @@ describe('the Who has it panel on the ticket', () => {
   })
 
   it('taken by me: says so and offers Hand it back', () => {
-    const html = panel(MINE, { since: 'Dec 26, 14:02 UTC' })
+    const html = panel(MINE, { takenAt: '2026-12-26T14:02:00Z' })
     expect(text(html)).toContain('You have this.')
-    expect(text(html)).toContain('Since Dec 26, 14:02 UTC.')
+    expect(text(html)).toContain('Since Dec 26 at 9:02 AM .')
+    expect(html).toContain('<time dateTime="2026-12-26T14:02:00Z"')
     expect(buttons(html)).toEqual(['Hand it back'])
   })
 
@@ -463,23 +559,39 @@ describe('the Who has it panel on the ticket', () => {
     expect(buttons(html)).toEqual(['Hand it back'])
   })
 
+  it('says since when only for a ticket somebody has', () => {
+    // A ticket handed back keeps no owner; a stale time must not sit beside
+    // "nobody".
+    expect(text(panel(NOBODY, { takenAt: '2026-12-26T14:02:00Z' }))).not.toContain('Since')
+  })
+
   it('member view, taken: who has it, and no button of any kind', () => {
-    const html = panel(MEMBER_TAKEN)
+    const html = panel(MEMBER_TAKEN, { reader: 'requester' })
     expect(text(html)).toContain('Alex Admin has this.')
     expect(buttons(html)).toEqual([])
     expect(html).not.toContain('<form')
   })
 
   it('member view, free: the plain line, and no take button', () => {
-    const html = panel(MEMBER_FREE)
+    const html = panel(MEMBER_FREE, { reader: 'requester' })
     expect(text(html)).toContain('Nobody has picked this up yet.')
     expect(buttons(html)).toEqual([])
     expect(html).not.toContain('<form')
   })
 
+  it('member view: no take or hand back anywhere on the page, not only in the fact', () => {
+    for (const ownership of [MEMBER_FREE, MEMBER_TAKEN]) {
+      const whole = ticketPage(ownership, { reader: 'requester' })
+      expect(buttons(whole)).not.toContain('Take ticket')
+      expect(buttons(whole)).not.toContain('Hand it back')
+      // The two ownership forms are the only ones that say where to come
+      // back to.
+      expect(whole).not.toContain('name="from"')
+    }
+  })
+
   it('settled and never taken: past tense, nothing to press', () => {
-    const settled = describeOwnership({ status: 'resolved', owned_by: null }, ADMIN, null)
-    const html = panel(settled, { settled: true })
+    const html = panel(SETTLED_FREE, { settled: true })
     expect(text(html)).toContain('Nobody picked this up.')
     expect(text(html)).not.toContain('yet')
     expect(buttons(html)).toEqual([])
@@ -491,38 +603,55 @@ describe('the Who has it panel on the ticket', () => {
     expect(html).not.toContain('role="alert"')
     // And still says whose it is now.
     expect(text(html)).toContain('Alex Admin has this.')
+    // Nowhere on the page is it raised as an error.
+    expect(ticketPage(THEIRS, { lostRace: true })).not.toContain('role="alert"')
   })
 
   it('does not claim a lost race on a ticket that is mine', () => {
     // A stale notice in the address after I took it later must not lie.
-    expect(panel(MINE, { lostRace: true })).not.toContain('Someone else')
+    const whole = ticketPage(MINE, { lostRace: true })
+    expect(whole).not.toContain('Someone else')
+    expect(whole).not.toContain('role="status"')
   })
 
-  it('is a labelled section with a heading below the page h1, and no h1 of its own', () => {
-    const html = panel(NOBODY)
-    expect(html).toMatch(/<h2[^>]*>Who has it<\/h2>/)
-    expect(html).not.toContain('<h1')
+  it('is a named fact under a heading below the page h1, and no h1 of its own', () => {
+    const whole = ticketPage(NOBODY)
+    expect(whole.match(/<h1\b/g)).toHaveLength(1)
+    const heading = whole.indexOf('>About this ticket</h2>')
+    expect(heading).toBeGreaterThan(whole.indexOf('<h1'))
+    expect(whole.indexOf('>Who has it</dt>')).toBeGreaterThan(heading)
+    expect(panel(NOBODY)).not.toMatch(/<h[1-6]\b/)
   })
 
-  it('gives both buttons a 44px floor', () => {
+  it('gives both buttons a 44px floor on a narrow screen', () => {
     for (const html of [panel(NOBODY), panel(MINE)]) {
-      expect(html).toMatch(/<button[^>]*class="[^"]*\bmin-h-11\b/)
+      const made = [...html.matchAll(/<button\b[^>]*>/g)].map((m) => m[0])
+      expect(made).toHaveLength(1)
+      expect(made[0]).toMatch(/class="[^"]*\bmax-lg:min-h-11\b/)
     }
   })
 
-  it('comes back to the ticket page, not the queue', () => {
-    expect(panel(NOBODY)).toContain('name="from" value="detail"')
+  it('carries the ticket and comes back to the ticket page, not the queue', () => {
+    const take = formOf(panel(NOBODY), 'Take ticket')
+    const handBack = formOf(panel(MINE), 'Hand it back')
+    for (const form of [take, handBack]) {
+      expect(form).toContain('<input type="hidden" name="id" value="ticket_1"/>')
+      expect(form).toContain('<input type="hidden" name="from" value="detail"/>')
+      // Never a path or a URL: the action rebuilds the address itself.
+      expect(form).not.toMatch(/value="\/|value="http/)
+      expect(form).not.toMatch(/name="(who|status)"/)
+    }
   })
 })
 
 describe('the copy', () => {
-  const everyState: Array<[TicketOwnership, boolean]> = [
-    [NOBODY, false],
-    [NOBODY, true],
-    [MINE, false],
-    [THEIRS, false],
-    [MEMBER_FREE, false],
-    [MEMBER_TAKEN, false],
+  const everyState: Array<[TicketOwnership, boolean, 'admin' | 'requester']> = [
+    [NOBODY, false, 'admin'],
+    [SETTLED_FREE, true, 'admin'],
+    [MINE, false, 'admin'],
+    [THEIRS, false, 'admin'],
+    [MEMBER_FREE, false, 'requester'],
+    [MEMBER_TAKEN, false, 'requester'],
   ]
 
   it('has a sentence for every state', () => {
@@ -534,10 +663,15 @@ describe('the copy', () => {
   it('carries no hyphens, in any state, on either screen', () => {
     // The product copy rule. The owner here has a plain name on purpose, so
     // a hyphen found below is ours and not somebody's surname.
-    for (const [ownership, settled] of everyState) {
+    for (const [ownership, settled, reader] of everyState) {
       for (const html of [
         cell(ownership, { kind: 'all' }, settled),
-        panel(ownership, { settled, lostRace: true, since: 'Dec 26, 14:02 UTC' }),
+        panel(ownership, {
+          settled,
+          reader,
+          lostRace: true,
+          takenAt: '2026-12-26T14:02:00Z',
+        }),
       ]) {
         expect(text(html)).not.toContain('-')
       }
@@ -545,42 +679,57 @@ describe('the copy', () => {
   })
 
   it('never shows a raw user id', () => {
-    for (const [ownership, settled] of everyState) {
-      expect(cell(ownership, { kind: 'all' }, settled)).not.toContain('user_')
-      expect(panel(ownership, { settled })).not.toContain('user_')
+    // Not even when no name could be found for whoever has it.
+    const unnamed = describeOwnership(mineRow, OTHER_ADMIN, null)
+    for (const [ownership, settled, reader] of [
+      ...everyState,
+      [unnamed, false, 'admin'] as const,
+    ]) {
+      expect(queuePage(ownership, { kind: 'all' }, settled)).not.toContain('user_')
+      expect(ticketPage(ownership, { settled, reader })).not.toContain('user_')
     }
   })
 })
 
 // ---------------------------------------------------------------------------
 // The queue on a narrow screen. Five fixed columns once squeezed the ticket
-// title to zero width on a phone: a list of statuses with nothing named.
+// title to zero width on a phone: a list of statuses with nothing named. The
+// queue is a real table now (TicketsScreen in tickets/ui.tsx), and the rule
+// is the same one: the narrow table gives up From and Since, never the
+// status, the title or who has it. tests/tickets-screen.test.tsx holds the
+// same rule against the rendered screen.
 
 describe('the queue on a narrow screen', () => {
-  const page = readFileSync(
-    join(process.cwd(), 'src/app/dashboard/tickets/page.tsx'),
+  const ui = readFileSync(
+    join(process.cwd(), 'src/app/dashboard/tickets/ui.tsx'),
     'utf8',
   )
-  const row = /const ROW =\s*'([^']+)'/.exec(page)?.[1] ?? ''
+  const queue = ui.slice(
+    ui.indexOf('export function TicketsScreen'),
+    ui.indexOf('// ----- One person'),
+  )
 
   it('keeps the five column table for wide screens only', () => {
-    expect(row).toContain(
-      'xl:grid-cols-[minmax(0,1fr)_150px_140px_200px_118px]',
-    )
-    // Unprefixed, the row is two columns: one that flexes and one that fits.
-    expect(row).toContain(' grid-cols-[minmax(0,1fr)_auto] ')
+    expect(queue).toMatch(/className=\{`\$\{TH\} max-lg:hidden`\}>\s*From\s*<\/th>/)
+    expect(queue).toMatch(/className=\{`\$\{TH\} max-sm:hidden`\}>\s*Since\s*<\/th>/)
   })
 
-  it('gives the ticket the full first line when stacked', () => {
-    expect(page).toContain('min-w-0 max-xl:col-span-2')
+  it('gives the ticket room on its line, and scrolls the table inside its panel', () => {
+    expect(queue).toContain('max-sm:min-w-24')
+    expect(queue).toContain('<TablePanel>')
   })
 
-  it('still says who asked when the Requested by column is gone', () => {
-    expect(page).toMatch(/xl:hidden">\s*From \{t\.requesterName\}/)
+  it('still says who asked when the From column is gone', () => {
+    expect(queue).toMatch(/lg:hidden`\}>\s*From \{row\.from\}/)
   })
 
-  it('hides the header and the two extra columns, never who has it or the status', () => {
-    expect(page.match(/\$\{WIDE_ONLY\}/g)).toHaveLength(3)
-    expect(page).toContain("const WIDE_ONLY = 'max-xl:hidden'")
+  it('hides the two extra columns, never who has it or the status', () => {
+    expect(queue).toMatch(/className=\{TH\}>\s*Status\s*<\/th>/)
+    expect(queue).toMatch(/className=\{TH\}>\s*Who has it\s*<\/th>/)
+    // A header and its cell for From. What the person wrote stays under the
+    // title at every width.
+    expect(queue.match(/max-lg:hidden/g)).toHaveLength(2)
+    // A header and its cell for Since.
+    expect(queue.match(/max-sm:hidden/g)).toHaveLength(2)
   })
 })

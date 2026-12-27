@@ -38,8 +38,12 @@ export type PublicStatusPage = {
   incidents: PublicStatusIncident[]
 }
 
-const HEATMAP_DAYS = 90
-const INCIDENT_DAYS = 30
+/** How far back the public page reaches. Exported because the privacy policy
+ * states both numbers, and tests/legal-pages.test.ts fails when they differ.
+ * These bound the page's own queries only: the anon policies in migration
+ * 011 carry no date, which the policy also says. */
+export const HEATMAP_DAYS = 90
+export const INCIDENT_DAYS = 30
 
 function utcCutoffDate(daysAgo: number): string {
   const d = new Date()

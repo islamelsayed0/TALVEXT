@@ -195,6 +195,72 @@ function capitalize(text: string): string {
   return text.charAt(0).toUpperCase() + text.slice(1)
 }
 
+/** The state of a system. The same four the Systems page has. */
+export type SystemStatus = 'up' | 'down' | 'pending' | 'paused'
+
+/** How many systems are in each state. */
+export type SystemCounts = Record<SystemStatus, number>
+
+export function countSystems(statuses: SystemStatus[]): SystemCounts {
+  const counts: SystemCounts = { up: 0, down: 0, pending: 0, paused: 0 }
+  for (const status of statuses) counts[status]++
+  return counts
+}
+
+/**
+ * Where the systems stand, in a sentence built from every count. It claims
+ * only what the checks support. A system that has never been checked, or one
+ * that is paused and so is not being checked, is said as that: neither is
+ * evidence that anything is up, so neither is ever folded into an all clear.
+ * "All are up" is said only when every system answered its last check.
+ *
+ * `say` writes a count: digits on the Systems page, words on the dashboard.
+ */
+export function systemsSentence(
+  counts: SystemCounts,
+  say: (n: number) => string = String,
+): string {
+  const { up, down, pending, paused } = counts
+  const total = up + down + pending + paused
+  if (total === 0) return 'Talvext is not watching any systems yet.'
+  if (total === 1) {
+    if (down === 1) return 'Your one system is down.'
+    if (up === 1) return 'Your one system is up.'
+    if (pending === 1) return 'Your one system has not been checked yet.'
+    return 'Your one system is paused, so it is not being checked.'
+  }
+  if (down === total) return `All ${say(total)} systems are down.`
+  if (up === total) return `All ${say(total)} systems are up.`
+  if (pending === total) {
+    return `None of your ${say(total)} systems have been checked yet.`
+  }
+  if (paused === total) {
+    return `All ${say(total)} systems are paused, so none are being checked.`
+  }
+
+  const unchecked = (subject: boolean) => {
+    const one = pending === 1
+    const verb = subject ? (one ? 'system has' : 'systems have') : one ? 'has' : 'have'
+    return `${say(pending)} ${verb} not been checked yet`
+  }
+  const sentences: string[] = []
+  if (down > 0) {
+    sentences.push(
+      `${say(down)} of ${say(total)} ${down === 1 ? 'systems is' : 'systems are'} down`,
+    )
+    if (pending > 0) sentences.push(unchecked(false))
+  } else if (up > 0) {
+    const lead = `${say(up)} ${up === 1 ? 'system is' : 'systems are'} up`
+    sentences.push(pending > 0 ? `${lead} and ${unchecked(false)}` : lead)
+  } else {
+    sentences.push(unchecked(true))
+  }
+  if (paused > 0) {
+    sentences.push(`${say(paused)} ${paused === 1 ? 'is' : 'are'} paused`)
+  }
+  return sentences.map((sentence) => `${capitalize(sentence)}.`).join(' ')
+}
+
 const STALE_SENTENCE =
   'Monitoring has not run recently, so these numbers are stale. Nothing here reflects the last few minutes.'
 
@@ -213,7 +279,10 @@ const STALE_SENTENCE =
  * counts: it is already somebody's.
  *
  * With no systems watched, "nothing is down" would be a claim about systems
- * nobody is checking, so the sentence says that instead.
+ * nobody is checking, so the sentence says that instead. The same holds for
+ * a system that has never been checked and for one that is paused: "nothing
+ * is down" is said only when every system answered its last check, and
+ * otherwise the sentence says what state the systems are in.
  */
 export function statusSentence(input: {
   down: number
@@ -221,8 +290,8 @@ export function statusSentence(input: {
   recovered: number
   recoveredCapped: boolean
   watching: string[]
-  /** How many systems the organization watches at all. */
-  monitors: number
+  /** Every system the organization watches, counted by its state. */
+  systems: SystemCounts
   sweepStale: boolean
 }): string {
   if (input.sweepStale) return STALE_SENTENCE
@@ -258,11 +327,17 @@ export function statusSentence(input: {
   }
 
   // Tickets have been ruled out above, so that half is still true.
-  if (input.monitors === 0) {
+  const { up, down, pending, paused } = input.systems
+  const systems = up + down + pending + paused
+  if (systems === 0) {
     return 'Nobody is waiting. No systems are being watched yet.'
   }
 
-  return `Nothing is down and nobody is waiting.${
+  const calm =
+    up === systems
+      ? 'Nothing is down and nobody is waiting.'
+      : `Nobody is waiting. ${systemsSentence(input.systems, countWord)}`
+  return `${calm}${
     input.recovered > 0
       ? ` ${capitalize(recoveredCount)} came back on ${ownWord} own today.`
       : ''
@@ -410,8 +485,11 @@ export function attentionEmpty(show: AttentionShow, sweepStale: boolean): string
       ? 'No outage is on record, but monitoring has not run recently, so this may be out of date.'
       : 'Nothing is listed, but monitoring has not run recently, so this may be out of date.'
   }
+  // The systems rows are open outages, so that is all an empty list can
+  // speak for. "No systems are down" would vouch for a system that has never
+  // been checked, or one that is paused.
   return show === 'systems'
-    ? 'No systems are down.'
+    ? 'No outages are open.'
     : 'Nothing needs your attention right now.'
 }
 
@@ -524,6 +602,183 @@ export function attentionRows(
       sinceIso: item.since,
     }
   })
+}
+
+// ---------------------------------------------------------------------------
+// Systems: the recent checks strip, and the short table on the dashboard.
+
+/** How many checks the strip has room for. The oldest sits against the left
+ * edge, so a history shorter than this starts there, and the places it has
+ * not used yet are drawn faint on its right. */
+export const STRIP_SLOTS = 40
+/** The width of one mark and the step from one mark to the next, in pixels. */
+export const STRIP_MARK = 3.5
+export const STRIP_PITCH = 5
+export const STRIP_WIDTH = STRIP_SLOTS * STRIP_PITCH - (STRIP_PITCH - STRIP_MARK)
+/** The height of the strip, in pixels. Every mark stands in this height. */
+export const STRIP_HEIGHT = 16
+
+/**
+ * One mark of the strip. Each kind is drawn as its own shape, so the strip
+ * reads with the color taken away: up is a solid pill, down a hollow one of
+ * the same height, and paused a flat line.
+ */
+export type CheckMark = 'up' | 'down' | 'paused'
+
+/**
+ * The marks for a system's recent checks, oldest first. A paused system is
+ * not being checked, so every mark it has is drawn as paused: what it
+ * answered before it was paused says nothing about now.
+ *
+ * A check either came back up or it did not. The database allows only up and
+ * down (migration 003), and a value that is neither is drawn as a failure,
+ * because that is what checksWords below calls it. The mark and the words
+ * must never give the same check two meanings.
+ */
+export function checkMarks(
+  checks: Array<{ status: string }>,
+  paused: boolean,
+): CheckMark[] {
+  return checks.slice(-STRIP_SLOTS).map((c) => {
+    if (paused) return 'paused'
+    return c.status === 'up' ? 'up' : 'down'
+  })
+}
+
+/**
+ * The strip in words, for a reader who cannot see it. Built from the same
+ * checks the marks are, so the two can never disagree. "Answered" is a check
+ * that came back up; anything else did not.
+ */
+export function checksWords(
+  checks: Array<{ status: string }>,
+  paused: boolean,
+): string {
+  if (paused) return 'Paused, so it is not being checked.'
+  const recent = checks.slice(-STRIP_SLOTS)
+  const total = recent.length
+  if (total === 0) return 'No checks yet.'
+  const answered = recent.filter((c) => c.status === 'up').length
+  if (total === 1) {
+    return answered === 1
+      ? 'The one recent check answered.'
+      : 'The one recent check failed.'
+  }
+  if (answered === total) return `All ${total} recent checks answered.`
+  const count =
+    answered === 0
+      ? `None of the ${total} recent checks answered.`
+      : `${answered} of ${total} recent checks answered.`
+  // Where the failures are matters as much as how many: one at the end means
+  // the system is failing now.
+  const latestFailed = recent[total - 1].status !== 'up'
+  return latestFailed && answered > 0 ? `${count} The latest one failed.` : count
+}
+
+/** Each state in a word, as the Systems page says it. */
+export const SYSTEM_WORD: Record<SystemStatus, string> = {
+  up: 'Up',
+  down: 'Down',
+  pending: 'Pending',
+  paused: 'Paused',
+}
+
+/** Uptime when there is no history to work it out from. */
+export const NO_UPTIME = 'Nothing yet'
+
+/** "99.95%", or words when there is nothing to report. */
+export function uptimeWords(percent: number | null): string {
+  return percent === null ? NO_UPTIME : `${percent.toFixed(2)}%`
+}
+
+/** How many systems the dashboard lists before pointing at the full page. */
+export const SYSTEMS_SHOWN = 5
+
+/** One system, as the words and the marks its row shows. */
+export type SystemRow = {
+  id: string
+  href: string
+  name: string
+  status: SystemStatus
+  /** The state in a word, shown beside the shape. */
+  word: string
+  marks: CheckMark[]
+  /** The strip in words. */
+  checks: string
+  /** Uptime over the last 30 days. */
+  uptime: string
+}
+
+export type SystemsOverview = {
+  rows: SystemRow[]
+  /** Systems past the ones shown. */
+  more: number
+}
+
+// What is wrong comes first. Pending sits above up because a system nobody
+// has checked yet is a question, and up is an answer.
+const SYSTEM_ORDER: Record<SystemStatus, number> = {
+  down: 0,
+  pending: 1,
+  up: 2,
+  paused: 3,
+}
+
+/**
+ * Systems in the order a person wants them: the ones that are down first.
+ * Within a state they keep the order they arrived in, which is by name.
+ */
+export function sortSystems<T extends { status: SystemStatus }>(systems: T[]): T[] {
+  return systems
+    .map((system, index) => ({ system, index }))
+    .sort(
+      (a, b) =>
+        SYSTEM_ORDER[a.system.status] - SYSTEM_ORDER[b.system.status] ||
+        a.index - b.index,
+    )
+    .map(({ system }) => system)
+}
+
+/**
+ * The first few systems for the dashboard, the ones that are down first.
+ * Null with no systems: the page offers the way to add one instead of an
+ * empty table.
+ */
+export function systemsOverview(
+  systems: Array<{
+    id: string
+    name: string
+    status: SystemStatus
+    uptimePercent30d: number | null
+    recentChecks: Array<{ status: string; responseMs: number | null }>
+  }>,
+  shown: number = SYSTEMS_SHOWN,
+): SystemsOverview | null {
+  if (systems.length === 0) return null
+  return {
+    rows: sortSystems(systems).slice(0, shown).map((s) => {
+      const paused = s.status === 'paused'
+      return {
+        id: s.id,
+        href: `/dashboard/monitors/${s.id}`,
+        name: s.name,
+        status: s.status,
+        word: SYSTEM_WORD[s.status],
+        marks: checkMarks(s.recentChecks, paused),
+        checks: checksWords(s.recentChecks, paused),
+        uptime: uptimeWords(s.uptimePercent30d),
+      }
+    }),
+    more: Math.max(0, systems.length - shown),
+  }
+}
+
+/** The line under the systems table when it does not show everything. */
+export function moreSystemsSentence(more: number): string | null {
+  if (more <= 0) return null
+  return more === 1
+    ? 'One more system is not shown here.'
+    : `${capitalize(countWord(more))} more systems are not shown here.`
 }
 
 // ---------------------------------------------------------------------------

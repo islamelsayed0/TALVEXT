@@ -15,11 +15,14 @@
 # Honest limits, so nobody mistakes this for a pager:
 #   - GitHub disables scheduled workflows after 60 days of repository
 #     inactivity.
-#   - Scheduled runs are best effort and are delayed under load.
+#   - Scheduled runs are best effort and are delayed under load. Measured
+#     from July to December 2026, the runs were usually hours apart, not 30
+#     minutes (docs/WRITEUP.md part 3 has the figures).
 #   - This runs only on the default branch.
 # The claim is that the maximum time monitoring can be dead and unnoticed drops
-# from unbounded to roughly 45 minutes. Vercel Pro cron is the first party fix
-# that removes the third party scheduler entirely.
+# from unbounded to the gap between two runs, which has been several hours.
+# Vercel Pro cron is the first party fix that removes the third party
+# scheduler entirely.
 
 name: heartbeat
 

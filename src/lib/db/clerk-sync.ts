@@ -36,7 +36,91 @@ export function mapClerkRole(clerkRole: string): OrgMemberRole {
 /** Result of handling one event; the route logs this, never the payload. */
 export type SyncResult = { action: string; clerkOrgId?: string }
 
-export async function applyClerkEvent(evt: WebhookEvent): Promise<SyncResult> {
+type Db = ReturnType<typeof createAdminClient>
+
+/** How an attempt to cancel a subscription ended, short of throwing. */
+export type SubscriptionCancelOutcome = 'canceled' | 'already_ended' | 'not_configured'
+
+export type ClerkSyncDeps = {
+  /**
+   * Cancels a Stripe subscription now. Resolves 'not_configured' when the
+   * deployment has no Stripe key, and throws when Stripe refuses or cannot
+   * be reached. Injected so this module stays database only and the tests
+   * exercise the handler without a Stripe network call; the route passes
+   * the real one from src/lib/billing/org-deletion.ts.
+   */
+  cancelSubscription: (subscriptionId: string) => Promise<SubscriptionCancelOutcome>
+  /** Told when the cancel threw, so a person can cancel by hand. Never throws. */
+  reportCancelFailure: (subscriptionId: string, err: unknown) => Promise<void>
+}
+
+/**
+ * Deletes an organization that Clerk has already deleted, and first cancels
+ * the paid subscription it may still hold.
+ *
+ * The order matters. org_billing cascades with the organization row, so the
+ * subscription id has to be read, and the subscription canceled, before the
+ * delete: afterward nothing in the database remembers that Stripe is still
+ * charging someone.
+ *
+ * A failed cancel is reported and the delete still happens. Clerk has
+ * already deleted the organization, so refusing here would leave a tenant's
+ * rows with no organization that could ever sign in to them, and Clerk would
+ * retry into the same failure. The operator gets the subscription id to
+ * finish the cancel by hand.
+ *
+ * Safe to receive twice: a repeat finds no organization row and stops, and a
+ * repeat that lands between the cancel and the delete finds a subscription
+ * Stripe has already ended, which is not a failure.
+ *
+ * Exported for tests, with the client as a parameter for the same reason
+ * stripe-sync.ts takes one.
+ */
+export async function deleteOrganization(
+  db: Pick<Db, 'from'>,
+  clerkOrgId: string,
+  deps: ClerkSyncDeps,
+): Promise<SyncResult> {
+  const { data: org, error: orgError } = await db
+    .from('organizations')
+    .select('id')
+    .eq('clerk_org_id', clerkOrgId)
+    .maybeSingle()
+  if (orgError) throw orgError
+  if (!org) return { action: 'org delete ignored, org unknown', clerkOrgId }
+
+  const { data: billing, error: billingError } = await db
+    .from('org_billing')
+    .select('stripe_subscription_id')
+    .eq('org_id', org.id)
+    .maybeSingle()
+  if (billingError) throw billingError
+
+  let billingNote = ''
+  const subscriptionId = billing?.stripe_subscription_id ?? null
+  if (subscriptionId) {
+    try {
+      const outcome = await deps.cancelSubscription(subscriptionId)
+      billingNote =
+        outcome === 'not_configured'
+          ? ', subscription left, stripe not configured'
+          : ', subscription canceled'
+    } catch (err) {
+      await deps.reportCancelFailure(subscriptionId, err)
+      billingNote = ', subscription cancel failed and reported'
+    }
+  }
+
+  // Cascades to org_members, org_billing and every other org table via the FKs.
+  const { error } = await db.from('organizations').delete().eq('id', org.id)
+  if (error) throw error
+  return { action: `org deleted${billingNote}`, clerkOrgId }
+}
+
+export async function applyClerkEvent(
+  evt: WebhookEvent,
+  deps: ClerkSyncDeps,
+): Promise<SyncResult> {
   const db = createAdminClient()
 
   switch (evt.type) {
@@ -52,13 +136,7 @@ export async function applyClerkEvent(evt: WebhookEvent): Promise<SyncResult> {
 
     case 'organization.deleted': {
       if (!evt.data.id) return { action: 'org delete ignored, no id' }
-      // Cascades to org_members via the FK.
-      const { error } = await db
-        .from('organizations')
-        .delete()
-        .eq('clerk_org_id', evt.data.id)
-      if (error) throw error
-      return { action: 'org deleted', clerkOrgId: evt.data.id }
+      return deleteOrganization(db, evt.data.id, deps)
     }
 
     case 'organizationMembership.created':

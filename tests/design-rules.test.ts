@@ -277,8 +277,12 @@ describe('wrapping: button labels and short headings stay on one line', () => {
   // heading. Each of these was measured: the floor is the largest size at
   // which its longest heading still fits on one line at 320px.
   it.each([
-    ['src/app/page.tsx', 'text-[length:clamp(36px,11vw,132px)]'],
-    ['src/app/page.tsx', 'text-[length:clamp(22px,min(7vw,max(30px,4vw)),46px)]'],
+    // The landing headline is two lines, each set not to wrap. The longer,
+    // "in plain sentences.", is 256px wide at the 30px floor, and a 320px
+    // phone gives it 288. The names of the sections under it are a fixed
+    // 21px and at most fifteen letters, so they need no scale of their own.
+    ['src/app/page.tsx', 'text-[length:clamp(30px,9.3vw,104px)]'],
+    ['src/app/page.tsx', 'pb-3 text-[21px] leading-[1.15] font-bold'],
     ['src/app/(legal)/ui.tsx', 'text-[length:clamp(24px,max(5vw,min(7.5vw,30px)),42px)]'],
     ['src/app/dashboard/_shell/glass.tsx', 'text-[length:clamp(34px,max(6.6vw,min(11vw,44px)),92px)]'],
   ])('%s scales its heading down for a phone', (file, size) => {

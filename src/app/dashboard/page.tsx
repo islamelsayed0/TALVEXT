@@ -7,7 +7,7 @@ import { listAzureConnections, listAzureDailyCosts } from '@/lib/db/azure'
 import { readSweepHeartbeat } from '@/lib/db/heartbeat'
 import { listIncidents, RESOLVED_LIMIT } from '@/lib/db/incidents'
 import { listInventoryItems } from '@/lib/db/inventory'
-import { listMonitorsWithStats } from '@/lib/db/monitors'
+import { listMonitorsWithRecentChecks } from '@/lib/db/monitors'
 import { listTickets } from '@/lib/db/tickets'
 import { getOrgTimezone } from '@/lib/db/usage'
 import { sweepIsStale } from '@/lib/monitoring/heartbeat'
@@ -21,12 +21,14 @@ import {
   buildStrip,
   checkedLabel,
   cloudOverview,
+  countSystems,
   filterAttention,
   greeting,
   lowStock,
   parseShow,
   recoveredToday,
   statusSentence,
+  systemsOverview,
   unconfirmedDown,
   type CloudAccount,
 } from './_home/lib'
@@ -40,8 +42,8 @@ export const metadata = { title: 'Dashboard — Talvext' }
  * The dashboard: the admin home. One sentence says whether anything is
  * wrong, one strip counts what there is, and one table lists what needs a
  * person: systems that are down, then requests nobody has picked up. Under
- * that, what is running low, and what the cloud has cost this month when a
- * cloud account is connected.
+ * that, the systems with their recent checks, what is running low, and what
+ * the cloud has cost this month when a cloud account is connected.
  *
  * Everything is real data from the org scoped layer, so RLS has filtered
  * every row before this component sees it. Nothing here has a value without
@@ -74,7 +76,9 @@ export default async function DashboardPage({
   ] = await Promise.all([
     searchParams,
     currentUser(),
-    listMonitorsWithStats(),
+    // The same rows the Systems page reads, with each system's recent checks
+    // for the strip. One query, in place of the one without them.
+    listMonitorsWithRecentChecks(),
     listIncidents(),
     // Only unfinished tickets, asked for by status. The whole table would
     // be cut off at the API row limit for a long lived organization, and an
@@ -150,7 +154,7 @@ export default async function DashboardPage({
   const cloud = cloudOverview(accounts, timeZone)
 
   const stock = lowStock(items)
-  const ticketCounts = summarizeTickets(tickets, nowMs)
+  const ticketCounts = summarizeTickets(tickets, nowMs, timeZone)
 
   // Staleness suppresses the sentence rather than decorating it. Every
   // monitor keeps its last known status when the sweep dies, so without this
@@ -167,7 +171,7 @@ export default async function DashboardPage({
         recovered: recovered.count,
         recoveredCapped: recovered.capped,
         watching,
-        monitors: monitors.length,
+        systems: countSystems(statuses.map((m) => m.status)),
         sweepStale: stale,
       })}
       checked={monitors.length === 0 ? null : checkedLabel(sweep)}
@@ -186,6 +190,9 @@ export default async function DashboardPage({
       rows={attentionRows(shown, { names, nowMs, timeZone })}
       emptyText={attentionEmpty(show, stale)}
       addSystem={monitors.length === 0}
+      systems={systemsOverview(
+        monitors.map((m) => ({ ...m, status: monitorStatus(m) })),
+      )}
       stock={stock}
       cloud={cloud}
     />

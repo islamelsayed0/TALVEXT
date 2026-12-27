@@ -303,7 +303,7 @@ export function AskTalvextWidget({
         onClick={() => setOpen((v) => !v)}
         aria-expanded={open}
         aria-controls={panelId}
-        className="glass-accent flex items-center gap-2.5 rounded-full px-[19px] py-[13px] text-sm font-semibold max-lg:min-h-11 max-lg:px-4 max-lg:py-2.5 text-accent-text transition-transform duration-150 hover:-translate-y-0.5"
+        className="glass-accent flex items-center gap-2.5 rounded-full px-[19px] py-[13px] text-sm font-semibold max-lg:min-h-11 pointer-coarse:min-h-11 max-lg:px-4 max-lg:py-2.5 text-accent-text transition-transform duration-150 hover:-translate-y-0.5"
       >
         <svg
           width="17"

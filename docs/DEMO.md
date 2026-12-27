@@ -1,267 +1,118 @@
-# Talvext demo script
+# Talvext demo
 
-Ten minutes, run against production at https://talvex-chi.vercel.app. Written to
-be read while presenting: each beat says what you do, what you say, and what the
-audience should notice.
+A ten minute walk through of the live app at https://talvext.com. Each step says what to do and what it shows.
 
-Related: [ARCHITECTURE.md](ARCHITECTURE.md) for the diagram you may be asked to
-draw afterwards, [WRITEUP.md](WRITEUP.md) for the questions this demo invites.
+The pictures of each screen are in [reports/signed-in-screens](reports/signed-in-screens/README.md). The reasons behind what you see are in [WRITEUP.md](WRITEUP.md).
 
----
+## The one timing fact
 
-## The one timing fact that shapes everything
+A single failed check never opens an outage. The first failure is noted, and the next sweep checks again. The sweep runs every five minutes, so an outage usually opens **five to ten minutes** after a system really goes down, and sometimes one sweep later. Nothing promises the time.
 
-**A single failed check never opens an incident.** The first failure stamps
-`failing_since`, and the next sweep rechecks before opening. The sweep runs
-every five minutes from an external scheduler, and the minimum monitor interval
-is five minutes, so from "the target dies" to "the incident is open" is **two
-sweep cycles, five to ten minutes of real time**.
+That does not fit inside a ten minute demo if the clock starts when people sit down. So break one system about fifteen minutes before you start, do not start until Outages shows it open, and say that you did. The wait is the design: one dropped request should not page anyone.
 
-That is a deliberate design (it is what stops one dropped packet paging
-somebody at 3am) and it does not fit inside a ten minute demo if you start the
-clock when the audience arrives.
+## Set up once
 
-**So you pre arm the outage, and you say that you did.** Killing the target
-about eight minutes before you start means the incident opens live, on cue,
-during beat 5. Do not hide this. Saying "I killed this one eight minutes ago,
-because confirmation takes two cycles by design, and I would rather show you
-the design than fake instant detection" is a better moment than the incident
-itself.
+| Need | How |
+|---|---|
+| A demo organization | Create it in the app the normal way. Never insert an `organizations` row by hand. See [RUNBOOK.md](RUNBOOK.md), section 2 |
+| An AI provider key | Settings, AI providers. Add a key for Anthropic, OpenAI or Google. Without one the assistant cannot answer, unless the plan includes managed answers and the platform key is set |
+| Two published documents | Documents, New document. One of them should plainly answer the question you plan to ask. Leave the audience tags empty so every member can read it |
+| Alerts | Settings, Notifications. Set an inbox and a Discord webhook you can show on screen. Press Send a test and confirm both arrive |
+| A system you can break | See below |
+| Some history | A few weeks of checks make the recent checks strip and the uptime numbers worth showing |
 
----
+The free plan allows two systems. Keep one slot free for the system you add in step 3, or use an organization on a larger plan.
 
-## Before you start
+### A system you can break
 
-### Once, and it stays done
+Talvext refuses to check private and internal addresses. You cannot point it at localhost or an address on your own network. It must be a public address. Give the system a five minute interval, the shortest, or the wait gets longer.
 
-These are the things that cannot be done in the room. All of them exist already
-on the demo org if you are using the prepared one.
+The simplest choice is a small static page on a Vercel project you own. Turn deployment protection on to break it. It then answers 401 at once, and one click undoes it. Anything that is not an answer in the 200 range within ten seconds counts as down.
 
-1. **A demo organization with a real Clerk org behind it.** Create it in the
-   app the ordinary way; never insert an `organizations` row by hand, because a
-   fabricated `clerk_org_id` breaks the invariant every policy depends on (see
-   [RUNBOOK.md](RUNBOOK.md) section 2).
-2. **An AI provider key.** Settings, AI providers: add an Anthropic, OpenAI, or
-   Google key. **Without this the chat beat does not work at all**, because
-   Talvext is bring your own key and there is no platform key. This also writes
-   an `api_key_added` row you can point at later.
-3. **At least two published documents**, one of which plainly answers the
-   question you plan to ask. The seeded set uses a label printer article; if you
-   write your own, ask a question whose answer is unmistakably from the
-   document and not from the model's general knowledge. Documents, New, write
-   it, publish it. Leave the audience tags empty so every member can read it.
-4. **Notification settings.** Settings, Notifications: a real inbox you can
-   show on screen, a Discord webhook pointing at a channel you can show, alert
-   on open **checked**. Press **Send a test** and confirm both arrive before
-   demo day, not during it.
-5. **A controllable target URL.** See the box below.
-6. **Some history.** A demo org with three monitors and one ticket looks like a
-   toy. The prepared org has a few weeks of checks behind it, which is what
-   makes the uptime bars and the usage numbers worth showing.
+Do not edit a system's address to point at something already broken. The screens look the same, but you changed the question and did not break the answer.
 
-### Choosing a target you can kill
-
-The monitor's SSRF screen refuses private and internal address space, so
-**you cannot point at localhost, a LAN address, or a tunnel to your laptop.**
-It must be a real public URL.
-
-The best option is a throwaway static page on a Vercel project you own, killed
-by turning **deployment protection on**, which makes it answer 401 instantly and
-is reversible with one click. Anything that is not a 2xx within ten seconds
-counts as down, so 401 works exactly like a crash.
-
-Two alternatives if that is inconvenient: delete a deployment (real, slower to
-undo), or keep a second tiny host you can stop. What you should not do is edit
-the monitor's URL to point at something already broken. It produces the same
-screens, but if anyone asks what you did you will have to say you changed the
-question rather than broke the answer.
-
-### On demo day, in this order
+## On the day
 
 | When | Do this |
 |---|---|
-| T minus 15 min | Open https://talvex-chi.vercel.app/api/ops/heartbeat. It must return 200. A 503 means the sweep is stale and **nothing in this demo will work**; see [RUNBOOK.md](RUNBOOK.md) section 1 before continuing. |
-| T minus 12 min | Sign in. Confirm the Overview looks healthy and the chat answers a throwaway question. |
-| T minus 8 min | **Kill the target.** Note the time. Eight minutes is chosen to be safe rather than dramatic: the scheduler's ticks are not aligned to you, so the incident lands anywhere from five to ten minutes after the kill, and you want it open by beat 5 rather than exciting. |
-| T minus 5 min | Open your tabs: the dashboard, the target URL, your inbox, your Discord channel, and one private window for the status page. |
-| T minus 1 min | Check the monitor list shows the killed monitor as **Down**. That means `failing_since` is stamped and the next sweep opens the incident. If it still says Up, the first sweep has not landed yet; wait for it before starting, because everything downstream depends on it. |
+| 20 minutes before | Open https://talvext.com/api/ops/heartbeat. It must answer 200. A 503 means the sweep is stale, or its heartbeat could not be read, and nothing below will work. See [RUNBOOK.md](RUNBOOK.md), section 1 |
+| 17 minutes before | Sign in from the home page. Check the dashboard sentence, then press Ask Talvext and ask one throwaway question |
+| 15 minutes before | Break the system. Note the time |
+| 5 minutes before | Open your tabs: the dashboard, the broken address, your inbox, your Discord channel, and one private window for the status page |
+| 1 minute before | Outages should show the broken system with an open outage. If it does not, wait. Do not present the outage until it is there |
 
----
+## The walk through
 
-## The script
+### 1. One organization at a time (about 45 seconds)
 
-### Beat 1 — Who you are, and who you are not (0:00 to 0:45)
+**Do.** Sign in. Open the organization switcher in the menu.
 
-**Do.** Sign in. On the dashboard, open the organization switcher in the top
-left.
+**What it shows.** Everything on screen belongs to one organization. The separation is row level security in Postgres, not a filter in application code. There is no personal workspace in the switcher, because a session with no organization would match no rows and look like an empty account.
 
-**Say.** "Talvext is multitenant. Everything you are about to see belongs to one
-organization, and the separation is not a filter in my application code, it is
-row level security in Postgres. If I switch organizations, every screen changes,
-because the database is answering a different question, not because the UI is
-hiding things."
+### 2. The dashboard (about 1 minute)
 
-**Notice.** There is no personal workspace in that switcher. Every session
-carries an organization, deliberately, because a session without one would
-silently return zero rows everywhere and look like an empty account rather than
-a bug.
+**Do.** Read the sentence under the greeting. Point at the row of counts, then the list titled Needs your attention, then the Systems section with its strip of recent checks.
 
-*If asked about sign up:* it is Clerk with Google, and the same switcher is
-where a new organization gets created. Creating one live takes fifteen seconds
-if you want to show it.
+**What it shows.** The sentence answers one question: is anything wrong. It is built from counts, and it says "up" only for systems that are up. If the sweep had stopped, the sentence would say the numbers are stale. It would not report health from data that had stopped updating. In the strip, a solid mark is a check that answered and a hollow mark is one that failed, so it does not depend on color.
 
-### Beat 2 — The Overview, and what it refuses to say (0:45 to 1:45)
+### 3. Add a system, then break one (about 1 minute)
 
-**Do.** Stay on Overview. Point at the verdict line at the top, then the four
-tiles, then the monitor list with its uptime bars.
+**Do.** Systems, Add a system. Give it a name people will know and paste the address. Leave the interval at five minutes, which is the shortest. Save. Then, in the tab with the address open, turn on deployment protection and reload so people see it fail.
 
-**Say.** "This is the answer to the only question the person who owns these
-systems actually asks in the morning, which is whether anything is on fire."
+**What it shows.** A new system is checked once right after it is saved, so Pending lasts a moment. Say plainly that the system you broke for the demo is another one, before you started, because an outage needs two failed checks in a row from the sweep.
 
-**Notice.** The verdict at the top is computed from freshness first. If the
-sweep had stopped, this line would say it does not know, rather than saying all
-systems are operational from data that stopped updating. That is a real lesson:
-during an outage this page cheerfully said everything was fine for hours,
-because every monitor kept its last known status. A claim computed from stale
-data is not a weaker claim, it is a false one.
+### 4. Documents and the assistant (about 2 minutes)
 
-### Beat 3 — Add a monitor, and break something (1:45 to 3:00)
+**Do.** Open Documents and open a folder. Then press Ask Talvext, the button that floats in the corner of every signed in screen, and ask the question your document answers. Point at the line under the reply that says From your documents, and open the document it names.
 
-**Do.** Monitors, Add monitor. Name it something the audience will recognize.
-Paste the target URL. Leave the interval at five minutes, which is the minimum
-and the default. Save. Then switch to
-the tab with the target open, turn on deployment protection, and reload it in
-front of them so they see it fail.
+**What it shows.** The assistant answers from the organization's own documents and shows which one it used. The search for those documents runs as the person asking, so the database has already removed anything they could not open. A document limited to tagged members is never quoted to anyone else. The key in use is the organization's own, stored encrypted.
 
-**Say.** "That is all it takes to start watching something. And now I break it,
-in public."
+Replies are not streamed, so a long one arrives all at once.
 
-Then, immediately and without being asked:
+### 5. The outage (about 2 minutes)
 
-"The one I actually broke for this demo is the other monitor, about eight
-minutes before we started. Talvext will not open an incident on a single failed
-check. It stamps the failure, waits for the next sweep, and rechecks. One
-dropped packet should not wake anybody up. That costs two sweep cycles, so the
-one I just broke in front of you opens in five to ten minutes, and the one I
-broke earlier is either open already or about to be. We will come back to it."
+**Do.** Open Outages. The one you set up should be open. Open it and read What happened. Show the email and the Discord message. Then press Open a ticket about this, and on the ticket press Take ticket.
 
-**Notice.** The new monitor shows Pending, not Up and not Down. It has not been
-checked yet and the product says so rather than guessing.
+**What it shows.** The outage opened by itself and is dated from the first failed check, not from the moment it was confirmed. Outage alerts are on every plan. The ticket is linked to the outage, and it now says who has it. Two people pressing Take ticket at once cannot both win, because the database decides in one statement.
 
-### Beat 4 — The part that deflects the tickets (3:00 to 5:30)
+### 6. The public status page (about 1 minute)
 
-**Do.** Documents in the sidebar, to show a couple of articles exist. Then Help,
-or the Ask Talvext button, and ask the question your document answers. Wait for
-the reply. Point at the reference card underneath it, then click through to the
-document.
+**Do.** Settings, Status page. Turn it on and save. Copy the address into a private window.
 
-**Say.** "This is the half of the product that is not monitoring. Someone at the
-front desk has a problem, and most of the time the answer is already written
-down by their own IT person. The assistant answers from those documents and
-shows which one it used."
+**What it shows.** This is what a customer sees with no sign in. That window is an anonymous database session. It can read a few named columns for organizations that turned their page on, and no others. The open outage from step 5 is already on the page.
 
-**Notice, and this is the strongest technical point in the demo.** The
-retrieval runs on the caller's own database session. It is not filtered
-afterwards in application code. So the assistant is physically unable to quote a
-document this person could not open themselves, and documents can be targeted at
-some members and not others. Also worth saying out loud: this is the
-organization's own key, not mine. Talvext never pays for anyone's inference and
-the key is encrypted before it reaches the database.
-
-*If the reply is slow*, that is the honest state: replies are not streamed yet,
-which was a deliberate call, and it is on the future list.
-
-### Beat 5 — The incident, live (5:30 to 7:15)
-
-**Do.** Back to the dashboard. The pre armed incident should now be open. Open
-it and walk the timeline. Then switch to your inbox and show the email, and to
-Discord and show the message.
-
-**Say.** "There it is. It opened by itself, backdated to when the thing actually
-went down rather than when we noticed, and it told a human in two channels."
-
-**Notice.** The incident is backdated to `failing_since`, not to the confirming
-check, so the duration is honest. Email and Discord are on every tier including
-free, permanently, because an organization that cannot be told its site is down
-is not on a cheaper plan, it is on a broken product.
-
-*Optional, if the room is technical and you have the time:* the Create ticket
-button on this incident makes the linked ticket, which is the integration the
-whole product exists for. It costs about twenty seconds.
-
-### Beat 6 — The page you send to a customer (7:15 to 8:15)
-
-**Do.** Settings, Status page. Turn it on and save, in front of them. Copy the
-URL, paste it into a private window.
-
-**Say.** "This is what the client sees, with no login at all."
-
-**Notice.** That private window is an anonymous database session. It can read
-the name, the slug, and the monitor states of organizations that opted in, and
-there is no column for anything else, so there is nothing for it to reach even
-if it asked. Note that the open incident from beat 5 is already on the page.
-
-### Beat 7 — The receipt (8:15 to 9:00)
+### 7. The audit log (about 45 seconds)
 
 **Do.** Settings, Audit.
 
-**Say.** "Everything sensitive that just happened is here, and it happened
-sixty seconds ago."
+**What it shows.** The status page change from step 6 is at the top, and the ticket you took is below it. The log covers role and tag changes, AI key changes, status page and notification settings, documents, inventory, deleted systems, paused alerts, cloud connections, and ticket status and ownership. It does not hold outages, which have their own timeline, or the text of tickets and conversations. An entry can keep a name a person chose, such as the name of a deleted system. It is append only. A database trigger refuses every update, and every delete short of removing the whole organization, and that holds for the service role too.
 
-**Notice.** The status page entry you produced in beat 6 is at the top with a
-timestamp from the last minute, and the AI key entry from prep is below it. Be
-precise about what is here and what is not: this log covers role changes, key
-changes, status page and notification settings, documents, inventory, and
-ticket lifecycle transitions. **Incidents** are not in it, because they carry
-their own timeline. Neither is anything anybody wrote: the log records that a
-ticket was canceled or reopened and who did it, never the comment or the
-internal note that went with it. And it is append only in the database,
-enforced by a trigger, so no admin and not even the service role can rewrite
-it.
+### 8. Usage and billing (about 45 seconds)
 
-### Beat 8 — What it costs (9:00 to 10:00)
+**Do.** Settings, Usage. Then Settings, Billing.
 
-**Do.** Settings, Usage.
+**What it shows.** Usage counts messages, tokens, checks and seats. It only displays. Billing shows the plan and its limits. The live site uses Stripe test keys, so no real money moves.
 
-**Say.** "Messages, tokens, checks, and seats. This is what a bill would be
-computed from."
+### Optional. Cloud costs
 
-**Notice, and close on the honesty.** There is no billing yet. This screen is
-counters and a dashboard, not an invoice, and it is labelled that way rather
-than mocked up to look finished. The same is true of the four places this build
-deliberately differs from its own requirements document, all four of which are
-written down in the decision log.
-
----
+Open Cloud costs only if a real subscription or account is connected. The feature is part of the Business plan. The federated connection and the daily job have not yet run against a live Azure subscription or AWS account. If it is not connected, say so and show the pictures in [reports/cloud-costs](reports/cloud-costs/README.md).
 
 ## Afterwards
 
-1. **Turn the target back on.** The incident auto resolves on the first
-   successful check, so it will close itself within a sweep or two with no
-   human step. If you want to show recovery, this is the moment, but it is
-   usually past the ten minutes.
-2. **Delete the monitor you added in beat 3**, unless you want it opening an
-   incident later tonight. Deleting it writes a `monitor_deleted` audit row,
-   which is fine.
-3. **Turn the status page back off** if you enabled it on an org that should not
-   have one, since enabling it is what makes that organization's name and slug
-   publicly listable.
-4. Leave the AI key in place if the org is your standing demo org.
-
----
+1. Turn the broken system back on. Its outage closes on the first good check with no person needed.
+2. Delete the system you added in step 3, or it will open an outage later. Deleting it writes an audit row.
+3. Turn the status page back off if that organization should not have one. An organization with a public page can have its name and page address listed by anyone.
+4. Leave the AI key in place if this is your standing demo organization.
 
 ## When it goes wrong
 
-| Symptom | What it means | What to do in the room |
+| What you see | What it means | What to do |
 |---|---|---|
-| Heartbeat returns 503 before you start | The sweep is stale. No monitor will be checked and no incident will open. | Do not start. [RUNBOOK.md](RUNBOOK.md) section 1. |
-| Monitor still says Pending after ten minutes | The sweep is not running, or the monitor was created just after a sweep. | Check the heartbeat. Fall back to an incident that already exists. |
-| Incident never opens | The target is answering 2xx. Deployment protection can take a moment, and a cached response can look fine in your browser. | Reload the target hard. If it is 200, the product is right and the target is not dead. |
-| No email arrives | `RESEND_API_KEY` or `RESEND_FROM` unset, or alert on open unchecked, or the cooldown suppressed it. | Show the Discord message instead. Both channels are configured independently on purpose. |
-| Chat says it needs a key | The organization has no provider key. | You cannot recover this live. Talvext is bring your own key and there is no platform fallback. Skip to beat 6. |
-| A deep link returns 404 | The live deployment runs on a Clerk development instance, where a cold deep link 404s instead of redirecting to sign in. | Navigate from the home page. It is a known cost of not owning a domain yet, and it is in the decision log. |
+| The heartbeat answers 503 before you start | The sweep is stale, or its heartbeat row could not be read. Assume no system will be checked and no outage will open | Do not start. [RUNBOOK.md](RUNBOOK.md), section 1 |
+| A system stays Pending | Its first check did not land, and no sweep has reached it yet | Check the heartbeat. Use an outage that already exists |
+| The outage never opens | The address is answering in the 200 range. Deployment protection can take a moment, and your browser may show a cached page | Reload the address. If it answers 200, Talvext is right |
+| No email arrives | The email settings on the server are missing, the email for opens is switched off, or alerts for that system are paused | Show the Discord message. The two channels are set up separately on purpose |
+| The assistant says it needs a key | The organization has no provider key | You cannot fix this live. Skip to step 6 |
+| A direct link returns 404 | The live site runs on a Clerk development instance. Checked on 27 December 2026: a signed out browser is redirected toward sign in, and a request with no browser behind it, such as a link preview, gets 404 | Start from the home page |
 
-**If something breaks that you cannot explain, say so and move on.** The
-decision log in this repository is full of things that broke in production and
-what was done about them. A presenter who says "I do not know, and here is where
-I would look" is making the same point the rest of the demo makes.
+If something breaks that you cannot explain, say so and move on. The decision log records what broke in production before and what was done about it.

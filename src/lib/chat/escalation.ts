@@ -4,7 +4,7 @@ import { auth } from '@clerk/nextjs/server'
 
 import { createOrgScopedClient } from '@/lib/db/client'
 import { OrgNotSyncedError } from '@/lib/db/monitors'
-import type { ChatMessage } from '@/lib/db/types'
+import type { AiProvider, ChatMessage } from '@/lib/db/types'
 import { readProviderKey } from './key-vault'
 import { generateReply } from './providers'
 import { isAiProvider } from './providers-meta'
@@ -13,8 +13,10 @@ import { checkChatRateLimit } from './rate-limit'
 /**
  * Draft a ticket from a chat conversation for escalation (Task 5 addendum). The
  * title and summary are AI drafted from the transcript, then fully editable by
- * the member before submit. If drafting fails for any reason (no key, provider
- * down), a solid deterministic draft is used instead, so the escalation path
+ * the member before submit. The draft is written by the provider that answered
+ * the conversation (draftProvider below), never by another one. If drafting
+ * fails or cannot happen (no key for that provider, provider down), a solid
+ * deterministic draft is used instead, so the escalation path
  * NEVER dead ends: the recommended path always reaches a prefilled ticket form.
  *
  * The caller must be the conversation's creator; RLS enforces visibility and
@@ -59,6 +61,26 @@ function parseDraft(text: string, fallback: EscalationDraft): EscalationDraft {
     title: title || fallback.title,
     description: rawBody || trimmed,
   }
+}
+
+/**
+ * Which provider drafts the ticket: the one that gave the latest answer in
+ * this conversation, and only when the organization holds its own key for
+ * it. Otherwise none, and the caller uses the draft that needs no provider.
+ *
+ * The rule is about where a conversation travels. It has already been to the
+ * provider that answered, so sending it there once more shows it to no new
+ * company. The first provider on the organization's list, which is what this
+ * used to pick, can be one that has never seen it. The privacy policy says
+ * "the provider" in section 3, and tests/chat-escalation.test.ts holds both.
+ * Exported for tests.
+ */
+export function draftProvider(
+  messages: ReadonlyArray<Pick<ChatMessage, 'role' | 'provider'>>,
+  configured: readonly AiProvider[],
+): AiProvider | null {
+  const latest = messages.findLast((m) => m.role === 'assistant' && m.provider)
+  return configured.find((p) => p === latest?.provider) ?? null
 }
 
 export async function draftEscalation(
@@ -107,9 +129,10 @@ export async function draftEscalation(
 
     const { data: providerRows } = await client.rpc('org_api_key_providers')
     const providers = (providerRows ?? []).filter(isAiProvider)
-    if (providers.length === 0) return fallback
+    const provider = draftProvider(messages ?? [], providers)
+    if (!provider) return fallback
 
-    const apiKey = await readProviderKey(org.id, providers[0])
+    const apiKey = await readProviderKey(org.id, provider)
     if (!apiKey) return fallback
 
     const transcript = (messages ?? [])
@@ -118,7 +141,7 @@ export async function draftEscalation(
       .slice(0, TRANSCRIPT_MAX_CHARS)
 
     const reply = await generateReply({
-      provider: providers[0],
+      provider,
       apiKey,
       system: DRAFT_SYSTEM,
       messages: [{ role: 'user', content: `Transcript:\n\n${transcript}` }],

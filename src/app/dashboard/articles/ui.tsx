@@ -6,37 +6,45 @@ import type { Article, ArticleStatus } from '@/lib/db/types'
 import {
   ALERT,
   BODY,
-  choicePill,
   Doors,
   FIELD,
   FIELD_AREA,
   GlassPage,
   Hero,
   LabelledField,
-  LINE_EDGE,
   PANE,
   PANE_TITLE,
   PILL_GO,
   PILL_QUIET,
   QUIET,
   QUIET_TITLE,
-  ROW_LINK,
   STATUS,
 } from '../_shell/glass'
 import {
+  FOOTNOTE,
+  MORE,
+  PILL,
+  PILL_PLAIN,
+  ScreenHead,
+  ScreenPage,
+  TablePanel,
+} from '../_shell/table'
+import {
   ARTICLE_STATUS_LABEL,
   ARTICLE_STATUS_TONE,
-  audienceLabel,
-  categoryLabel,
   deleteAdvice,
   readersSentence,
-  updatedLabel,
+  type Folder,
   type LibraryHeadline,
 } from './lib'
 
 /**
- * The Library screens, in the glass look: the list an admin manages, the
- * form a document is written in, and the confirm page for deleting one.
+ * The Documents screens an admin works in: the list, built as a file
+ * organizer on the plain screen kit, and (still in the older glass look) the
+ * form a document is written in and the confirm page for deleting one.
+ *
+ * The organizer and the search box are shared with the list staff read, so
+ * the two cannot drift apart.
  *
  * All server rendered. Every form posts to a server action, and a refused
  * save comes back through the query string with the words kept (the monitors
@@ -59,176 +67,331 @@ export function ArticleStatusMark({ status }: { status: ArticleStatus }) {
   )
 }
 
-function libraryHref(category: string, q: string): string {
-  const params = new URLSearchParams()
-  if (category) params.set('category', category)
-  if (q) params.set('q', q)
-  const s = params.toString()
-  return s ? `${LIBRARY}?${s}` : LIBRARY
-}
+// ---------------------------------------------------------------------------
+// Shared pieces. Not in the kit (../_shell/table.tsx) yet; they are written
+// from its values so they can move there unchanged.
 
-/** One document in the list: its name, where it sits and who it is for, and
- * its state. The name is the link, underlined. */
-function ArticleRow({ article, nowMs }: { article: Article; nowMs: number }) {
+// The field and the hidden copy of its placeholder must agree on everything
+// that decides a width: the type size, the side padding and the border.
+const SEARCH_TYPE = 'text-[16px] lg:text-[14px]'
+const SEARCH_BOX = 'border px-4'
+
+/**
+ * A search box and its button. The form is a plain GET, so the search lives
+ * in the address and works with no script.
+ *
+ * The field can never be narrower than its placeholder. A hidden copy of the
+ * placeholder, set in the same type with the same padding, shares the
+ * field's grid cell and holds it open; when a narrow screen cannot fit both
+ * that and the button on one line, the button wraps under the field instead
+ * of the words being cut. 16px type below the wide layout, so a phone does
+ * not zoom in on focus.
+ */
+export function SearchForm({
+  action,
+  id,
+  label,
+  placeholder,
+  q,
+  keep,
+  className = '',
+}: {
+  /** The page the search is sent to. */
+  action: string
+  id: string
+  /** The field's name for assistive technology. */
+  label: string
+  placeholder: string
+  q: string
+  /** Other choices in force, carried along as hidden fields. */
+  keep?: ReadonlyArray<{ name: string; value: string }>
+  className?: string
+}) {
   return (
-    <li
-      className={`${LINE_EDGE} grid grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)_128px] items-center gap-x-6 gap-y-2 max-sm:grid-cols-1`}
+    <form
+      role="search"
+      action={action}
+      className={`flex max-w-full flex-wrap items-center gap-2 ${className}`}
     >
-      <span className="flex min-w-0 flex-col gap-1">
-        <strong className="text-[17px] font-medium text-pretty text-foreground">
-          <Link href={`${LIBRARY}/${article.id}/edit`} className={ROW_LINK}>
-            {article.title}
-          </Link>
-        </strong>
-        <span className={QUIET}>{updatedLabel(article.updated_at, nowMs)}</span>
-      </span>
-      <span className="flex min-w-0 flex-col gap-1">
-        <span className="text-[15.5px] text-secondary-foreground">
-          {categoryLabel(article.category)}
+      {keep?.map((field) => (
+        <input key={field.name} type="hidden" name={field.name} value={field.value} />
+      ))}
+      <label htmlFor={id} className="sr-only">
+        {label}
+      </label>
+      <span className="grid min-w-min flex-1 sm:w-[264px] sm:flex-none">
+        <span
+          aria-hidden
+          className={`invisible col-start-1 row-start-1 border-transparent whitespace-nowrap ${SEARCH_BOX} ${SEARCH_TYPE}`}
+        >
+          {placeholder}
         </span>
-        <span className={QUIET}>{audienceLabel(article.audience_tags)}</span>
+        <input
+          id={id}
+          // A plain text field, not type="search": a browser reserves room
+          // inside a search field for its own clear button even while the
+          // field is empty, and that room is what cut the placeholder short.
+          // The form's role and the key on a phone's keyboard still say search.
+          type="text"
+          enterKeyHint="search"
+          name="q"
+          // The browser's own default width for a field would hold the cell
+          // wider than the placeholder needs.
+          size={1}
+          defaultValue={q}
+          placeholder={placeholder}
+          className={`col-start-1 row-start-1 h-10 w-full min-w-0 rounded-full border-white/36 bg-white/6 text-field-text shadow-[inset_0_1px_0_rgba(255,255,255,0.08)] transition-colors placeholder:text-muted-foreground focus:border-(--ring) max-lg:h-11 pointer-coarse:h-11 ${SEARCH_BOX} ${SEARCH_TYPE}`}
+        />
       </span>
-      <span className="sm:justify-self-end">
-        <ArticleStatusMark status={article.status as ArticleStatus} />
-      </span>
-    </li>
+      <button type="submit" className={PILL_PLAIN}>
+        Search
+      </button>
+    </form>
   )
 }
 
+function Chevron() {
+  return (
+    <svg
+      width="12"
+      height="12"
+      viewBox="0 0 12 12"
+      aria-hidden
+      className="flex-none text-muted-foreground transition-transform duration-150 group-open:rotate-90"
+    >
+      <path
+        d="M4.5 2.5 8 6 4.5 9.5"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.6"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </svg>
+  )
+}
+
+function FolderIcon() {
+  return (
+    <svg
+      width="16"
+      height="16"
+      viewBox="0 0 16 16"
+      aria-hidden
+      className="flex-none text-secondary-foreground"
+    >
+      <path
+        d="M1.75 4.5c0-.83.67-1.5 1.5-1.5h2.9c.4 0 .78.16 1.06.44l.85.85c.1.1.22.15.36.15h4.33c.83 0 1.5.67 1.5 1.5v5.56c0 .83-.67 1.5-1.5 1.5H3.25c-.83 0-1.5-.67-1.5-1.5v-7Z"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.3"
+        strokeLinejoin="round"
+      />
+    </svg>
+  )
+}
+
+/**
+ * The file organizer: one row per folder, each opening in place to show its
+ * documents. A folder is a native details element, so it opens and closes
+ * with no script and with the keyboard, and says whether it is open to
+ * assistive technology on its own; the chevron only repeats that for the eye.
+ *
+ * `manage` adds what only an admin sees on a row: who the document is for,
+ * and whether it is published.
+ */
+export function FolderList({
+  label,
+  folders,
+  manage,
+}: {
+  /** What the list is, for a screen reader. */
+  label: string
+  folders: readonly Folder[]
+  manage: boolean
+}) {
+  // The last column of a folder and of its documents is the same 164px, so
+  // "Updated" lines up down the right side of the panel.
+  const rowColumns = manage
+    ? 'lg:grid-cols-[minmax(0,1fr)_minmax(0,200px)_108px_164px]'
+    : 'lg:grid-cols-[minmax(0,1fr)_164px]'
+  return (
+    <TablePanel>
+      <ul aria-label={label} className="text-[14px]">
+        {folders.map((folder) => (
+          <li key={folder.name} className="border-b border-white/8 last:border-b-0">
+            <details open={folder.open} className="group">
+              <summary className="block cursor-pointer list-none px-[18px] py-3 -outline-offset-3 transition-colors duration-150 hover:bg-white/5 max-[359px]:px-3 [&::-webkit-details-marker]:hidden">
+                <span className="grid grid-cols-[auto_minmax(0,1fr)] items-center gap-x-2.5 gap-y-0.5 lg:grid-cols-[auto_minmax(0,1fr)_164px]">
+                  <span className="flex items-center gap-2">
+                    <Chevron />
+                    <FolderIcon />
+                  </span>
+                  <span className="flex min-w-0 flex-wrap items-baseline gap-x-3">
+                    <span className="font-semibold text-foreground">{folder.name}</span>
+                    <span className="text-[13px] text-muted-foreground">
+                      {folder.count}
+                    </span>
+                  </span>
+                  <time
+                    dateTime={folder.updatedIso}
+                    className="col-start-2 text-[13px] text-muted-foreground lg:col-start-3"
+                  >
+                    {folder.updated}
+                  </time>
+                </span>
+              </summary>
+              <ul aria-label={`Documents in ${folder.name}`} className="pb-1.5">
+                {folder.rows.map((row) => (
+                  <li
+                    key={row.id}
+                    className="pr-[18px] pl-[38px] max-[359px]:pr-3 max-[359px]:pl-8"
+                  >
+                    <div
+                      className={`grid items-center gap-x-4 gap-y-0.5 border-t border-white/8 py-2.5 pointer-coarse:py-3 ${rowColumns}`}
+                    >
+                      <span className="min-w-0">
+                        <Link
+                          href={row.href}
+                          className="font-medium text-pretty text-foreground underline decoration-transparent underline-offset-[3px] transition-colors duration-150 hover:decoration-current max-lg:-my-3 max-lg:inline-block max-lg:py-3 max-lg:leading-5 pointer-coarse:-my-3 pointer-coarse:inline-block pointer-coarse:py-3 pointer-coarse:leading-5"
+                        >
+                          {row.title}
+                        </Link>
+                      </span>
+                      <span className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-0.5 text-[13px] lg:contents">
+                        {row.audience ? (
+                          <span className="min-w-0 text-secondary-foreground">
+                            {row.audience}
+                          </span>
+                        ) : null}
+                        {row.status ? (
+                          <span>
+                            <StatusText
+                              tone={ARTICLE_STATUS_TONE[row.status]}
+                              label={ARTICLE_STATUS_LABEL[row.status]}
+                              size={10}
+                              className="text-[13px] font-semibold"
+                            />
+                          </span>
+                        ) : null}
+                        <time dateTime={row.updatedIso} className="text-muted-foreground">
+                          {row.updated}
+                        </time>
+                      </span>
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            </details>
+          </li>
+        ))}
+      </ul>
+    </TablePanel>
+  )
+}
+
+/** The line beside a search box that says what it found, with the way back. */
+export function NarrowedLine({
+  sentence,
+  href,
+  all,
+}: {
+  sentence: string
+  /** The list with nothing narrowing it. */
+  href: string
+  all: string
+}) {
+  return (
+    <p className="text-[13px] text-pretty text-muted-foreground">
+      {sentence}{' '}
+      <Link href={href} className={MORE}>
+        {all}
+      </Link>
+    </p>
+  )
+}
+
+// ---------------------------------------------------------------------------
+
 export function LibraryScreen({
-  headline,
-  title,
-  articles,
+  sentence,
+  folders,
   total,
-  categories,
   category,
   q,
-  nowMs,
+  narrowed,
 }: {
-  headline: LibraryHeadline
-  /** The heading over the list: what the rows under it are. */
-  title: string
-  /** The rows to show, already narrowed by the filter. */
-  articles: Article[]
-  /** How many documents exist with no filter on. */
+  /** The line under the page name: what the documents are for, and drafts. */
+  sentence: string
+  /** The documents to show, already narrowed and sorted into folders. */
+  folders: readonly Folder[]
+  /** How many documents exist with nothing narrowing the list. */
   total: number
-  categories: string[]
   category: string
   q: string
-  nowMs: number
+  /** What the search or the category found, or null with neither on. */
+  narrowed: string | null
 }) {
-  const filtered = category !== '' || q !== ''
   return (
-    <GlassPage width="max-w-[960px]">
-      <Hero {...headline} />
+    <ScreenPage>
+      <ScreenHead title="Documents" sentence={sentence}>
+        {total === 0 ? null : (
+          <Link href={NEW} className={PILL}>
+            New document
+          </Link>
+        )}
+      </ScreenHead>
 
       {total === 0 ? (
-        <section
-          aria-labelledby="library-start"
-          className={`${PANE} flex flex-col items-start gap-3.5`}
-        >
-          <h2 id="library-start" className={PANE_TITLE}>
-            Write the first one
-          </h2>
-          <p className={`${BODY} max-w-[38rem] text-pretty`}>
-            Pick the question you answer most often. A document starts as a
-            draft, and you choose who can read it before you publish.
-          </p>
-          <div className="pt-3">
-            <Link href={NEW} className={PILL_GO}>
+        <TablePanel className="mt-5">
+          <div className="flex flex-col items-start gap-4 px-[18px] py-6 max-[359px]:px-3">
+            <p className="max-w-[38rem] text-[14px] text-pretty text-secondary-foreground">
+              Write a guide here. Once you publish it, your staff can read it
+              under Documents, and the assistant answers from it when it is
+              set up. Pick the question you answer most often. A document
+              starts as a draft, and you choose who can read it before you
+              publish.
+            </p>
+            <Link href={NEW} className={PILL}>
               Write a document
             </Link>
           </div>
-        </section>
+        </TablePanel>
       ) : (
-        <div className="flex flex-col gap-[18px]">
-          <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-3">
-            {categories.length > 0 ? (
-              <nav
-                aria-label="Filter by category"
-                className="flex flex-wrap items-center gap-2"
-              >
-                <Link
-                  href={libraryHref('', q)}
-                  aria-current={category === '' ? 'page' : undefined}
-                  className={choicePill(category === '')}
-                >
-                  All
-                </Link>
-                {categories.map((c) => (
-                  <Link
-                    key={c}
-                    href={libraryHref(c, q)}
-                    aria-current={category === c ? 'page' : undefined}
-                    className={choicePill(category === c)}
-                  >
-                    {c}
-                  </Link>
-                ))}
-              </nav>
-            ) : null}
-            <form
-              role="search"
+        <>
+          <div className="mt-5 flex flex-wrap items-center gap-x-4 gap-y-3">
+            <SearchForm
               action={LIBRARY}
-              className="ml-auto flex items-center gap-2 max-sm:w-full"
-            >
-              {category ? (
-                <input type="hidden" name="category" value={category} />
-              ) : null}
-              <label htmlFor="library-q" className="sr-only">
-                Search titles
-              </label>
-              <input
-                id="library-q"
-                type="search"
-                name="q"
-                defaultValue={q}
-                placeholder="Search titles"
-                className={`${FIELD} h-11 w-[240px] max-sm:w-auto max-sm:min-w-0 max-sm:flex-1`}
-              />
-              <button type="submit" className={PILL_QUIET}>
-                Search
-              </button>
-            </form>
+              id="library-q"
+              label="Search titles"
+              placeholder="Search titles"
+              q={q}
+              keep={category ? [{ name: 'category', value: category }] : undefined}
+              className="max-sm:w-full"
+            />
+            {narrowed ? (
+              <NarrowedLine sentence={narrowed} href={LIBRARY} all="Show every document" />
+            ) : null}
           </div>
 
-          <section aria-labelledby="library-list" className={PANE}>
-            <div className="mb-5 flex flex-wrap items-center justify-between gap-x-6 gap-y-3">
-              <h2 id="library-list" className={QUIET_TITLE}>
-                {title}
-              </h2>
-              <Link href={NEW} className={PILL_GO}>
-                New document
-              </Link>
-            </div>
-            {articles.length === 0 ? (
-              <p className={BODY}>
-                No document matches.{' '}
-                {filtered ? (
-                  <>
-                    <Link href={LIBRARY} className={`text-foreground ${ROW_LINK}`}>
-                      Show every document
-                    </Link>
-                    .
-                  </>
-                ) : null}
-              </p>
-            ) : (
-              <ul>
-                {articles.map((a) => (
-                  <ArticleRow key={a.id} article={a} nowMs={nowMs} />
-                ))}
-              </ul>
-            )}
-          </section>
-        </div>
+          {folders.length === 0 ? null : (
+            <FolderList label="Folders" folders={folders} manage />
+          )}
+        </>
       )}
 
-      <Doors
-        label="More"
-        doors={[{ href: READING_LIST, label: 'See what staff see' }]}
-      />
-    </GlassPage>
+      {/* The way to the list staff read sits here, not beside the primary
+          action: two pills do not fit one line of a phone. */}
+      <p className={FOOTNOTE}>
+        {total === 0
+          ? null
+          : 'A draft is not used in answers until you publish it. Only admins can see it until then. '}
+        <Link href={READING_LIST} className={MORE}>
+          See what staff see
+        </Link>
+        .
+      </p>
+    </ScreenPage>
   )
 }
 

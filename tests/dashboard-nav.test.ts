@@ -246,15 +246,26 @@ describe('the Computers tab strip is gone', () => {
 
 describe('page names match the menu', () => {
   it('calls the monitors list Systems and the incidents list Outages', () => {
+    // The tab title is the page's; the h1 is drawn by the screen beside it,
+    // through the shared head, which renders its title as the one h1.
     const monitors = readFileSync('src/app/dashboard/monitors/page.tsx', 'utf8')
     expect(monitors).toContain("title: 'Systems — Talvext'")
-    expect(monitors).toMatch(/<h1[^>]*>Systems<\/h1>/)
+    expect(monitors).toContain('<SystemsScreen')
+    expect(readFileSync('src/app/dashboard/monitors/ui.tsx', 'utf8')).toMatch(
+      /<ScreenHead\s+title="Systems"/,
+    )
     const incidents = readFileSync(
       'src/app/dashboard/incidents/page.tsx',
       'utf8',
     )
     expect(incidents).toContain("title: 'Outages — Talvext'")
-    expect(incidents).toMatch(/<h1[^>]*>Outages<\/h1>/)
+    expect(incidents).toContain('<OutagesScreen')
+    expect(readFileSync('src/app/dashboard/incidents/ui.tsx', 'utf8')).toMatch(
+      /<ScreenHead\s+title="Outages"/,
+    )
+    expect(readFileSync('src/app/dashboard/_shell/table.tsx', 'utf8')).toMatch(
+      /<h1[^>]*>\s*\{title\}\s*<\/h1>/,
+    )
   })
 })
 

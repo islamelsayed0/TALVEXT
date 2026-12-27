@@ -415,13 +415,31 @@ describe('org deletion still works with audited entities in place', () => {
       name: 'Doomed org monitor',
       url: 'https://example.com',
     })
-    await service.from('org_api_keys').insert({
-      org_id: org!.id,
-      provider: 'google',
-      encrypted_key: FAKE_CIPHERTEXT,
-      key_last_four: 'oogl',
-      added_by: seed.adminA,
-    })
+    // The key has to go in the way a real one does, through a signed in
+    // admin of this organization. The service role cannot add one (the trail
+    // needs an actor), and an earlier version of this test ignored that
+    // refusal, so it deleted an organization that never had a key and proved
+    // nothing about the case in its own title.
+    const doomedAdmin = `user_audit_doomed_admin_${runId}`
+    const { error: memberErr } = await service
+      .from('org_members')
+      .insert({ org_id: org!.id, clerk_user_id: doomedAdmin, role: 'admin' })
+    expect(memberErr).toBeNull()
+    const { error: keyErr } = await asUser(doomedAdmin, `org_audit_doomed_${runId}`, 'v2', 'admin')
+      .from('org_api_keys')
+      .insert({
+        org_id: org!.id,
+        provider: 'google',
+        encrypted_key: FAKE_CIPHERTEXT,
+        key_last_four: 'oogl',
+        added_by: doomedAdmin,
+      })
+    expect(keyErr).toBeNull()
+    const { data: keysBefore } = await service
+      .from('org_api_keys')
+      .select('id')
+      .eq('org_id', org!.id)
+    expect(keysBefore).toHaveLength(1)
 
     // The webhook shape: one delete, cascading through every child table and
     // firing the fanout triggers mid cascade. Migration 013 makes them skip

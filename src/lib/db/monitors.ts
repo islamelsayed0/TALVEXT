@@ -95,42 +95,6 @@ function rollupCutoff(): string {
   return cutoff.toISOString().slice(0, 10)
 }
 
-/** All monitors of the active org with list view stats attached. */
-export async function listMonitorsWithStats(): Promise<MonitorListItem[]> {
-  const { client } = await createOrgScopedClient()
-
-  const [monitorsRes, rollupsRes] = await Promise.all([
-    client
-      .from('monitors')
-      .select('*, monitor_checks(response_time_ms, checked_at)')
-      .order('name', { ascending: true })
-      .order('checked_at', { referencedTable: 'monitor_checks', ascending: false })
-      .limit(1, { referencedTable: 'monitor_checks' }),
-    client
-      .from('monitor_daily_rollups')
-      .select('monitor_id, uptime_percent, check_count')
-      .gte('day', rollupCutoff()),
-  ])
-  if (monitorsRes.error) throw monitorsRes.error
-  if (rollupsRes.error) throw rollupsRes.error
-
-  const rollupsByMonitor = new Map<
-    string,
-    Array<{ uptime_percent: number; check_count: number }>
-  >()
-  for (const row of rollupsRes.data) {
-    const list = rollupsByMonitor.get(row.monitor_id) ?? []
-    list.push(row)
-    rollupsByMonitor.set(row.monitor_id, list)
-  }
-
-  return monitorsRes.data.map(({ monitor_checks, ...monitor }) => ({
-    ...monitor,
-    lastResponseMs: monitor_checks[0]?.response_time_ms ?? null,
-    uptimePercent30d: weightedUptime(rollupsByMonitor.get(monitor.id) ?? []),
-  }))
-}
-
 /**
  * How many systems are down right now, for the count beside Systems in the
  * menu. The same rule the list page applies (monitorStatus): a monitor that
@@ -189,8 +153,8 @@ export async function getUptimePercent30d(
 }
 
 export type MonitorOverviewItem = MonitorListItem & {
-  /** Recent checks, oldest to newest: outcome for the uptime strip and the
-   * response time for the latency sparkline. Real check history only; a
+  /** Recent checks, oldest to newest. The recent checks strip reads only the
+   * outcome; it no longer draws response time. Real check history only; a
    * monitor with no checks yet has an empty array, and a check with no timing
    * (a failed connect) carries a null responseMs. */
   recentChecks: Array<{
@@ -200,10 +164,10 @@ export type MonitorOverviewItem = MonitorListItem & {
   }>
 }
 
-/** Monitors of the active org with recent check history attached, for the
- * overview panel strips. One query; RLS scopes rows to the org. The overview
- * needs the strip that the list page (listMonitorsWithStats) does not, so it
- * embeds the last N checks rather than only the latest one. */
+/** Monitors of the active org with list view stats and recent check history
+ * attached, for the Systems list and the dashboard. One query; RLS scopes
+ * rows to the org. Both screens draw the recent checks strip, so the last N
+ * checks are embedded rather than only the latest one. */
 export async function listMonitorsWithRecentChecks(
   checkLimit = 40,
 ): Promise<MonitorOverviewItem[]> {

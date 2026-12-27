@@ -11,6 +11,8 @@ import { describe, expect, it } from 'vitest'
 const shell = readFileSync('src/app/dashboard/_shell/dashboard-shell.tsx', 'utf8')
 const css = readFileSync('src/app/globals.css', 'utf8')
 const home = readFileSync('src/app/dashboard/_home/ui.tsx', 'utf8')
+// The pieces every signed in screen shares, the dashboard among them.
+const kit = readFileSync('src/app/dashboard/_shell/table.tsx', 'utf8')
 
 /** The body of one CSS rule or at rule, from its opening text to its matching brace. */
 function block(source: string, opening: string): string {
@@ -41,12 +43,12 @@ describe('the glass frame', () => {
     expect(block(css, '.dash-lit {')).toContain('var(--background)')
   })
 
-  it('makes the count strip, the filter and all three tables panes of glass', () => {
+  it('makes the count strip, the filter and all four tables panes of glass', () => {
     expect(home).toMatch(/aria-label="Counts"\s+className="glass-panel/)
     expect(home).toMatch(/aria-label="Filter what needs your attention"\s+className="glass-seg/)
     // The pane is the wrapper, so its shadow is not cut and a wide table
     // scrolls inside it.
-    expect(home.match(/<div className="glass-panel mt-3 overflow-x-auto">\s*<table/g)).toHaveLength(3)
+    expect(home.match(/<div className="glass-panel mt-3 overflow-x-auto">\s*<table/g)).toHaveLength(4)
   })
 
   it('keeps a space between a filter choice and its count', () => {
@@ -56,13 +58,15 @@ describe('the glass frame', () => {
   })
 
   it('draws the one primary action as the approved pill', () => {
-    expect(home).toContain('pill-primary')
     expect(block(css, '.pill-primary {')).toContain('border-radius: 999px')
     // The shared button's own radius sits in a later layer and would win.
-    const pill = /const PILL =\s*'([^']+)'/.exec(home)?.[1] ?? ''
+    const pill = /export const PILL =\s*'([^']+)'/.exec(kit)?.[1] ?? ''
     expect(pill).toContain('pill-primary')
     expect(pill).not.toMatch(/rounded-|bg-primary/)
+    // The dashboard takes its pill from the kit, and never the old button.
+    expect(home).toMatch(/import \{[^}]*\bPILL\b[^}]*\} from '\.\.\/_shell\/table'/)
     expect(home).not.toMatch(/import \{[^}]*primaryButton/)
+    expect(kit).not.toMatch(/primaryButton'|import \{[^}]*primaryButton/)
     expect(block(css, '.pill-primary:hover {')).toContain('brightness')
   })
 
@@ -79,10 +83,12 @@ describe('the glass frame', () => {
     // The menu button, and every row of the drawer.
     expect(shell).toMatch(/aria-label="Open menu"[\s\S]{0,220}h-11 w-11/)
     expect(shell.match(/max-lg:min-h-11/g)?.length).toBe(3)
-    // On the page itself: each filter choice, and the primary action.
-    expect(home.match(/max-lg:min-h-11/g)?.length).toBe(2)
-    // The two links beside a section title grow without moving a line.
-    expect(home).toContain('max-lg:-my-3 max-lg:inline-block max-lg:py-3 max-lg:leading-5')
+    // On the page itself: each filter choice. In the kit every screen
+    // shares: the primary action, the quiet one beside it, and a filter.
+    expect(home.match(/max-lg:min-h-11/g)?.length).toBe(1)
+    expect(kit.match(/max-lg:min-h-11/g)?.length).toBe(3)
+    // A link beside a section title grows without moving a line.
+    expect(kit).toContain('max-lg:-my-3 max-lg:inline-block max-lg:py-3 max-lg:leading-5')
   })
 
   it('writes the prefixed blur before the unprefixed one, so the build keeps both', () => {
@@ -193,5 +199,19 @@ describe('text on glass', () => {
     const surface = over(page, [255, 255, 255], fill)
     expect(contrast(hex('muted-foreground'), surface)).toBeGreaterThanOrEqual(4.5)
     expect(contrast(hex('foreground'), surface)).toBeGreaterThanOrEqual(7)
+  })
+})
+
+describe('focus is never hidden by what floats over the page', () => {
+  // WCAG 2.2 has its own rule for this (focus not obscured). The assistant
+  // button is fixed over the bottom right of every screen and the top bar is
+  // stuck over the top of a narrow one, so the column that scrolls keeps room
+  // for both whenever it brings a focused control into view.
+  it('keeps scroll room at the bottom for the assistant button, at every width', () => {
+    const column = /className="(flex min-w-0 flex-1 flex-col overflow-y-auto[^"]*)"/.exec(shell)
+    expect(column).not.toBeNull()
+    const classes = column![1].split(/\s+/)
+    expect(classes).toContain('scroll-pb-[88px]')
+    expect(classes).toContain('max-lg:scroll-pt-[72px]')
   })
 })

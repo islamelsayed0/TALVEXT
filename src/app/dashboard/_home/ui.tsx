@@ -2,13 +2,28 @@ import Link from 'next/link'
 
 import { StatusText } from '@/components/status-mark'
 
+import { UptimeStrip } from '../_overview/ui'
+import {
+  H2,
+  MORE,
+  PILL,
+  ROW_NAME,
+  TD,
+  TD_EMPTY,
+  TD_NUM,
+  TH,
+  TH_NUM,
+} from '../_shell/table'
+
 import {
   moreLowSentence,
+  moreSystemsSentence,
   type AttentionRow,
   type AttentionTab,
   type CloudOverview,
   type LowStock,
   type StripCell,
+  type SystemsOverview,
 } from './lib'
 
 /**
@@ -21,29 +36,6 @@ import {
  * rendered. Every status pairs a shape, a word and a color through
  * StatusText, so no state is carried by color alone.
  */
-
-// Table cells. The alignment and the vertical padding are kept out of the
-// shared part, so a variant never sets one property twice.
-const HEAD =
-  'border-b border-white/8 px-3 py-[9px] first:pl-[18px] last:pr-[18px] max-[359px]:px-2 max-[359px]:first:pl-3 max-[359px]:last:pr-3 text-[12.5px] font-medium whitespace-nowrap text-muted-foreground'
-const TH = `${HEAD} text-left`
-const TH_NUM = `${HEAD} text-right`
-const CELL = 'border-b border-white/8 px-3 align-middle first:pl-[18px] last:pr-[18px] max-[359px]:px-2 max-[359px]:first:pl-3 max-[359px]:last:pr-3'
-const TD = `${CELL} py-2.5`
-const TD_NUM = `${TD} text-right whitespace-nowrap tabular-nums`
-/** The one cell of a table with nothing to list. */
-const TD_EMPTY = `${CELL} text-secondary-foreground`
-const H2 = 'text-[15px] font-semibold text-foreground'
-/** The link to the full page, beside a section's title. Underlined, so it is
- * not a link by color alone. */
-// The one primary action. Not the shared primaryButton: that carries a 12px
-// radius in the utilities layer, which beat the pill and drew a rectangle.
-const PILL =
-  'pill-primary inline-flex items-center justify-center px-[18px] py-2.5 text-sm font-semibold text-primary-foreground max-lg:min-h-11'
-
-const MORE =
-  // The padding and its negative margin give a thumb 44px without moving a line.
-  'text-[13px] text-secondary-foreground underline underline-offset-[3px] hover:text-foreground max-lg:-my-3 max-lg:inline-block max-lg:py-3 max-lg:leading-5'
 
 /**
  * The count strip. One bordered row; the cells are told apart by hairlines.
@@ -110,7 +102,7 @@ function Tabs({ tabs }: { tabs: AttentionTab[] }) {
           key={tab.key}
           href={tab.href}
           aria-current={tab.current ? 'true' : undefined}
-          className={`inline-flex items-center gap-1 px-[13px] py-[5px] text-[13.5px] font-medium whitespace-nowrap transition-colors duration-150 max-lg:min-h-11 max-lg:px-4 max-[359px]:px-3 ${
+          className={`inline-flex items-center gap-1 px-[13px] py-[5px] text-[13.5px] font-medium whitespace-nowrap transition-colors duration-150 max-lg:min-h-11 pointer-coarse:min-h-11 max-lg:px-4 max-[359px]:px-3 ${
             tab.current
               ? 'text-foreground'
               : 'text-muted-foreground hover:text-foreground'
@@ -177,10 +169,7 @@ function AttentionTable({
                   />
                 </td>
                 <td className={TD}>
-                  <Link
-                    href={row.href}
-                    className="font-semibold text-foreground underline decoration-transparent underline-offset-[3px] transition-colors duration-150 hover:decoration-current"
-                  >
+                  <Link href={row.href} className={ROW_NAME}>
                     {row.title}
                   </Link>
                   {row.note ? (
@@ -233,6 +222,84 @@ function SectionHead({
         {more}
       </Link>
     </div>
+  )
+}
+
+/**
+ * The systems, the ones that are down first, each with its recent checks:
+ * one mark per check. The strip is a drawing, so it carries its own words
+ * for a reader who cannot see it.
+ */
+function SystemsTable({ systems }: { systems: SystemsOverview }) {
+  const more = moreSystemsSentence(systems.more)
+  return (
+    <section aria-labelledby="systems-title">
+      <SectionHead
+        id="systems-title"
+        title="Systems"
+        href="/dashboard/monitors"
+        more="All systems"
+      />
+      <div className="glass-panel mt-3 overflow-x-auto">
+      <table
+        aria-labelledby="systems-title"
+        className="w-full border-collapse text-[14px]"
+      >
+        <thead>
+          <tr>
+            <th scope="col" className={TH}>
+              Status
+            </th>
+            <th scope="col" className={`${TH} w-[44%]`}>
+              Name
+            </th>
+            <th scope="col" className={`${TH} max-sm:hidden`}>
+              Recent checks
+            </th>
+            <th scope="col" className={`${TH_NUM} max-lg:hidden`}>
+              Up, last 30 days
+            </th>
+          </tr>
+        </thead>
+        <tbody className="[&>tr:last-child>*]:border-b-0">
+          {systems.rows.map((row) => (
+            <tr
+              key={row.id}
+              className="transition-colors duration-150 hover:bg-(--tile-bg)"
+            >
+              <td className={`${TD} whitespace-nowrap`}>
+                <StatusText
+                  tone={row.status}
+                  label={row.word}
+                  size={10}
+                  className="text-[13px] font-semibold"
+                />
+              </td>
+              <td className={TD}>
+                <Link href={row.href} className={ROW_NAME}>
+                  {row.name}
+                </Link>
+                {/* On a phone the strip sits under the name, where it has
+                    room for itself. Only one of the two is ever displayed. */}
+                <div className="mt-2 sm:hidden">
+                  <UptimeStrip marks={row.marks} label={row.checks} />
+                </div>
+              </td>
+              <td className={`${TD} max-sm:hidden`}>
+                <UptimeStrip marks={row.marks} label={row.checks} />
+              </td>
+              <td className={`${TD_NUM} text-secondary-foreground max-lg:hidden`}>
+                {row.uptime}
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      </div>
+      {more ? (
+        <p className="mt-2.5 px-3 text-[13px] text-muted-foreground">{more}</p>
+      ) : null}
+    </section>
   )
 }
 
@@ -361,7 +428,9 @@ function CloudTable({ cloud }: { cloud: CloudOverview }) {
 /**
  * The whole screen, from values the page has already worked out. The cloud
  * cell and the cloud table exist only when `cloud` does: an organization with
- * no cloud account connected sees four cells and one table at the foot.
+ * no cloud account connected sees four cells and one table at the foot. The
+ * systems table exists only when `systems` does: an organization watching
+ * none is offered the way to add one, not an empty table.
  */
 export function DashboardHome({
   greeting,
@@ -372,6 +441,7 @@ export function DashboardHome({
   rows,
   emptyText,
   addSystem,
+  systems,
   stock,
   cloud,
 }: {
@@ -388,6 +458,8 @@ export function DashboardHome({
   emptyText: string
   /** Offer the way to add a system, for an organization that watches none. */
   addSystem: boolean
+  /** The first few systems with their recent checks, or null with none. */
+  systems: SystemsOverview | null
   stock: LowStock
   cloud: CloudOverview | null
 }) {
@@ -398,7 +470,11 @@ export function DashboardHome({
     >
       <div className="flex flex-wrap items-start justify-between gap-x-5 gap-y-3">
         <div className="min-w-0">
-          <h1 className="text-[26px] leading-[1.15] font-bold tracking-[-0.022em] text-foreground">{greeting}</h1>
+          {/* A first name is as long as its owner made it. One with no space
+              in it wraps instead of pushing the page sideways. */}
+          <h1 className="text-[26px] leading-[1.15] font-bold tracking-[-0.022em] [overflow-wrap:anywhere] text-foreground">
+            {greeting}
+          </h1>
           <p className="mt-1 text-[14px] text-pretty text-muted-foreground">
             {sentence}
             {checked ? ` ${checked}` : null}
@@ -427,6 +503,8 @@ export function DashboardHome({
           </p>
         ) : null}
       </section>
+
+      {systems ? <SystemsTable systems={systems} /> : null}
 
       <div className="grid gap-x-7 min-[700px]:grid-cols-2">
         <LowStockTable stock={stock} />
