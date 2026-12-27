@@ -8,90 +8,184 @@ import { chromium } from 'playwright'
  *
  *   BASE_URL=http://localhost:3000 node tests/e2e/landing.spec.mjs
  *
- * Asserts the page renders, the product shots resolve, the sign up CTA reaches
- * the Clerk widget, the rendered text keeps the no hyphen rule, and a phone
- * viewport does not scroll sideways.
+ * What only a running browser can judge: the page renders with every picture
+ * loaded at the right size for the screen, nothing scrolls sideways or jumps
+ * while loading, the header takes a solid ground once the page moves, a phone
+ * has a menu that opens, closes and reaches every section, the moving
+ * background plays without sound, stops on request and stays still for
+ * someone who asked for reduced motion, and the sign up button reaches the
+ * sign up widget.
  *
- * Also the three glitches fixed on 2026-12-24: the header takes a solid
- * ground once the page moves, the footer has no video behind it, and a phone
- * has a menu that opens, closes, and reaches every section.
+ * Three switches, for running it somewhere other than the app itself:
+ *   LANDING_PATH   the page's path, when it is not "/"
+ *   SKIP_SIGN_UP   set to skip the step that needs the sign in service
+ *   PW_CHANNEL     a browser channel, e.g. "chrome", when the bundled
+ *                  browser is not installed
  */
 
 const BASE_URL = process.env.BASE_URL ?? 'http://localhost:3000'
+const PATH = process.env.LANDING_PATH ?? '/'
+const URL = `${BASE_URL}${PATH}`
 
-const browser = await chromium.launch({ headless: true })
-try {
-  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } })
+const SECTIONS = ['systems', 'outages', 'support', 'tickets', 'documents', 'costs', 'live', 'price', 'built', 'start']
+const PICTURES = ['dashboard', 'systems', 'outages', 'support', 'tickets', 'documents', 'costs']
 
-  // 1. The page renders with the hero and all four product shots.
-  const res = await page.goto(`${BASE_URL}/`, { waitUntil: 'networkidle' })
+const browser = await chromium.launch({ headless: true, channel: process.env.PW_CHANNEL })
+
+/** Open the page, then walk down it so the pictures further down load. */
+async function open(options) {
+  const context = await browser.newContext(options)
+  const page = await context.newPage()
+  await page.addInitScript(() => {
+    window.__shift = 0
+    new PerformanceObserver((list) => {
+      for (const entry of list.getEntries()) if (!entry.hadRecentInput) window.__shift += entry.value
+    }).observe({ type: 'layout-shift', buffered: true })
+  })
+  const res = await page.goto(URL, { waitUntil: 'load' })
   assert.equal(res?.status(), 200, 'landing should return 200')
-  assert.match(await page.content(), /One .*calm.* place/s, 'hero renders')
-  for (const shot of [
-    'dashboard-shot.png',
-    'chat-shot.png',
-    'status-shot.png',
-    'inventory-shot.png',
-  ]) {
-    const img = page.locator(`img[src*="${shot}"]`).first()
-    assert.ok(await img.count(), `${shot} is on the page`)
-    const ok = await img.evaluate(
-      (el) => el.complete && el.naturalWidth > 0,
+  // The header's script has run once the Menu button answers to a click, and
+  // the simplest sign of that is the scroll listener having set its state.
+  await page.waitForTimeout(800)
+  const height = await page.evaluate(() => document.documentElement.scrollHeight)
+  for (let y = 0; y < height; y += 600) {
+    await page.evaluate((to) => window.scrollTo(0, to), y)
+    await page.waitForTimeout(100)
+  }
+  await page.evaluate(() => window.scrollTo(0, 0))
+  await page.waitForTimeout(400)
+  return page
+}
+
+const overflow = (p) =>
+  p.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)
+const headerBg = (p) =>
+  p.evaluate(() => getComputedStyle(document.querySelector('header')).backgroundColor)
+const video = (p) =>
+  p.evaluate(() => {
+    const v = document.querySelector('video')
+    return { paused: v.paused, time: v.currentTime, muted: v.muted, volume: v.volume, controls: v.controls }
+  })
+
+try {
+  // 1. The page renders: the headline, one h1, every section in order, and
+  //    every picture loaded.
+  const wide = await open({ viewport: { width: 1440, height: 900 } })
+  assert.equal(await wide.locator('h1').count(), 1, 'one h1')
+  assert.match(await wide.locator('h1').innerText(), /Your office IT,\s+in plain sentences\./, 'hero renders')
+  assert.equal(await wide.title(), 'Talvext: your office IT, in plain sentences')
+  assert.deepEqual(
+    await wide.evaluate(() => [...document.querySelectorAll('main section[id]')].map((s) => s.id)),
+    ['top', ...SECTIONS],
+    'the sections, in order',
+  )
+  for (const shot of PICTURES) {
+    const img = wide.locator(`img[src*="screen-${shot}-"]`).first()
+    assert.ok(await img.count(), `the ${shot} picture is on the page`)
+    assert.ok(await img.evaluate((el) => el.complete && el.naturalWidth > 0), `the ${shot} picture loaded`)
+    assert.match(await img.evaluate((el) => el.currentSrc), new RegExp(`screen-${shot}-desktop-`), `${shot}: a wide screen gets the wide cut`)
+  }
+  assert.equal(await wide.locator('img').count(), PICTURES.length, 'no other images')
+
+  // 2. Rendered prose keeps the no hyphen rule, and gives no email address.
+  const text = await wide.evaluate(() => document.body.innerText)
+  assert.deepEqual(text.split(/\s+/).filter((w) => w.includes('-')), [], 'no hyphens in rendered landing text')
+  assert.doesNotMatch(text, /[\w.+-]+@[\w-]+\.[a-z]{2,}/i, 'no email address on the page')
+
+  // 3. Nothing scrolls sideways and nothing jumps while loading, from the
+  //    narrowest phone through a folding phone open to a wide screen.
+  for (const width of [320, 344, 390, 673, 717, 768, 1180, 1440]) {
+    const p = await open({ viewport: { width, height: 900 } })
+    assert.ok((await overflow(p)) <= 0, `no horizontal scroll at ${width}px`)
+    const shift = await p.evaluate(() => window.__shift)
+    assert.ok(shift < 0.02, `nothing jumps while loading at ${width}px (shift ${shift})`)
+    const lines = await p.evaluate(() =>
+      [...document.querySelectorAll('h1 span')].map((s) => Math.round(s.getBoundingClientRect().height / parseFloat(getComputedStyle(s).lineHeight))),
     )
-    assert.ok(ok, `${shot} actually loaded`)
+    assert.deepEqual(lines, [1, 1], `the headline is two lines at ${width}px`)
+    const cut = width < 640 ? 'phone' : width < 1000 ? 'tablet' : 'desktop'
+    assert.match(
+      await p.locator('img').first().evaluate((el) => el.currentSrc),
+      new RegExp(`screen-dashboard-${cut}-`),
+      `${width}px gets the ${cut} cut of the first picture`,
+    )
+    await p.context().close()
   }
 
-  // 2. Rendered prose keeps the no hyphen rule (en dashes are fine).
-  const text = await page.evaluate(() => document.body.innerText)
-  const hyphenated = text.split(/\s+/).filter((w) => w.includes('-'))
-  assert.deepEqual(hyphenated, [], 'no hyphens in rendered landing text')
-
-  // 3. The signed out sign up CTA really reaches Clerk.
-  await page.getByRole('link', { name: 'Start free' }).first().click()
-  await page.waitForURL(/\/sign-up/, { timeout: 15000 })
-  await page.waitForSelector('.cl-rootBox', { timeout: 20000 })
-  console.log('sign up CTA reaches the Clerk widget')
-
-  // 4. A phone viewport never scrolls sideways.
-  const phone = await browser.newPage({ viewport: { width: 390, height: 844 } })
-  await phone.goto(`${BASE_URL}/`, { waitUntil: 'networkidle' })
-  const overflow = await phone.evaluate(
-    () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
-  )
-  assert.ok(overflow <= 0, `no horizontal scroll at 390px (overflow ${overflow}px)`)
-
-  // 5. The header is clear over the hero and solid once the page has moved.
-  const headerBg = (p) =>
-    p.evaluate(() => getComputedStyle(document.querySelector('header')).backgroundColor)
-  const wide = await browser.newPage({ viewport: { width: 1440, height: 900 } })
-  await wide.goto(`${BASE_URL}/`, { waitUntil: 'networkidle' })
+  // 4. The header is clear over the hero and solid once the page has moved.
   assert.equal(await headerBg(wide), 'rgba(0, 0, 0, 0)', 'header is clear at the top')
   await wide.evaluate(() => window.scrollTo(0, 1500))
   await wide.waitForTimeout(400)
   assert.match(await headerBg(wide), /^rgb\(/, 'header is opaque after scrolling')
 
-  // 6. The footer sits on the solid page ground with no gap above it for the
-  //    fixed video to show through.
+  // 5. The footer sits on solid ground directly under the page, and carries
+  //    the legal links.
   const foot = await wide.evaluate(() => {
-    const wrapper = document.querySelector('footer').parentElement
+    const footer = document.querySelector('footer')
     const main = document.querySelector('main')
     return {
-      bg: getComputedStyle(wrapper).backgroundColor,
-      gap: wrapper.getBoundingClientRect().top - main.getBoundingClientRect().bottom,
+      bg: getComputedStyle(footer).backgroundColor,
+      gap: footer.getBoundingClientRect().top - main.getBoundingClientRect().bottom,
+      links: [...footer.querySelectorAll('a')].map((a) => a.getAttribute('href')),
     }
   })
   assert.match(foot.bg, /^rgb\(/, 'footer ground is opaque')
   assert.ok(Math.abs(foot.gap) < 1, `no gap between the page and the footer (${foot.gap}px)`)
+  for (const href of ['/terms', '/privacy', '/accessibility']) assert.ok(foot.links.includes(href), `${href} is in the footer`)
 
-  // 7. A phone has a menu: it opens, holds all six sections, closes on
-  //    Escape with focus back on the button, and closes when a link is chosen.
+  // 6. The moving background: silent, playing behind the hero, stopped by
+  //    its button, stopped while the hero is off screen.
+  await wide.evaluate(() => window.scrollTo(0, 0))
+  await wide.getByRole('button', { name: 'Pause background' }).waitFor({ timeout: 15000 })
+  const playing = await video(wide)
+  assert.equal(playing.paused, false, 'the background plays')
+  assert.equal(playing.muted, true, 'muted')
+  assert.equal(playing.volume, 0, 'volume pinned to zero')
+  assert.equal(playing.controls, false, 'no controls')
+  assert.equal(await wide.locator('audio').count(), 0, 'no audio element')
+  await wide.getByRole('button', { name: 'Pause background' }).click()
+  // The label follows the video's own pause event, so wait for it.
+  await wide.getByRole('button', { name: 'Play background' }).waitFor({ timeout: 5000 })
+  assert.equal((await video(wide)).paused, true, 'the button stops it')
+  await wide.getByRole('button', { name: 'Play background' }).click()
+  await wide.getByRole('button', { name: 'Pause background' }).waitFor()
+  await wide.evaluate(() => window.scrollTo(0, 3000))
+  await wide.waitForTimeout(500)
+  assert.equal((await video(wide)).paused, true, 'it stops while the hero is off screen')
+
+  // 7. Someone who asked for reduced motion gets a still hero, and the video
+  //    is not fetched until they ask for it.
+  const stillContext = await browser.newContext({ viewport: { width: 1440, height: 900 }, reducedMotion: 'reduce' })
+  const still = await stillContext.newPage()
+  const fetched = []
+  still.on('request', (r) => fetched.push(r.url()))
+  await still.goto(URL, { waitUntil: 'load' })
+  await still.getByRole('button', { name: 'Play background' }).waitFor()
+  await still.waitForTimeout(1200)
+  assert.equal((await video(still)).paused, true, 'still for reduced motion')
+  assert.ok(fetched.some((u) => u.endsWith('/landing/hero-poster.jpg')), 'the poster is shown')
+  assert.ok(!fetched.some((u) => u.endsWith('/landing/hero.mp4')), 'the video is not fetched')
+  await still.getByRole('button', { name: 'Play background' }).click()
+  await still.getByRole('button', { name: 'Pause background' }).waitFor({ timeout: 15000 })
+  await stillContext.close()
+
+  // 8. A phone has a menu: it opens, holds every section link and the
+  //    account link, closes on Escape with focus back on the button, and
+  //    closes when a link is chosen.
+  const phone = await open({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true })
   const menuButton = phone.getByRole('button', { name: 'Menu' })
   const menu = phone.locator('#landing-menu')
   assert.ok(await menuButton.isVisible(), 'the Menu button shows on a phone')
   assert.equal(await menu.isVisible(), false, 'the menu starts closed')
   await menuButton.click()
   assert.equal(await menuButton.getAttribute('aria-expanded'), 'true')
-  assert.equal(await menu.locator('a').count(), 6, 'all six sections are in the menu')
+  assert.deepEqual(
+    await menu.locator('a').allInnerTexts(),
+    ['Product', 'Price', 'How it is built', 'Source', 'Sign in'],
+    'the four section links and the account link are in the menu',
+  )
+  await phone.waitForTimeout(400) // the ground fades in over 200ms
+  assert.match(await headerBg(phone), /^rgb\(/, 'the header is solid while the menu is open')
   await phone.keyboard.press('Escape')
   assert.equal(await menu.isVisible(), false, 'Escape closes the menu')
   assert.equal(
@@ -100,14 +194,46 @@ try {
     'focus returns to the Menu button',
   )
   await menuButton.click()
-  await menu.getByRole('link', { name: 'Features' }).click()
+  await menu.getByRole('link', { name: 'Price' }).click()
   assert.equal(await menu.isVisible(), false, 'choosing a section closes the menu')
-  assert.match(phone.url(), /#features$/, 'and goes to that section')
+  assert.match(phone.url(), /#price$/, 'and goes to that section')
+  await phone.waitForTimeout(400)
+  const landed = await phone.evaluate(() => ({
+    heading: document.getElementById('h-price').getBoundingClientRect().top,
+    header: document.querySelector('header').getBoundingClientRect().bottom,
+  }))
+  assert.ok(landed.heading >= landed.header, 'the heading it jumps to is clear of the pinned header')
   assert.equal(
     await wide.getByRole('button', { name: 'Menu' }).isVisible(),
     false,
     'the Menu button does not show on a wide screen',
   )
+
+  // 9. Every control on a touch screen has room for a finger.
+  const small = await phone.evaluate(() =>
+    [...document.querySelectorAll('a, button')]
+      .map((e) => [e.textContent.trim(), e.getBoundingClientRect()])
+      .filter(([, r]) => r.width > 0 && (r.width < 43.5 || r.height < 43.5))
+      .map(([t, r]) => `${t} ${Math.round(r.width)}x${Math.round(r.height)}`),
+  )
+  assert.deepEqual(small, [], 'no target under 44px on a phone')
+
+  // 10. The nonprofit request goes to the repository's issues, and nothing
+  //     links to the pricing page.
+  assert.equal(
+    await wide.getByRole('link', { name: 'Open an issue on GitHub' }).getAttribute('href'),
+    'https://github.com/islamelsayed0/TALVEXT/issues/new',
+  )
+  assert.equal(await wide.locator('a[href*="pricing"]').count(), 0, 'no link to the pricing page')
+
+  // 11. The signed out sign up button really reaches the sign up widget.
+  if (!process.env.SKIP_SIGN_UP) {
+    await wide.evaluate(() => window.scrollTo(0, 0))
+    await wide.getByRole('link', { name: 'Start free' }).first().click()
+    await wide.waitForURL(/\/sign-up/, { timeout: 15000 })
+    await wide.waitForSelector('.cl-rootBox', { timeout: 20000 })
+    console.log('sign up CTA reaches the Clerk widget')
+  }
 
   console.log('landing.spec.mjs: all checks passed')
 } finally {

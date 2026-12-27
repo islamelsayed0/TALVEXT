@@ -768,28 +768,81 @@
     }
   }
 
-  /* Fixed vignette painted over the background video so text stays legible. */
-  .landing-hero-overlay {
-    position: fixed;
-    inset: 0;
-    z-index: 1;
+  /* The moving background of the landing page's hero
+   * (src/app/_landing/hero-background.tsx), kept at the owner's request.
+   *
+   * It belongs to the hero and nothing else. The backdrop starts under the
+   * header, which is clear at the top of the page, runs down behind the
+   * headline and the buttons, and is gone partway down the first picture:
+   * the mask fades it into the page's own ground over a long stretch, so
+   * there is no line where it stops and the picture's own faded foot has
+   * only the plain page behind it. The rest of the page is still. */
+  .landing-backdrop {
+    position: absolute;
+    /* The header is 64px and its hairline. */
+    top: -65px;
+    right: 0;
+    bottom: 24%;
+    left: 0;
+    z-index: 0;
+    overflow: hidden;
     pointer-events: none;
-    background: radial-gradient(
-      120% 80% at 50% 0%,
-      rgba(23, 20, 15, 0.4),
-      rgba(11, 10, 8, 0.74) 70%
-    );
+    -webkit-mask-image: linear-gradient(to bottom, #000 0, #000 46%, transparent 100%);
+    mask-image: linear-gradient(to bottom, #000 0, #000 46%, transparent 100%);
   }
-  /* The background video: pinned behind everything. Visible by default and
-   * showing its poster until it decodes, so the hero is never black even if the
-   * browser blocks autoplay or cannot play the video. Never gated on JS. */
+  /* The video fills the backdrop. It shows its poster until it plays, so the
+   * hero is never black if the browser will not play it, and never waits on
+   * a script to be seen. */
   .landing-hero-video {
-    position: fixed;
+    position: absolute;
     inset: 0;
     width: 100%;
     height: 100%;
     object-fit: cover;
-    z-index: 0;
+  }
+  /* The scrim over it, which is what keeps the words readable on the
+   * brightest frame. Darkest on the left, where the words are, and lighter
+   * to the right, where there are none on a wide screen. The grain breaks up
+   * the long soft gradients so they do not show as stripes. */
+  .landing-hero-overlay {
+    position: absolute;
+    inset: 0;
+    background-image:
+      var(--grain),
+      linear-gradient(
+        90deg,
+        rgba(11, 10, 8, 0.8) 0%,
+        rgba(11, 10, 8, 0.74) 46%,
+        rgba(11, 10, 8, 0.52) 100%
+      );
+  }
+  /* On a narrow screen the words run the full width, so the scrim is even. */
+  @media (max-width: 899px) {
+    .landing-hero-overlay {
+      background-image: var(--grain), linear-gradient(rgba(11, 10, 8, 0.78), rgba(11, 10, 8, 0.78));
+    }
+  }
+
+  /* A product picture on the landing page, framed like a pane of the app. */
+  .landing-shot {
+    overflow: hidden;
+    border: 1px solid rgba(255, 255, 255, 0.11);
+    border-radius: 18px;
+    background: var(--background);
+    box-shadow:
+      inset 0 1px 0 rgba(255, 255, 255, 0.12),
+      0 44px 90px -48px rgba(0, 0, 0, 0.9);
+  }
+  .landing-shot[data-hero] {
+    border-radius: 20px;
+  }
+  /* A screen that goes on below its picture fades out instead of ending. */
+  .landing-shot[data-more] {
+    border-bottom: 0;
+    border-bottom-right-radius: 0;
+    border-bottom-left-radius: 0;
+    -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 96px), transparent);
+    mask-image: linear-gradient(to bottom, #000 calc(100% - 96px), transparent);
   }
 
   /* Everything below the hero sits on the solid page background so body copy
