@@ -15,6 +15,7 @@ Related: [DECISIONS.md](DECISIONS.md) is the decision log and wins where it disa
 | 7 | [The domain and the Clerk production instance](#7-the-domain-and-the-clerk-production-instance) |
 | 8 | [The platform AI key](#8-the-platform-ai-key) |
 | 9 | [Billing and the live switch](#9-billing-and-the-live-switch) |
+| 10 | [Telling customers about a change](#10-telling-customers-about-a-change) |
 
 A note on host names. The scheduler, the outside watcher and the Clerk webhook all target `talvex-chi.vercel.app`, not the domain. That is on purpose and section 7 explains why.
 
@@ -31,14 +32,16 @@ A note on host names. The scheduler, the outside watcher and the Clerk webhook a
 | Layer | Catches | Does not catch |
 |---|---|---|
 | The stale warning on the dashboard | A stale sweep, whenever an admin looks | Anything while nobody is looking |
-| `.github/workflows/heartbeat.yml`, every 30 minutes | A stale sweep, a dead deployment, a dead database | Nothing, within about 45 minutes |
+| `.github/workflows/heartbeat.yml`, scheduled every 30 minutes | A stale sweep, a dead deployment, a dead database, on its next run | Anything between runs. GitHub runs schedules on a best effort basis, and in practice the runs have been several hours apart |
 | Talvext monitoring itself (section 2) | A dead deployment or database, while the sweep is alive | **A dead sweep.** Its own checks are run by that same sweep |
 
 Read the last row twice. The GitHub workflow is the real watcher.
 
+All three read freshness, not success. A sweep that ran with failed steps still stamps the heartbeat. The failed steps go to the operator channel (section 3).
+
 **When the workflow goes red, in order:**
 
-1. Open `https://talvex-chi.vercel.app/api/ops/heartbeat`. A 503 with a large `ageSeconds` means the sweep is the problem, not the workflow.
+1. Open `https://talvex-chi.vercel.app/api/ops/heartbeat`. A 503 with a large `ageSeconds` means the sweep is the problem, not the workflow. A 503 also comes back when the heartbeat row cannot be read, so if the age looks wrong go to step 2.
 2. Open `https://talvex-chi.vercel.app/api/health`. A 503 there means the deployment or the database is the problem, not the scheduler.
 3. Open the job in `cron-job.org`. Confirm it is **enabled** (it turns itself off after repeated failures), the method is **POST**, and the address is exact.
 4. Compare the bearer value in the scheduler with `CRON_SECRET` in the Vercel project. This is the pair that has drifted before.
@@ -56,7 +59,7 @@ gh workflow list --all          # check the state
 gh workflow enable heartbeat    # turn it back on
 ```
 
-On 27 December 2026 the workflow was active and its last run passed. After any break of more than a few weeks, run the first command before trusting the watcher.
+On 27 December 2026 the workflow was active and its last run passed ([run](https://github.com/islamelsayed0/TALVEXT/actions/runs/52163247302)). After any break of more than a few weeks, run the first command before trusting the watcher.
 
 ### Cloud cost collection, the second scheduled job
 
@@ -64,7 +67,7 @@ On 27 December 2026 the workflow was active and its last run passed. After any b
 
 **Why it is not part of the sweep.** It used to be. A cloud that answered slowly could hold the sweep past its 60 seconds, so the heartbeat was never written and monitoring read as dead. The sweep now makes no call to a cloud. See the entry of 26 December 2026 in the decision log.
 
-**What one run does.** For each connection that has not been tried yet today (UTC) and whose plan includes cloud costs: one pull, the savings tips for Azure, then the cost alerts. Every attempt is stamped on the connection, so a second run the same day asks no cloud a second time. That is what makes a manual run safe. AWS bills the customer about a cent a request, so this matters.
+**What one run does.** For each connection that has not been tried yet today (UTC) and whose plan includes cloud costs: one pull, the savings tips for Azure, then the cost alerts. Every attempt is stamped on the connection, so a second run later the same day skips it. That is what makes a manual run reasonable, not free of risk: two runs that overlap can both pull the same connection, because a run reads its list before it stamps. One pull can be several requests, up to five pages on AWS and a second Azure API after a 429. AWS bills the customer about a cent a request, so do not start a run while another is going.
 
 **To run it by hand:**
 
@@ -94,13 +97,13 @@ from platform_heartbeat order by id;
 
 Read the middle row twice. If Vercel stops calling the job, nobody is told. Checking the `costs` row is a manual step until something outside the deployment watches it.
 
-**First numbers.** A connection is read once right after it is saved (`src/app/api/cron/collect-costs/first-pull.ts`). That pull does not move the `costs` row and sends no alerts. If it was refused, the page says so, and connecting the same subscription or account again tries once more. A refused first pull is logged as `costs.first_pull_failed`.
+**First numbers.** A connection is read once right after it is saved (`src/app/api/cron/collect-costs/first-pull.ts`). That pull does not move the `costs` row and sends no alerts. If it was refused, the page says so, and connecting the same subscription or account again tries once more. A refusal by the cloud is logged as `azure.pull.failed` or `aws.pull.failed`. `costs.first_pull_failed` means the step around the pull broke. This pull writes cost rows too, so the daily job is not their only writer.
 
-**An optional second schedule.** To shorten the wait after a refused first pull, add a job in `cron-job.org` that sends a POST to `/api/cron/collect-costs` every hour with the same bearer value as the sweep's job. It costs no customer anything, because a connection already tried today is skipped. It does make this job depend on the same outside scheduler and the same copied secret as the sweep, which is why it is not the default.
+**An optional second schedule.** To shorten the wait after a refused first pull, add a job in `cron-job.org` that sends a POST to `/api/cron/collect-costs` every hour with the same bearer value as the sweep's job. A connection already tried today is skipped, so it should cost no customer anything extra. It does make this job depend on the same outside scheduler and the same copied secret as the sweep, which is why it is not the default.
 
 **The database side.** Migration 032 adds the `costs` row. If a run ever reports `cron.costs.heartbeat_stamp_failed`, check that the row exists.
 
-**Not yet proven.** No pull has run against a real Azure subscription or AWS account, and the job has not been watched running on Vercel.
+**Not yet proven.** The Azure cost API was called against a real subscription once, with a client secret, on 8 September 2026. The federated connection and everything on AWS have not met a real cloud, and the job has not been watched running on Vercel.
 
 ---
 
@@ -114,7 +117,7 @@ The platform monitors itself and publishes its own status page. It is a demo tha
 
 1. Create an organization named `Talvext` in Clerk, signed in as the operator.
 2. Confirm the sync landed. In Clerk, Webhooks, Message Attempts should show a 200 for `organization.created`. If `org_members` stays empty, the membership event is not subscribed. [DEPLOY_LOG.md](DEPLOY_LOG.md) records this exact fault as Fault 2.
-3. In Talvext, switch to that organization and add three systems with a five minute interval:
+3. In Talvext, switch to that organization and add three systems with a five minute interval. The free plan allows two, so this organization needs a plan that allows three:
 
    | Address | What it proves |
    |---|---|
@@ -147,6 +150,8 @@ When it is unset, platform errors are logged once and not posted. That is the in
 
 **What it can and cannot tell you.** It runs inside the same deployment that produced the error, so it reports a failing step inside a running job. It reports nothing if the deployment is down. That case belongs to the workflow in section 1.
 
+**One report asks for action.** `clerk.org_deleted.cancel_failed` means an organization was deleted and its paid plan could not be canceled at Stripe. The report carries the subscription id, because the row that held it is gone. Open that subscription in the Stripe dashboard and cancel it by hand, or the customer keeps being charged.
+
 ---
 
 ## 4. Backups and restore
@@ -173,7 +178,7 @@ Nothing takes a dump on a schedule. Take one by hand:
 
 ### The restore drill
 
-The proof is not that the commands exit with zero. It is that the **isolation suite passes against the restored data**, which exercises every policy, grant, trigger and check constraint the schema should carry.
+The proof is not that the commands exit with zero. It is that the **isolation suite passes against the restored data**. The suite exercises the policies, grants and triggers it has tests for. It is not a list of every constraint in the schema.
 
 ```bash
 npm run db:start
@@ -186,7 +191,7 @@ npx vitest run tests/isolation      # this passing is the proof
 npm run db:reset                    # put the local stack back to migration state
 ```
 
-**Expect seven errors on the data step**, all of the form `relation "storage.<table>" does not exist`. The local stack does not run the Storage service and Talvext stores no files, so those tables are empty and their absence is harmless. Any error that names a `public.` table is real and must be looked into.
+**Expect errors on the data step.** There were seven when the drill was run on 30 July 2026, before the later migrations, all of the form `relation "storage.<table>" does not exist`. The local stack does not run the Storage service and Talvext stores no files, so those tables are empty and their absence is harmless. Any error that names a `public.` table is real and must be looked into.
 
 ### What this does not cover
 
@@ -214,7 +219,7 @@ The hook is a convenience that catches a mistake before it enters history. **The
 
 ## 6. Environment variables
 
-Every variable is documented in `.env.example`, which `tests/env-hygiene.test.ts` keeps honest. Two traps have each cost real debugging time:
+Every variable the app reads is documented in `.env.example`. Its last section lists the main ones the scripts, CI and browser tests use. `tests/env-hygiene.test.ts` checks a fixed list of 13 names and that no value looks like a real credential. Two traps have each cost real debugging time:
 
 - **`NEXT_PUBLIC_*` values are inlined at build time.** Changing one in the Vercel dashboard does nothing until a new build runs.
 - **A plain redeploy can reuse the original deployment's environment snapshot.** After setting or changing any variable, push a commit.
@@ -227,7 +232,7 @@ Preview deployments were never fully configured, so a preview build cannot be re
 
 **Status: partly done.** Steps 1 and 2 were finished on 4 August 2026. `talvext.com` is attached to the Vercel project and serves the app, and `www` redirects to it. DNS is at Cloudflare with every record set to DNS only. The proxy was tried and reversed the same day, and the decision log entry of 4 August 2026 says why. Clerk still runs **development** keys, so steps 3 to 9 remain. Every step involves DNS and three dashboards, and none of it can be automated.
 
-**Why it matters.** On a development instance, a signed out visitor who opens `/dashboard` directly gets a **404 and not a redirect to sign in** (`x-clerk-auth-reason: protect-rewrite, dev-browser-missing`). The site also shows a development banner.
+**Why it matters.** On a development instance, a signed out request for `/dashboard` with no browser behind it gets a **404 and not a redirect to sign in** (`x-clerk-auth-reason: protect-rewrite, dev-browser-missing`). Checked on 27 December 2026: `curl -sI https://talvext.com/dashboard` returned that 404, and the same request sent the way a browser sends it was redirected (307) toward sign in. So a person in a browser gets through, and a link preview does not. Whether a production instance answers the bare request differently has not been observed. The site also shows a development banner.
 
 **Do the steps in order.** Several wait on DNS, and step 5 has a failure that looks like a bug somewhere else.
 
@@ -320,10 +325,10 @@ Not a plain redeploy. Both reasons are in section 6.
 Each check rules out a cause for the next one.
 
 1. `https://<domain>/` returns 200 and shows **no Clerk development banner**.
-2. `https://<domain>/dashboard`, signed out, in a private window, **redirects to sign in**. If it still returns 404, the deployment is still on development keys, so step 6 or step 8 did not take.
+2. `https://<domain>/dashboard`, signed out, in a private window, **redirects to sign in on your own domain**, without passing through an `accounts.dev` address. If it passes through one, the deployment is still on development keys, so step 6 or step 8 did not take. Use a browser for this check. A bare `curl` got a 404 on the development instance, and whether production answers it differently has not been observed.
 3. Google sign in shows **your** consent screen, not `accounts.dev`.
 4. Create a throwaway organization. In Clerk, Webhooks, Message Attempts, confirm a 200 for **both** `organization.created` and `organizationMembership.created`. Then confirm matching rows in `public.organizations` and `public.org_members`. A missing membership row quietly turns off every admin only feature.
-5. Sign in as an existing user with real data and confirm the dashboard shows it. An empty dashboard here means the role claim from step 5 is missing.
+5. Sign in as an existing user with real data and confirm the dashboard shows it. An empty dashboard here usually means the role claim from step 5 is missing. If the claim is there, check that the organization and the membership rows from check 4 exist.
 6. `BASE_URL=https://<domain> node tests/e2e/health.spec.mjs`
 
 ### Afterwards: the self monitoring systems are database rows
@@ -359,7 +364,7 @@ Managed AI answers run on a key the operator pays for. They serve organizations 
 
 | Layer | What it limits |
 |---|---|
-| The count in the database | Each organization against its monthly allowance. It counts the `chat_messages` rows that are the answers |
+| The count in the database | Each organization against its monthly allowance. It counts the `chat_messages` rows that are the answers. Two requests at the last included answer can both pass, so an organization can go one or two over |
 | The spend limit at the provider | The total across every organization, and anything a bug could leak past the count |
 
 The first protects each customer's experience. The second protects the operator's money. Keep both.
@@ -369,7 +374,7 @@ The first protects each customer's experience. The second protects the operator'
 | Provider | Steps |
 |---|---|
 | Anthropic | Create a workspace for this product only. Set a monthly spend limit you could afford to lose. Create the key inside that workspace. Set `PLATFORM_AI_PROVIDER=anthropic` and the key as `PLATFORM_ANTHROPIC_API_KEY` |
-| OpenAI | Create a project for this product only. Set a monthly budget limit on it. Create the key inside that project. Set `PLATFORM_AI_PROVIDER=openai` and the key as `PLATFORM_OPENAI_API_KEY` |
+| OpenAI | Create a project for this product only. Set a monthly budget on it, and confirm on the project's limits page that reaching the budget rejects requests. A budget that only sends an alert stops nothing. Create the key inside that project. Set `PLATFORM_AI_PROVIDER=openai` and the key as `PLATFORM_OPENAI_API_KEY` |
 
 Then build from a new commit (section 6).
 
@@ -388,7 +393,7 @@ Then build from a new commit (section 6).
 
 ## 9. Billing and the live switch
 
-Everything in this repository runs against Stripe test mode.
+The live site is set up with Stripe test keys. The code accepts a live key if one is configured, so test mode is a setting. Nothing in the repository enforces it.
 
 | Task | How |
 |---|---|
@@ -399,3 +404,28 @@ Everything in this repository runs against Stripe test mode.
 **Going live is a decision a person makes.** No code path, scheduled job or migration does it. The conditions are recorded in the decision log entry of 7 August 2026. The seed script refuses a live key unless it is run with `--live`, and refuses `--live` unless the key is live. The landing page does not link to `/pricing` until then, and `tests/pricing-page.test.ts` holds that.
 
 **Waiving a plan for one organization.** There is no switch for this. The only writers of `org_billing` are the Stripe webhook and the terms acceptance. A waiver would need either a new operator path with its own audit entry, or a subscription created in Stripe at no charge so the webhook writes the plan. Neither has been built or tried.
+
+---
+
+## 10. Telling customers about a change
+
+The terms and the privacy policy promise two notices, and no code sends either. The operator sends them by hand.
+
+| Promise | Where it is made |
+|---|---|
+| A material change to the terms or the privacy policy is announced through the Service or by email | Terms, section 22. Privacy policy, section 12 |
+| A price change is emailed to an organization's admins before it applies, and it applies from the next renewal after the notice | Terms, section 9.6 |
+
+**Who to write to.** Talvext's database holds no email addresses. Clerk does. In the Clerk dashboard, open each organization and note the address of every member whose role is admin. For a price change, write only to organizations with a paid plan. Stripe's customer list shows which those are.
+
+**How to send it.**
+
+1. Write the notice in plain words: what changes, the date it takes effect, and what to do if they do not agree (stop using the Service, or cancel before the next renewal).
+2. Send it from the contact address printed in the terms, with the admins in Bcc so no customer sees another's address.
+3. Send a price notice at least one full billing month before the new price is set in Stripe, so every organization has a renewal after the notice at the old price.
+4. Only then change the document or the price. For the terms, move `TERMS_EFFECTIVE` and the dates in the text together. `tests/billing-checkout-rules.test.ts` fails if they drift.
+5. Record the date, the wording and the number of recipients in [DEPLOY_LOG.md](DEPLOY_LOG.md). That entry is the only proof the notice was given.
+
+**Where the database lives.** The privacy policy says the database is hosted in the United States. The hosted project is in the AWS region `us-east-1`. To confirm it, open the project's settings page in the Supabase dashboard, which shows the region. Check it again before any move to a new project, because a project's region is chosen when it is created.
+
+**A security breach is a different notice.** The privacy policy, section 8, names the New York law and its thirty day limit. That notice has its own legal form, so get advice before sending it.

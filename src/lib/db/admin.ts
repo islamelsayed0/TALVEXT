@@ -20,8 +20,11 @@ export class AdminConfigError extends Error {
  * Service role client. BYPASSES ROW LEVEL SECURITY ENTIRELY.
  *
  * Permitted callers, exhaustively:
- *   - src/app/api/webhooks/clerk/route.ts  (syncing Clerk orgs and members;
- *     webhooks carry no user session, so there is no token to scope by)
+ *   - src/lib/db/clerk-sync.ts, called only by src/app/api/webhooks/clerk/
+ *     route.ts  (syncing Clerk orgs and members; webhooks carry no user
+ *     session, so there is no token to scope by. When an organization is
+ *     deleted it also reads that org's subscription id from org_billing,
+ *     so the paid plan can be canceled before the row is gone)
  *   - src/app/api/cron/check-monitors/route.ts  (the cron sweep; cron
  *     invocations carry no user session either, and it must write check
  *     results and rollups across every org in one pass)
@@ -55,6 +58,12 @@ export class AdminConfigError extends Error {
  *     carries no user session, and it must read connections and write
  *     costs across every org in one pass. Every query it makes is in that
  *     one module and is scoped by the connection's own row)
+ *   - src/app/api/cron/collect-costs/first-pull.ts  (the same pull, once,
+ *     for the one connection an admin has just saved, called from the
+ *     connect action. It runs inside a signed in request, after the action
+ *     has proved the viewer is an admin of that org, and it reads and
+ *     writes through the same module, scoped to that one connection. This
+ *     is the second writer of the cost rows)
  *   - src/lib/azure/credential-vault.ts  (reads and decrypts an Azure
  *     connection's service principal secret at the moment of the daily cost
  *     pull; the ciphertext column is withheld from the authenticated SELECT

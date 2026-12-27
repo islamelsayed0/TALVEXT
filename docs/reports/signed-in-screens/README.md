@@ -122,7 +122,7 @@ The site publishes a commitment to WCAG 2.2 Level AA, so each of these was check
 
 | Rule | How it is met |
 |---|---|
-| No state by color alone | Every status is a shape and a word. Failed checks differ from answered ones by height |
+| No state by color alone | Every status is a shape and a word. In the recent checks strip a failed check is a hollow mark and an answered one is solid |
 | One h1 and one main landmark | Both live in the kit, so a screen cannot have two or none. A test counts them |
 | Focus always visible | 232 tab stops on six screens at two widths, each with a solid 2 pixel ring |
 | Focus not hidden | The scrolling column keeps room for the assistant button, so a focused row is never under it |

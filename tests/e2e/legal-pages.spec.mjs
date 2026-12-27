@@ -108,9 +108,10 @@ try {
   }
 
   // 3. Heading order has no hole in it: h1 then h2s, never a skipped level.
-  //    The minimums are per document: the count of second level headings
-  //    in the terms and in the privacy policy as they stand.
-  for (const [path, minHeadings] of [
+  //    The counts are per document: the second level headings in the terms
+  //    and in the privacy policy as they stand. The h1 is not one of them.
+  //    Counting it let a page pass with one section missing.
+  for (const [path, sections] of [
     ['/terms', 23],
     ['/privacy', 13],
   ]) {
@@ -121,9 +122,12 @@ try {
       ),
     )
     assert.equal(levels[0], 1, `${path} starts at h1`)
-    assert.ok(
-      levels.length >= minHeadings,
-      `${path} has all its section headings (${levels.length} of ${minHeadings})`,
+    assert.equal(levels.filter((l) => l === 1).length, 1, `${path} has one h1`)
+    const found = levels.filter((l) => l === 2).length
+    assert.equal(
+      found,
+      sections,
+      `${path} has all its section headings (${found} of ${sections})`,
     )
     for (let j = 1; j < levels.length; j++) {
       assert.ok(

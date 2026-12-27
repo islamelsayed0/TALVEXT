@@ -39,8 +39,10 @@ import type { LegalDocument } from '@/lib/legal/documents'
  * against the org's billing row at the moment of acceptance, so the record
  * says WHICH terms were accepted. It must always equal the effective date
  * written inside the document below; tests/billing-checkout-rules.test.ts
- * fails if the two drift apart. When the terms change, both move together
- * and prior acceptance rows keep the version they recorded. That is why the
+ * fails if the two drift apart. When the terms change, both move together.
+ * There is one acceptance per organization, the latest: a later
+ * checkout overwrites the date and the version, and the row does not say
+ * which admin ticked the box (src/lib/db/billing.ts). That is why the
  * 2026-12-27 revision moved it: an acceptance recorded after that day is an
  * acceptance of different words than one recorded before it.
  */
@@ -77,7 +79,7 @@ You must be at least 18 years old and able to form a binding contract to use the
 
 ## 3. Monitoring, Alerts, and Incident Data
 
-**In short:** we check the addresses you give us on a schedule and alert you when a check fails. A check or an alert can be late or missed, so keep your own safeguards.
+**In short:** we check the addresses you give us on a schedule and alert you when an outage is confirmed, which takes two failed checks in a row. A check or an alert can be late or missed, so keep your own safeguards.
 
 The Service performs periodic checks of endpoints you configure and generates alerts, incidents, and status information based on those checks.
 
@@ -99,7 +101,7 @@ You acknowledge and agree that:
 
 **4.1 What the assistant is.** The Service includes an optional AI support assistant. It generates text using large language models operated by outside providers: Anthropic, OpenAI, or Google (each an "AI Provider"). When you use it you are communicating with software, not with a human, and no person reviews an answer before you see it. The assistant answers everyday IT questions. Where your organization has published help documents that match the question, it is given short excerpts from them and is instructed to say which document it used. It cannot see your organization's tickets, monitors, outages, inventory, or cost data, and it cannot take any action for you.
 
-**4.2 How requests reach the AI Provider.** Requests are sent from our servers to the AI Provider and are processed by it. If your organization has added its own AI Provider API key ("Customer Key"), the request is made with that key. If it has not, and its plan includes managed answers, the request is made with a key that belongs to Talvext, up to the number of answers the plan includes each month. When that number is reached, the assistant stops answering until the next month and points you to the ticket form. Nothing is charged for going over, and no plan is upgraded automatically. The Privacy Policy lists what each request contains.
+**4.2 How requests reach the AI Provider.** Requests are sent from our servers to the AI Provider and are processed by it. If your organization has added its own AI Provider API key ("Customer Key"), the request is made with that key. If it has not, and its plan includes managed answers, the request is made with a key that belongs to Talvext, up to the number of answers the plan includes each month. When that number is reached, the assistant stops answering until the next month and points you to the ticket form. A request already under way at that moment is still answered. Nothing is charged for going over, and no plan is upgraded automatically. The Privacy Policy lists what each request contains.
 
 **4.3 Your API keys.** Where you supply a Customer Key, you represent that you are authorized to use that key, and you are solely responsible for: (a) the security and validity of the key; (b) all usage, charges, rate limits, and billing incurred with the AI Provider through that key, including usage initiated by your members and end users through the Service; (c) compliance with the AI Provider's terms of service, usage policies, and applicable law; and (d) revoking the key if you suspect compromise. We encrypt Customer Keys before we store them, we do not send them to the browser, and we use them only to make requests to the applicable AI Provider on your behalf. We are not a party to your agreement with any AI Provider and have no responsibility for any AI Provider's acts, omissions, pricing, availability, or data handling.
 
@@ -171,11 +173,11 @@ You are solely responsible for any student information submitted in violation of
 
 **9.2 Paid plans.** Paid plans, if offered, are billed as described at the time of purchase. The price, what the plan includes, and the billing period are shown to you before you pay. Prices are in US dollars. Plans are billed monthly, in advance. You are responsible for any taxes that apply, and we may collect them where the law requires. Paid plans are sold to organizations for business use, not to consumers for personal, family, or household use.
 
-**9.3 Automatic renewal.** **A paid plan renews automatically at the end of each monthly term. Your payment method is charged the then current price for the next month, every month, until you cancel.** Before checkout, an admin of your organization must tick a box to accept these Terms. We record the date of that acceptance and the version of the Terms accepted.
+**9.3 Automatic renewal.** **A paid plan renews automatically at the end of each monthly term. Your payment method is charged the then current price for the next month, every month, until you cancel.** Before checkout, an admin of your organization must tick a box to accept these Terms. We record the date of the latest acceptance and the version of the Terms accepted.
 
 **9.4 How to cancel.** **An admin of your organization can cancel online at any time from the Billing page in Settings, either directly on that page or in the billing portal run by our payment processor, Stripe.** You do not need to contact us. Canceling stops the next renewal. You keep the plan until the end of the month you have already paid for, and you can undo the cancellation on the same page before that month ends. After that the organization returns to the free plan. Ending a paid plan does not delete your organization's data, but features the free plan does not include stop being available. If the online method does not work for any reason, write to us at islamelsayed02@gmail.com and we will cancel for you.
 
-**9.5 Changing plans and add ons.** An admin can change plans in the billing portal and can add or remove an add on from the Billing page. Stripe prorates the change, as a charge or a credit on your next invoice.
+**9.5 Changing plans and add ons.** An admin can change plans in the billing portal and can add or remove an add on from the Billing page. An add on has to be removed before the plan can be changed. Stripe prorates the change, as a charge or a credit on your next invoice.
 
 **9.6 Price changes.** We may change prices. We will tell your organization's admins by email before a new price applies, and a new price does not apply until your next renewal after that notice. If you do not agree to it, cancel before that renewal.
 
@@ -219,7 +221,7 @@ We are committed to making the Service usable by as many people as possible, inc
 
 **In short:** alerts go where your organization's admin points them. Delivery depends on other networks and can fail.
 
-By creating an account you consent to receive service communications from us by email, including security notices, legal notices, and messages about your account. Alerts, outage notifications, and the daily digest are sent to the email address or the Discord channel that an admin of your organization sets, and that admin can change them or turn them off. **Turning off an alert channel may prevent delivery of monitoring alerts, and we are not liable for alerts not received as a result.** Delivery of email and of messages to Discord depends on outside networks and is not guaranteed. We do not send marketing email. Where a law requires a particular form of notice, such as notice of a security breach, we will give notice in a form that law allows.
+By creating an account you consent to receive service communications from us by email, including security notices, legal notices, and messages about your account. Alerts and outage notifications are sent to the email address or the Discord channel that an admin of your organization sets, and the daily digest is sent to that email address. That admin can change them or turn them off. **Turning off an alert channel may prevent delivery of monitoring alerts, and we are not liable for alerts not received as a result.** Delivery of email and of messages to Discord depends on outside networks and is not guaranteed. We do not send marketing email. Where a law requires a particular form of notice, such as notice of a security breach, we will give notice in a form that law allows.
 
 ## 16. Privacy
 
@@ -257,7 +259,7 @@ You will defend, indemnify, and hold harmless Talvext and its owner, affiliates,
 
 **In short:** you can leave at any time. We can suspend or end access if these Terms are broken or the Service is at risk.
 
-You may stop using the Service at any time. An admin can cancel a paid plan as Section 9 describes. To close your organization's workspace, delete the organization from its settings where that option is offered, or ask us. We may suspend or terminate your access, with or without notice, if you breach these Terms, if required by law, if your use poses a security risk or burden on the Service, or if we discontinue the Service. Upon termination, your right to use the Service ends. We may delete Customer Content after a reasonable period following termination, so ask us for a copy of anything you need before you close your account. Sections that by their nature should survive termination (including Sections 5, 7, 8, 11, 17, 18, 19, 21, and 22, and any payment owed under Section 9) survive.
+You may stop using the Service at any time. An admin can cancel a paid plan as Section 9 describes. To close your organization's workspace, delete the organization from its settings where that option is offered, or ask us. Deleting an organization cancels its paid plan at the same time. As Section 9.7 says, no refund is given for the month already paid for. We may suspend or terminate your access, with or without notice, if you breach these Terms, if required by law, if your use poses a security risk or burden on the Service, or if we discontinue the Service. Upon termination, your right to use the Service ends. We may delete Customer Content after a reasonable period following termination, so ask us for a copy of anything you need before you close your account. Sections that by their nature should survive termination (including Sections 5, 7, 8, 11, 17, 18, 19, 21, and 22, and any payment owed under Section 9) survive.
 
 ## 21. Dispute Resolution; Governing Law
 

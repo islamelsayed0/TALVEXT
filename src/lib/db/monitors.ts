@@ -153,8 +153,8 @@ export async function getUptimePercent30d(
 }
 
 export type MonitorOverviewItem = MonitorListItem & {
-  /** Recent checks, oldest to newest: outcome for the uptime strip and the
-   * response time for the latency sparkline. Real check history only; a
+  /** Recent checks, oldest to newest. The recent checks strip reads only the
+   * outcome; it no longer draws response time. Real check history only; a
    * monitor with no checks yet has an empty array, and a check with no timing
    * (a failed connect) carries a null responseMs. */
   recentChecks: Array<{

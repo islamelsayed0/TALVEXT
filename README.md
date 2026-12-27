@@ -16,16 +16,16 @@ These are the real screens rendered with sample data for a made up office. They 
 
 | What | The numbers | Where to look |
 |---|---|---|
-| Tenant isolation enforced by the database | Row level security on all 26 tables. 26 test files, more than 650 tests, run against a real Postgres | `supabase/migrations/`, `tests/isolation/` |
-| A CI pipeline | 5 jobs on every pull request: quality, secret scan, dependency audit, migration check, Terraform | `.github/workflows/ci.yml` |
-| Terraform, checked with no cloud credential | 2 modules a customer applies in their own cloud, with 15 Terraform tests on mocked providers | `infra/` |
-| Cloud connections that store no secret | Azure and AWS trust a short lived token. Each organization has its own audience | `src/lib/azure/federation.ts`, `src/lib/aws/sts.ts` |
-| Cloud cost monitoring | 2 clouds, read once a day with read only access, with budget and unusual day alerts | `src/app/api/cron/collect-costs/` |
-| Monitoring and alerting | A sweep every 5 minutes, an outage after 2 failed checks in a row, and an outside watcher every 30 minutes | `src/lib/monitoring/`, `.github/workflows/heartbeat.yml` |
-| An accessibility gate for WCAG 2.2 AA | An axe scan of 11 pages with no rule excluded. Status is a shape and a word, never color alone | `tests/e2e/accessibility.spec.mjs`, `src/components/status-mark.tsx` |
+| Tenant isolation enforced by the database | Row level security on all 26 tables. 26 test files and more than 650 tests. 25 of the files run against a real Postgres | `supabase/migrations/`, `tests/isolation/` |
+| A CI pipeline | 5 jobs on every pull request: quality, secret scan, dependency audit, migration check, Terraform. Terraform runs once for each module, so 6 runs | `.github/workflows/ci.yml` |
+| Terraform, checked with no cloud credential | 2 modules a customer applies in their own cloud, with 15 Terraform tests on mocked providers. Validated and tested, not yet applied to a live account | `infra/` |
+| Cloud connections that store no secret | AWS, and Azure on the recommended path, trust a short lived token. Each organization has its own audience. Azure also accepts a client secret, stored encrypted | `src/lib/azure/federation.ts`, `src/lib/aws/sts.ts` |
+| Cloud cost monitoring | 2 clouds, read once a day, with budget and unusual day alerts. AWS grants one read action. Azure grants the built in role Cost Management Reader, which reads cost data and can also open support requests | `src/app/api/cron/collect-costs/` |
+| Monitoring and alerting | A sweep every 5 minutes, an outage after 2 failed checks in a row, and an outside watcher scheduled every 30 minutes. GitHub runs schedules on a best effort basis, so in practice its runs have been hours apart | `src/lib/monitoring/`, `.github/workflows/heartbeat.yml` |
+| Accessibility checked against WCAG 2.2 AA | An axe scan of 11 pages with no rule excluded, run by hand before a release and not yet in CI. Status is a shape and a word, never color alone | `tests/e2e/accessibility.spec.mjs`, `src/components/status-mark.tsx` |
 | Secrets handling | Customer AI keys encrypted with AES 256 GCM. A secret scan in the commit hook and on every pull request | `src/lib/chat/encryption.ts`, `.githooks/pre-commit` |
 
-In total: 32 database migrations, and more than 2,300 tests in 124 files.
+In total: 32 database migrations, and more than 2,300 tests in 127 files.
 
 ## How it fits together
 
@@ -35,7 +35,7 @@ flowchart LR
     visitor["Visitor<br/>no sign in"]
     clerk["Clerk<br/>sign in and organizations"]
     sched["Outside scheduler<br/>every 5 minutes"]
-    watcher["GitHub Actions<br/>watcher every 30 minutes"]
+    watcher["GitHub Actions<br/>watcher scheduled every 30 minutes,<br/>in practice hours apart"]
 
     subgraph app["One Next.js app on Vercel"]
         pages["Signed in screens"]
@@ -47,7 +47,7 @@ flowchart LR
 
     db[("Supabase Postgres<br/>row level security on every table")]
     alerts["Email and Discord"]
-    clouds["Azure and AWS<br/>no stored secret"]
+    clouds["Azure and AWS<br/>no stored secret when federated"]
 
     person --> clerk
     person --> pages
@@ -72,7 +72,7 @@ The full diagrams, the terms and the tables are in [docs/ARCHITECTURE.md](docs/A
 | Sign in | Clerk, with Clerk Organizations as the tenants |
 | Alerts | Resend for email, Discord webhooks |
 | AI | Each organization brings its own key for Anthropic, OpenAI or Google |
-| Billing | Stripe, in test mode |
+| Billing | Stripe, set up with test keys |
 | Tests | Vitest, and Playwright with axe |
 
 ## Key decisions and what they cost
@@ -80,7 +80,7 @@ The full diagrams, the terms and the tables are in [docs/ARCHITECTURE.md](docs/A
 | Decision | What was traded away | Entry |
 |---|---|---|
 | Tenant isolation is proven against a real Postgres, not mocks | Tests need Docker, and they fail when the database is not running | [22 July 2026](docs/DECISIONS.md#2026-07-22--isolation-is-proven-against-an-ephemeral-local-supabase-stack-with-self-minted-jwts) |
-| Clouds are connected with no stored secret | A harder setup for the customer, and trust in the host's token service | [25 December 2026](docs/DECISIONS.md#2026-12-25--a-second-way-to-connect-azure-workload-identity-federation-no-stored-secret) |
+| Clouds are connected with no stored secret, on the recommended path | A harder setup for the customer, and trust in the host's token service | [25 December 2026](docs/DECISIONS.md#2026-12-25--a-second-way-to-connect-azure-workload-identity-federation-no-stored-secret) |
 | Cost collection is its own job, and a partial answer is refused whole | Numbers arrive once a day, and a failed pull shows old numbers | [26 December 2026](docs/DECISIONS.md#2026-12-26--cloud-cost-collection-is-its-own-job-and-an-unfinished-azure-answer-is-refused-whole) |
 | A ticket is taken by its owner, never assigned, and the database settles a tie | No assignment by a manager, no teams, no priority | [26 December 2026](docs/DECISIONS.md#2026-12-26--a-ticket-can-have-one-owner-taken-never-assigned-and-the-take-is-the-databases) |
 | The migration check is never merged past | A blocked pull request has to be reshaped until the check is green | [30 July 2026](docs/DECISIONS.md#2026-07-30--the-migration-drift-guard-is-never-merged-over) |
@@ -89,10 +89,10 @@ The full diagrams, the terms and the tables are in [docs/ARCHITECTURE.md](docs/A
 
 | Limit | Detail |
 |---|---|
-| Cloud costs have not met a real cloud | No pull has run against a live Azure subscription or AWS account. The tests use recorded answers |
+| Cloud costs have barely met a real cloud | The Azure cost API was called against a real subscription once, in September 2026. The federated connection, the daily job and everything on AWS have not. Their tests use answers written by hand |
 | The rebuilt screens are not yet checked signed in | They were tested as static renders with sample data |
-| Billing takes no real money | Everything here runs against Stripe test mode |
-| The live site uses a Clerk development instance | A direct link to `/dashboard` while signed out returns 404. Start at the home page |
+| Billing takes no real money | The live site is set up with Stripe test keys. Nothing in the code forces test mode: it would accept live keys |
+| The live site uses a Clerk development instance | Checked on 27 December 2026: a signed out browser that opens `/dashboard` is redirected toward sign in, but a request with no browser behind it, such as `curl -sI https://talvext.com/dashboard` or a link preview, gets a 404 |
 | One database backs every environment | Only the tests use a separate local database |
 | No point in time recovery | Backups are a manual dump with a restore that was run once |
 
@@ -108,7 +108,7 @@ npm run dev         # the app, which needs .env.local
 npm run db:stop     # stop the local database
 ```
 
-Copy `.env.example` to `.env.local` and fill it in. That file documents every variable.
+Copy `.env.example` to `.env.local` and fill it in. That file documents every variable the app reads. Its last section lists the main ones the scripts, CI and browser tests use.
 
 ## For nonprofits and schools
 

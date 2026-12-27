@@ -76,9 +76,9 @@ export const PROCESSORS: readonly Processor[] = [
   },
   {
     name: 'Resend',
-    role: 'sends alert emails and the daily digest',
+    role: 'sends alert emails, cloud cost alerts, and the daily digest',
     receives:
-      'It receives the email address an admin chose for alerts and the text of each email, such as monitor names and addresses, outage times, and ticket titles. No email is sent until an admin sets that address.',
+      'It receives the email address an admin chose for alerts and the text of each email, such as monitor names and addresses, outage times, ticket titles, and cloud cost figures. No email is sent until an admin sets that address.',
     when: 'optional',
     evidence: { packages: ['resend'] },
   },
@@ -118,9 +118,9 @@ export const PROCESSORS: readonly Processor[] = [
     name: 'Discord',
     role: 'delivers alerts to a channel your organization chooses',
     receives:
-      'It receives alert text, such as monitor names and addresses and outage times, only if an admin adds a Discord webhook address.',
+      'It receives alert text, such as monitor names and addresses, outage times, and cloud cost figures, only if an admin adds a Discord webhook address. Our own error reports also go to Discord, whatever your organization has set up. The paragraph below this list says what they hold.',
     when: 'optional',
-    evidence: { hosts: ['discord.com'] },
+    evidence: { hosts: ['discord.com', 'discordapp.com'] },
   },
   {
     name: 'Microsoft Azure',
@@ -171,13 +171,13 @@ Talvext is built for organizations and the people who work for them. If you use 
 
 **AI provider keys and cloud connections.** If your organization adds its own AI provider key, we store it in encrypted form and use it only to make requests to that provider on your organization's behalf. If your organization connects an Azure or AWS account for cost monitoring, we store the connection details and the daily cost figures we read back. Where an Azure connection uses a client secret, we store that secret in encrypted form.
 
-**Usage records.** For each AI answer we record which provider and model produced it and how many tokens it used. We count monitor checks, AI answers, and members so that your organization's admins can see usage.
+**Usage records.** For each AI answer we record which provider and model produced it and how many tokens it used, where the provider reports that. We count monitor checks, AI answers, and members so that your organization's admins can see usage.
 
-**Audit log.** We keep a log of sensitive actions in each organization, such as a role change, a key being added or removed, or a monitor being deleted. Each entry records who acted, what changed, and when.
+**Audit log.** We keep a log of sensitive actions in each organization, such as a role change, a key being added or removed, or a monitor being deleted. Each entry records what changed and when, and who acted where a person did. An entry can hold a name, such as the name of a deleted monitor or inventory record.
 
-**Technical information.** Our hosting provider processes your IP address and browser details in order to deliver pages. We use IP addresses briefly, in memory, to slow down abuse of public pages. Our own server logs record events, status codes, counts, and timings. They are written to leave out message text, ticket text, email addresses, and keys.
+**Technical information.** Our hosting provider processes your IP address and browser details in order to deliver pages. We use IP addresses briefly, in memory, to slow down abuse of public pages. Our own server logs record events, status codes, counts, timings, and short technical error messages, which can include an internal identifier for an organization. They are written to leave out message text, email addresses, and keys. When a conversation is turned into a ticket draft, or a form comes back with an error, the draft or what you typed travels in the address of the page. It can then stay in your browser history and in our hosting provider's records of requests.
 
-**Payment information.** Paid plans are bought on checkout pages run by Stripe. Stripe collects card and billing details. We do not receive or store full card numbers. We keep the plan, its status, and Stripe's identifiers for the organization's subscription. We also record when an admin accepted the Terms of Service at checkout and which version.
+**Payment information.** Paid plans are bought on checkout pages run by Stripe. Stripe collects card and billing details. We do not receive or store full card numbers. We keep the plan, its status, and Stripe's identifiers for the organization's subscription. We also record when an admin last accepted the Terms of Service at checkout and which version.
 
 The Service is not built to hold government identification numbers, payment card numbers, financial account credentials, health records, or student education records. Our [Terms of Service](/terms) ask organizations not to put these in.
 
@@ -197,16 +197,16 @@ We do not sell personal information and we do not use your content to train AI m
 
 **What is sent to the AI provider.** When you send a message, we send the provider:
 
-* your message, as you typed it;
+* your message;
 * earlier messages from the same conversation, up to the last 40;
 * fixed instructions that tell the model how to behave; and
-* short excerpts from up to three of your organization's published help documents that match your question and that you are allowed to read.
+* the title, the category, and a short excerpt of up to three of your organization's published help documents that match your question and that you are allowed to read.
 
-We do not add your name, your email address, or your organization's name to the request. If you choose to send a conversation to your IT team and your organization uses its own key, the conversation is sent to the provider once more so that it can draft a ticket for you to edit. When an admin saves a provider key, we send one short test request that contains no customer content, to check that the key works.
+We do not add your name, your email address, or your organization's name to the request. If you choose to send a conversation to your IT team, and your organization has its own key for the provider that gave the latest answer, the conversation is sent to that provider once more so that it can draft a ticket for you to edit. At most the first 12,000 characters are sent. Otherwise the draft is put together without an AI provider. When an admin saves a provider key, we send one short test request that contains no customer content, to check that the key works.
 
 **Which provider, and under whose key.** The provider is Anthropic, OpenAI, or Google. If your organization has added its own provider key, requests go to that provider under your organization's own account, and your organization's agreement with that provider applies. If your organization has no key of its own and its plan includes managed answers, requests go to Anthropic or OpenAI under a Talvext account. Either way, the provider handles what it receives under its own terms and privacy policy. We do not control the provider's systems, and we make no promise on its behalf about how long it keeps data or whether it uses data to train its models. Your organization's admin can tell you which provider it uses.
 
-**What Talvext keeps.** We store each conversation in our database: your messages, the assistant's answers, the provider and model, token counts, whether the answer used your organization's key or ours, and which help documents were used. Our server logs record that a request happened, with its status, timing, and token counts. They do not record message text.
+**What Talvext keeps.** We store each conversation in our database: your messages, the assistant's answers, the provider and model, token counts where the provider reports them, whether the answer used your organization's key or ours, and which help documents were used. Our server logs record that a request happened, with its status, timing, and token counts. They do not record message text.
 
 **Who can see it.** You can see your own conversations. Admins of your organization can read every conversation in that organization, and the chat screen says so. Treat the assistant as a work tool, not a private channel.
 
@@ -228,7 +228,15 @@ ${processorList('always')}
 
 ${processorList('optional')}
 
-Each of these companies handles data under its own published terms. The list above is complete as of the date at the top of this Policy, and we will update this Policy when it changes. Two other tools help keep the Service running: a scheduler that starts our checks, and a watcher that confirms the checks are still running. Neither receives customer content.
+Each of these companies handles data under its own published terms. The list above is complete as of the date at the top of this Policy, and we will update this Policy when it changes.
+
+Three more things help keep the Service running, and none of them is sent customer content:
+
+* **GitHub** holds our source code and runs our automated checks. It also holds a credential for the database, which it uses only to check which database changes have been applied. A scheduled job on GitHub confirms that our monitoring checks are still running.
+* **An outside scheduler** starts our monitoring checks every few minutes. It holds a shared secret that lets it start them. It receives back only totals for the whole Service.
+* **Our own error reports.** When a part of the Service itself fails, we send a report to a private Discord channel that only we read. This happens whatever your organization has set up. A report holds the name of the event and a short technical reason. If a paid plan cannot be canceled when its organization is deleted, the report also holds Stripe's identifier for that subscription, so that we can cancel it by hand.
+
+**The addresses you monitor.** To check a system, we send requests to the address an admin entered for it. Those addresses are destinations your organization chose. They are not companies that work for us.
 
 **Your organization.** Admins of your organization can see content and activity in their workspace, including tickets, AI conversations, and the audit log.
 
@@ -246,7 +254,11 @@ The Service sets cookies through Clerk to keep you signed in and to protect your
 
 **In short:** a status page is public once your organization turns it on.
 
-A status page is off until an admin turns it on. Once it is on, anyone who has its address can see, without signing in: the organization's name, the names of its monitors, whether each one is up or down, daily uptime for the last 90 days, and the start and end times of outages in the last 30 days. Do not put personal information in a monitor's name.
+A status page is off until an admin turns it on. Once it is on, it is public. Anyone can read it without signing in, and anyone can find out which organizations have turned a status page on, with or without being given the address.
+
+The page shows the organization's name, the names of its monitors, whether each one is up or down, daily uptime for the last 90 days, and when each outage in the last 30 days started and how long it lasted. Older history of the same kind is not shown on the page, but it is public too: daily uptime figures and outage times from before those dates can be read by anyone who asks our database for them. The same public record holds how many checks ran each day and whether each outage is open or closed.
+
+A status page never holds a monitor's address, response times, the raw results of checks, tickets, conversations, documents, inventory, cost figures, or anything about your members. Do not put personal information in a monitor's name.
 
 ## 7. Data Retention and Deletion
 
@@ -254,7 +266,7 @@ A status page is off until an admin turns it on. Once it is on, anyone who has i
 
 What the Service does today:
 
-* Raw results of monitor checks are deleted after 30 days. Daily uptime summaries are kept.
+* Raw results of monitor checks are deleted by a scheduled job once they are 30 days old. Daily uptime summaries are kept.
 * Admins can delete monitors, help documents, and inventory records in the Service.
 * Admins can remove an AI provider key or a cloud connection at any time.
 * Tickets, ticket comments, and AI conversations cannot be deleted from inside the Service today. They are kept for the life of the workspace unless you ask us to delete them.
@@ -264,7 +276,7 @@ What the Service does today:
 
 There is no export or download tool in the Service yet. To ask for a copy of your information, or to ask us to delete it, write to us at islamelsayed02@gmail.com. If the content belongs to an organization, we will work with that organization's admin, because the organization controls its workspace.
 
-Backups that we make for recovery can hold deleted content until the backup itself is deleted. Clerk and Stripe keep the records they hold under their own retention rules. We may keep limited records where the law requires or permits it, such as payment records and records of accepted terms.
+Backups that we make for recovery can hold deleted content until the backup itself is deleted. Clerk and Stripe keep the records they hold under their own retention rules, and that includes Stripe's payment records. Our record of when an admin accepted the Terms of Service is stored with the organization's billing details and is deleted with the organization. We may keep other limited records where the law requires it.
 
 ## 8. Security and Breach Notice
 
@@ -282,7 +294,7 @@ We use administrative, technical, and organizational safeguards, including encry
 
 No method of transmission or storage is completely secure, and we cannot guarantee absolute security.
 
-**If there is a breach.** If we learn that someone has accessed or acquired personal information without authorization, we will investigate. We will notify the people and organizations affected, and the state bodies the law names, as required by applicable law. Where the information belongs to an organization that uses the Service, we will tell that organization promptly so that it can meet its own duties. For New York residents the governing law is New York General Business Law sections 899–aa and 899–bb (the SHIELD Act). As of the date of this Policy, that law requires notice in the most expedient time possible and without unreasonable delay, and no later than thirty days after the breach is discovered.
+**If there is a breach.** If we learn that someone has accessed or acquired personal information without authorization, we will investigate. We will notify the people and organizations affected, and the state bodies the law names, as required by applicable law. Where the information belongs to an organization that uses the Service, we will tell that organization promptly so that it can meet its own duties. For New York residents the governing law is New York General Business Law sections 899–aa and 899–bb (the SHIELD Act). As of the date of this Policy, that law requires notice in the most expedient time possible and without unreasonable delay, and no later than thirty days after the breach is discovered, unless a law enforcement agency determines that notice would impede a criminal investigation.
 
 ## 9. Your Rights and Choices
 

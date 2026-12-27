@@ -43,7 +43,7 @@ Two notes before reading.
 
 5. Policies decide rows. Grants decide verbs and columns. A grant is permission for a database role to select, insert, update or delete, on a whole table or on named columns. For example, an admin may update `org_members.tags` and no other column of that table (migration 014), and nobody signed in may select the encrypted key column of `org_api_keys` (migration 007).
 6. The app reaches the database through one client, `createOrgScopedClient` in `src/lib/db/client.ts`. It throws `MissingActiveOrgError` when the session has no organization, before any query runs.
-7. A second client, `createAdminClient` in `src/lib/db/admin.ts`, uses the service role, which skips every policy. The comment at the top of that file lists every caller allowed to use it: the webhooks, the scheduled jobs, and a few narrow server reads and writes.
+7. A second client, `createAdminClient` in `src/lib/db/admin.ts`, uses the service role, which skips every policy. The comment at the top of that file lists every caller allowed to use it: the webhooks, the scheduled jobs, and a few narrow server reads and writes. Some of those run inside a signed in request, such as saving a chat message, reading plan limits, or the first cost pull after a cloud is connected.
 
 **Why this way, and what it cost.** A tenant filter written in application code works until one query forgets it, and nothing reports the miss. A policy in the database cannot be forgotten by a new query. The cost is that every new table needs its policies and grants written by hand, and a test file to prove them. A second cost: a session with no organization matches no rows, which looks exactly like an empty account. That is why the client refuses to run without one.
 
@@ -51,7 +51,7 @@ Two notes before reading.
 
 | Command | What it proves |
 |---|---|
-| `npm run db:start` then `npx vitest run tests/isolation` | 26 test files run against a real Postgres built from the migrations. Tokens are made in both claim shapes |
+| `npm run db:start` then `npx vitest run tests/isolation` | 26 test files. 25 run against a real Postgres built from the migrations, and `cron-route-auth.test.ts` needs no database. Tokens are made in both claim shapes |
 | Open `tests/isolation/tenant-isolation.test.ts` | Two organizations, real rows written first, then each tries to read the other's |
 | Open `tests/isolation/org-table-grants.test.ts` | An admin who tries to change a role is refused with error `42501` and the row is unchanged |
 
@@ -69,7 +69,7 @@ The suite does not skip when the database is missing. It fails and prints the co
 2. Every session must have an active organization. The organization switcher hides the personal workspace, and a session without an organization is sent to `/select-org`.
 3. Supabase is set up to trust Clerk's tokens directly. This is called third party auth. The app forwards the Clerk token as the database access token, so there is no second sign in and no copied user table.
 4. When an organization or a membership changes in Clerk, Clerk sends a webhook, which is a request it makes to Talvext. `src/app/api/webhooks/clerk/route.ts` checks its signature and rejects anything unsigned.
-5. `src/lib/db/clerk-sync.ts` applies six event types to `organizations` and `org_members` with the service role. Clerk's admin becomes `admin`. Everyone else becomes `member`.
+5. `src/lib/db/clerk-sync.ts` applies six event types to `organizations` and `org_members` with the service role. Clerk's admin becomes `admin`. Everyone else becomes `member`. When an organization is deleted, the same step first cancels its Stripe subscription, and tells the operator channel if that fails (`src/lib/billing/org-deletion.ts`).
 6. When a policy needs to know whether the caller is an admin, it calls `is_org_admin()` from migration 005. That function reads the `org_members` row. It does not read the role claim in the token.
 
 **Why this way, and what it cost.** The token says what Clerk believed when it issued the token. The `org_members` row is written only by the webhook, and no user session holds a verb that can change a role, so it is the safer authority. The cost is a short gap: a brand new organization exists in Clerk a moment before the webhook lands, and screens show it as empty until then. The schema accepts four roles (owner, admin, technician, member) but the product assigns only two today.
@@ -82,7 +82,7 @@ The suite does not skip when the database is missing. It fails and prints the co
 | `npx vitest run tests/auth-routes.test.ts` | Which paths need a session |
 | `npx vitest run tests/isolation/org-table-grants.test.ts` | No signed in session can write a role |
 
-**Not done.** The live site still runs on a Clerk development instance. A signed out visitor who opens `/dashboard` directly gets a 404 where a production instance would redirect to sign in. The steps to move are in [RUNBOOK.md](RUNBOOK.md), section 7.
+**Not done.** The live site still runs on a Clerk development instance. Checked on 27 December 2026: a signed out browser that opens `/dashboard` is redirected toward sign in, but a request with no browser behind it, such as `curl -sI https://talvext.com/dashboard` or a link preview, gets a 404. The steps to move are in [RUNBOOK.md](RUNBOOK.md), section 7.
 
 ---
 
@@ -110,10 +110,10 @@ The suite does not skip when the database is missing. It fails and prints the co
 7. The sweep performs the writes to `incidents` and `incident_events`, then sends alerts.
 8. It removes raw checks older than 30 days and keeps daily totals in `monitor_daily_rollups`.
 9. Last, it stamps the `sweep` row in `platform_heartbeat`. A heartbeat is a row a job writes each time it runs, so something else can tell the job is alive.
-10. Three things read that stamp. The dashboard shows a stale warning in place of its usual sentence when the stamp is older than 15 minutes. `/api/ops/heartbeat` answers 200 when fresh and 503 when stale. `.github/workflows/heartbeat.yml` calls that address every 30 minutes from GitHub.
-11. A new system gets one check right after it is saved (`src/lib/monitoring/first-check.ts`), so it does not sit at Pending until the next sweep.
+10. Three things read that stamp. The dashboard shows a stale warning in place of its usual sentence when the stamp is older than 15 minutes. `/api/ops/heartbeat` answers 200 when fresh and 503 when stale. `.github/workflows/heartbeat.yml` calls that address from GitHub. It is scheduled every 30 minutes, but GitHub runs schedules on a best effort basis. Measured over the 1,126 scheduled runs from 30 July to 27 December 2026, the usual gap was hours, the longest while the workflow was on was 11.9 hours, and GitHub switched it off for 47.9 days (8 November to 25 December) after 60 quiet days in the repository. So a dead sweep is noticed within hours, not minutes. An outside scheduler calling the same address would fix this.
+11. A new system gets one check right after it is saved (`src/lib/monitoring/first-check.ts`), so it does not sit at Pending until the next sweep. If that first check fails it does not count toward the two in a row. Only the sweep's checks do.
 
-**Why this way, and what it cost.** Waiting for a second failure means one dropped request does not page anyone. The cost is time: an outage opens five to ten minutes after the system really went down. The outage is dated from the first failure, so the recorded length stays true. The scheduler is outside the app because the hosting plan allows a scheduled call only once a day. The cost of that is a second copy of the secret, which has drifted once and stopped monitoring. The heartbeat and the outside watcher exist because of that fault.
+**Why this way, and what it cost.** Waiting for a second failure means one dropped request does not page anyone. The cost is time: an outage usually opens five to ten minutes after the system really went down, and one sweep later when a run starts just before a system is due. The outage is dated from the first failure, so the recorded length stays true. The scheduler is outside the app because the hosting plan allows a scheduled call only once a day. The cost of that is a second copy of the secret, which has drifted once and stopped monitoring. The heartbeat and the outside watcher exist because of that fault.
 
 **Check it yourself.**
 
@@ -138,10 +138,10 @@ The suite does not skip when the database is missing. It fails and prints the co
 1. An admin sets an email address and a Discord webhook address in Settings, Notifications. They are stored in `org_notification_settings`, which only admins can read.
 2. After the sweep writes an outage change, it calls `notifyIncidentEvent` in `src/lib/notifications/dispatch.ts`. That is the one place alerts fan out.
 3. Email goes through Resend (`email.ts`). Discord gets a card (`discord.ts`).
-4. A reopen inside the cooldown sends nothing, so a system that flaps does not flood the channel. Opens and closes always send.
+4. A reopen inside the cooldown sends nothing, so a system that flaps does not flood the channel. The cooldown never holds an open or a close. Email for opens and for closes are two settings an admin can switch off.
 5. An admin can pause alerts for one system for up to 24 hours (migration 021). Checks still run and outages still open. Only the messages are held. The database enforces the 24 hour limit.
 6. The same sweep warns when a system's TLS certificate is 14 days from expiry, 3 days from expiry, and expired, once each (migration 020).
-7. On plans that include it, the sweep also sends one digest email a day, at the time and in the time zone the organization chose.
+7. On plans that include it, the sweep also sends one digest a day, by email only, at the time and in the time zone the organization chose. A day with nothing to report sends none.
 8. Talvext's own failures go to a separate operator channel through `src/lib/ops/report.ts`. A customer's channel never receives them.
 
 **Why this way, and what it cost.** A failed send is logged and dropped. It never fails the sweep, because the outage record matters more than the message about it. The cost is that a lost alert is not retried. Outage alerts are on every plan, because a monitoring product that cannot tell someone their site is down is broken, not cheaper.
@@ -167,7 +167,7 @@ The suite does not skip when the database is missing. It fails and prints the co
 1. A member of staff writes a request on Get support. It becomes a row in `tickets` with their user id in `submitted_by`. The insert policy pins that column to the caller, so it cannot be forged.
 2. A member sees only their own tickets. An admin sees every ticket in the organization. Both rules are policies from migration 005.
 3. A ticket is open, in progress, resolved or canceled. Admins change the status. A member can mark their own ticket resolved, cancel it, or reopen it with a reason, through the database function `member_set_ticket_status` (migration 019).
-4. Every change writes a row to `ticket_events` through a trigger. A trigger is a database function that runs by itself when a row changes. No user can write that trail directly.
+4. Creating a ticket, changing its status and changing its owner each write a row to `ticket_events` through a trigger. Hiding a closed ticket from your own list does not. A trigger is a database function that runs by itself when a row changes. No user can write that trail directly.
 5. Ownership is two columns from migration 031, `owned_by` and `taken_at`. No user session has a grant to write them.
 6. An admin presses Take ticket. That calls the database function `take_ticket()`, which runs one statement: update the ticket where `owned_by` is null.
 7. If two admins press it at the same moment, the second waits for the first, finds the ticket taken, and updates nothing. The function returns `already_taken` and the screen says someone else just took it.
@@ -224,22 +224,22 @@ The suite does not skip when the database is missing. It fails and prints the co
 2. The customer creates the trust in their own cloud, with the commands on the connect page or with the Terraform modules in `infra/`.
    - Azure: an app registration with one federated credential, and the role Cost Management Reader on one subscription.
    - AWS: an identity provider and a role whose only action is `ce:GetCostAndUsage`.
-3. The admin pastes identifiers into the connect form. For Azure that is a tenant id, an app id and a subscription id. For AWS it is the role's name. None of these is a secret. They are stored in `azure_connections` or `aws_connections`.
+3. The admin pastes identifiers into the connect form. For Azure that is a tenant id, an app id and a subscription id. For AWS it is the role's full name (its ARN). None of these is a secret. They are stored in `azure_connections` or `aws_connections`.
 4. To read costs, `mintFederationAssertion` in `src/lib/azure/workload-identity.ts` asks Vercel for a token. The audience is built by `federationAudience` from the organization's own row id, which comes from the signed in session or the connection row. It never comes from the form.
 5. Azure exchanges the token for an access token. AWS exchanges it for credentials that last 15 minutes (`src/lib/aws/sts.ts`).
-6. Talvext reads the costs: Cost Management for Azure, one Cost Explorer call for AWS. Each is tried once, with no retry.
-7. `/api/cron/collect-costs` runs once a day from Vercel Cron. It handles each connection at most once per UTC day, oldest attempt first, and stops starting new ones after 35 seconds. Whatever it did not reach is still due on the next run.
+6. Talvext reads the costs: Cost Management for Azure, Cost Explorer for AWS. A failed pull is not retried. One pull can still be several requests: AWS answers in up to five pages, and when Azure answers 429 the pull asks a second Azure API once.
+7. `/api/cron/collect-costs` runs once a day from Vercel Cron. It skips a connection already tried that UTC day, takes the oldest attempt first, and stops starting new ones after 35 seconds. Two runs that overlap could both pull the same connection, because a run reads its list before it stamps. Whatever it did not reach is still due on the next run.
 8. Rows go to `azure_daily_costs` and `aws_daily_costs`. Azure savings tips from Azure Advisor go to `azure_recommendations`. Only admins of the organization can read them.
 9. An answer that is not complete fails the whole pull, and the last complete numbers stay.
 10. Three alerts use the same email and Discord channels: the month passed its budget, a day cost far more than usual, and an Azure client secret is about to expire.
-11. A new connection is read once right after it is saved (`first-pull.ts`), so the page does not sit empty for a day.
+11. A new connection is read once right after it is saved (`first-pull.ts`), so the page does not sit empty for a day. That makes two writers of the cost rows: this pull and the daily job.
 12. The job stamps its own heartbeat row, `costs`. The monitoring sweep imports no cloud code at all.
 
 **Why this way, and what it cost.**
 
 - A secret that is never stored cannot leak from a backup and never needs rotating. The cost is a harder setup for the customer, and trust in the host's token service.
 - Every customer trusts the same app, so the issuer and subject are the same for all of them. Without a per organization audience, an admin could type another customer's identifiers and read their bill. The audience closes that, and it is the customer's own cloud that refuses the wrong token.
-- AWS bills the customer about a cent for each cost request. That is why there is one attempt a day and no retry.
+- AWS bills the customer about a cent for each cost request. That is why there is one pull a day and no retry.
 - A low total is worse than no total, because an admin would set a budget against it and never get an alert. That is why an unfinished answer is refused whole.
 - Cost collection used to run inside the monitoring sweep. A slow cloud could hold the sweep past its time limit so that the heartbeat was never written. It is now a separate job.
 - Azure can also be connected with a client secret, for a tenant that cannot use federation. The secret is encrypted the same way as an AI key. AWS has no such option.
@@ -254,13 +254,13 @@ The suite does not skip when the database is missing. It fails and prints the co
 | `npx vitest run tests/first-pull.test.ts tests/azure-pull.test.ts tests/aws-pull.test.ts` | The pull, the stamps, and the refusal of a partial answer |
 | `npx vitest run tests/isolation/azure-isolation.test.ts tests/isolation/aws-isolation.test.ts tests/isolation/cost-collection-isolation.test.ts` | One organization cannot read or reach another's connection or costs |
 
-**Not done.** None of this has run against a real Azure subscription or AWS account. The tests use recorded answers. Whether Vercel gives the identity token to a scheduled job is read from its documentation and not yet observed. Nothing outside the deployment watches the `costs` heartbeat row.
+**Not done.** The Azure cost API was called against a real subscription once, with a client secret, on 8 September 2026. The federated connection, the daily job and everything on AWS have not run against a real cloud. Their tests use answers written by hand. Whether Vercel gives the identity token to a scheduled job is read from its documentation and not yet observed. Nothing outside the deployment watches the `costs` heartbeat row.
 
 ---
 
 ## 8. Terraform and CI
 
-**What it is.** The cloud setup a customer applies is written as code, and every pull request is checked by five automated jobs before it can merge.
+**What it is.** The cloud setup a customer applies is written as code, and every pull request is checked by five automated jobs before it can merge. One of them runs once for each Terraform module, so GitHub shows six runs.
 
 **How it works.**
 
@@ -275,7 +275,7 @@ Neither creates a password, a key or a user. `terraform destroy` removes the acc
 
 | CI job in `.github/workflows/ci.yml` | What it does |
 |---|---|
-| `quality` | Starts a real Postgres from the migrations, then runs the type check, lint, every test and the production build |
+| `quality` | Starts a real Postgres from the migrations, then runs the type check, lint, every Vitest test and the production build. The browser specs in `tests/e2e/` are not part of it |
 | `secret-scan` | Runs gitleaks with the full git history fetched, so a secret in an older commit is found too |
 | `dependency-audit` | Fails on a high or critical advisory in a package that ships to users |
 | `migration-drift` | Compares the migration files with what the hosted database has recorded as applied |
@@ -299,10 +299,10 @@ Three more guards sit around CI.
 | Command | What it proves |
 |---|---|
 | `npx vitest run tests/infra-terraform.test.ts tests/ci-dependency-audit.test.ts tests/precommit-hook.test.ts tests/migration-drift.test.ts tests/env-hygiene.test.ts` | The modules create no secret, and each guard is wired as described |
-| `cd infra/azure-cost-reader && terraform init -backend=false && terraform test` | The least privilege tests. Needs Terraform 1.9.8 |
+| `cd infra/azure-cost-reader && terraform init -backend=false && terraform test` | The least privilege tests. Needs Terraform 1.7.0 or newer. 1.9.8 is the version CI pins |
 | The Actions tab of the repository | The last run of each job |
 
-On 27 December 2026 all five jobs passed on `main` and on the open pull request for this branch.
+On 27 December 2026 all six runs passed on `main` ([run](https://github.com/islamelsayed0/TALVEXT/actions/runs/52127786238)) and on [pull request 88](https://github.com/islamelsayed0/TALVEXT/pull/88) for this branch ([run](https://github.com/islamelsayed0/TALVEXT/actions/runs/52157346155)).
 
 **Not done.** The browser specs in `tests/e2e/` do not run in CI. They are run by hand against a running app.
 
@@ -341,7 +341,7 @@ On 27 December 2026 all five jobs passed on `main` and on the open pull request 
 | `npx vitest run tests/stripe-sync.test.ts tests/stripe-webhook-route.test.ts tests/stripe-mode.test.ts` | Events map to the right plan, and bad signatures are refused |
 | `npx vitest run tests/isolation/billing-isolation.test.ts tests/isolation/managed-ai-isolation.test.ts` | Only an organization's own admins read its billing row, and nobody signed in can write it |
 
-**Not done.** Everything in the repository runs against Stripe test mode. Going live is a manual switch behind recorded conditions, and the landing page does not link to the pricing page until then. There is no way in the app to give one organization a plan at no charge. The only writers of `org_billing` are the Stripe webhook and the terms acceptance.
+**Not done.** The live site is set up with Stripe test keys. The code would accept live keys, so test mode is a setting and not something the repository enforces. Going live is a manual switch behind recorded conditions, and the landing page does not link to the pricing page until then. There is no way in the app to give one organization a plan at no charge. Two things write `org_billing`: the Stripe webhook writes the plan and its limits, and checkout writes the latest acceptance of the terms, one per organization.
 
 ---
 
@@ -357,10 +357,10 @@ On 27 December 2026 all five jobs passed on `main` and on the open pull request 
 | Focus is always visible | One `:focus-visible` rule in `globals.css`. The utility class `outline-none` would silently beat it, so `tests/a11y-foundation.test.ts` fails if that class appears anywhere |
 | One h1 and one main region per page | The shared kit in `src/app/dashboard/_shell/table.tsx` provides both, and a skip link in the root layout jumps to the main region |
 | Lint | `eslint-plugin-jsx-a11y` runs in the CI lint step |
-| A scan of the running app | `tests/e2e/accessibility.spec.mjs` runs axe on 8 public pages and 3 signed in pages. Any finding rated serious or critical fails it. No rule is excluded |
+| A scan of the running app | `tests/e2e/accessibility.spec.mjs` runs axe on 8 public pages and 3 signed in pages. Any finding rated serious or critical fails it. No rule is excluded. Without a saved sign in session it reports the 3 signed in pages as skipped. It is run by hand, not in CI |
 | A keyboard pass | axe does not check that a focus ring exists, so each change is tabbed through by hand |
 
-**Why this way, and what it cost.** A public commitment that nothing checks goes stale without anyone noticing. Putting the rules in tests means the build fails when one breaks. The cost is that some rules cannot be automated. Whether a focus ring is hidden under another element is found only by using the keyboard. The last keyboard pass found exactly that fault on a phone, where a focused row sat half under the assistant button.
+**Why this way, and what it cost.** A public commitment that nothing checks goes stale without anyone noticing. Putting the first four rules in tests and lint means CI fails when one breaks. The cost is that the last two are not automated gates: the scan and the keyboard pass depend on someone running them. Whether a focus ring is hidden under another element is found only by using the keyboard. The last keyboard pass found exactly that fault on a phone, where a focused row sat half under the assistant button.
 
 **Check it yourself.**
 
@@ -378,11 +378,11 @@ On 27 December 2026 all five jobs passed on `main` and on the open pull request 
 
 | Part | What it is | Where |
 |---|---|---|
-| Audit log | An append only record of sensitive actions. Triggers write it in the same transaction as the change. A trigger refuses every update and delete, including from the service role | Migration 013, `tests/isolation/audit-log-isolation.test.ts` |
+| Audit log | An append only record of sensitive actions. Triggers write it in the same transaction as the change. A trigger refuses every update, and every delete except the one that removes a whole organization. That holds for the service role too. An entry made by a webhook has no actor, and an entry about a deleted system or inventory item keeps its name | Migration 013, `tests/isolation/audit-log-isolation.test.ts` |
 | Public status page | A page anyone can open for an organization that turned it on. It reads as `anon`, which can select a few named columns and nothing else | Migration 011, `src/app/status/[slug]/`, `tests/isolation/status-page-isolation.test.ts` |
 | Inventory | Stock on hand with a minimum level. Running low is worked out when read, never stored. Admin only | Migration 016, `tests/isolation/inventory-isolation.test.ts` |
 | Rate limits | A sliding window held in memory, per server instance | `src/lib/rate-limit.ts`, `tests/rate-limit.test.ts` |
-| Logging | One module writes every log line as one line of JSON. It never carries an organization id, an address or key material | `src/lib/log.ts`, `tests/log.test.ts` |
+| Logging | One module writes every log line as one line of JSON, and takes only flat values, so no object or stack trace can be logged. Callers pass names, counts and error class names. The exception: the two webhooks and the sweep log a database error message as text, and one Stripe sync error can hold a Clerk organization id | `src/lib/log.ts`, `tests/log.test.ts` |
 | Screens | Each route's `page.tsx` fetches and decides. A pure component in `ui.tsx` draws, so it can be tested with no session and no database | `src/app/dashboard/`, the `*-screen.test.tsx` files |
 
 ---
@@ -405,9 +405,9 @@ Each of these is recorded in [DECISIONS.md](DECISIONS.md) or [DEPLOY_LOG.md](DEP
 
 | Area | Open |
 |---|---|
-| Cloud costs | No run against a real Azure subscription or AWS account |
+| Cloud costs | One call to the Azure cost API against a real subscription, in September 2026. No run of the federated connection, the daily job or anything on AWS against a real cloud |
 | Signed in screens | Rebuilt and tested as static renders. Not yet checked in a signed in session with real data. Settings, the assistant chat and the add and edit forms still have the older look |
-| Billing | Test mode only. No way to waive a plan for one organization |
+| Billing | Stripe test keys only. No way to waive a plan for one organization |
 | Sign in | Clerk development instance on the live site |
 | Database | One Supabase project backs development, preview and production. No point in time recovery on the free plan |
 | Backups | A manual dump. The restore was run once, on 30 July 2026, and the isolation suite passed against the restored data |

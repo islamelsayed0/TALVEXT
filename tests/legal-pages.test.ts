@@ -8,11 +8,15 @@ import { ACCESSIBILITY } from '@/app/(legal)/_content/accessibility'
 import { PRIVACY, PROCESSORS } from '@/app/(legal)/_content/privacy'
 import { TERMS, TERMS_EFFECTIVE } from '@/app/(legal)/_content/terms'
 import { markdownPlainText, type MarkdownBlock } from '@/lib/articles/markdown'
+import { HISTORY_LIMIT } from '@/lib/chat/engine'
+import { MAX_GROUNDING_ARTICLES } from '@/lib/chat/retrieval'
+import { HEATMAP_DAYS, INCIDENT_DAYS } from '@/lib/db/status-page'
 import {
   documentBlocks,
   findPlaceholders,
   type LegalDocument,
 } from '@/lib/legal/documents'
+import { RETENTION_DAYS } from '@/lib/monitoring/retention'
 import { DocumentPage } from '@/app/(legal)/ui'
 
 /**
@@ -296,9 +300,9 @@ describe('what the terms and the privacy policy must say', () => {
       'not a person',
       'Its answers can be wrong',
       // What leaves Talvext.
-      'your message, as you typed it',
+      'your message;',
       'earlier messages from the same conversation',
-      'short excerpts from up to three',
+      'a short excerpt of up to three',
       'We do not add your name, your email address, or your organization\'s name',
       // Which provider, under whose key.
       'Anthropic, OpenAI, or Google',
@@ -402,15 +406,114 @@ describe('what the terms and the privacy policy must say', () => {
       month: 'long',
       day: 'numeric',
     }).format(new Date(Date.UTC(year, month - 1, day)))
+    // Written out here, not worked out, so a revision has to change this
+    // line too. Any well formed date used to pass.
+    expect(human).toBe('December 27, 2026')
     for (const doc of [TERMS, PRIVACY]) {
       expect(doc.source).toContain(`**Effective date:** ${human}`)
-      expect(doc.source).toMatch(/\*\*Last updated:\*\* [A-Z][a-z]+ \d{1,2}, \d{4}/)
+      expect(doc.source).toContain('**Last updated:** December 27, 2026')
     }
+  })
+
+  it('has exactly the sections it is meant to have, in order', () => {
+    // Other tests find a section by its heading and would pass with a
+    // different section missing. These are the whole lists.
+    const headings = (doc: LegalDocument) =>
+      documentBlocks(doc)
+        .filter((b) => b.kind === 'heading')
+        .map((b) => markdownPlainText([b]).trim())
+    expect(headings(TERMS)).toEqual([
+      '1. The Service',
+      '2. Eligibility, Accounts, and Organizations',
+      '3. Monitoring, Alerts, and Incident Data',
+      '4. AI Features and Bring Your Own Key (BYOK)',
+      '5. Customer Content, Data, and Security',
+      '6. Acceptable Use',
+      '7. Prohibited Data; No PHI Without a BAA',
+      '8. Schools and Student Data',
+      '9. Fees, Payment, and Automatic Renewal',
+      '10. Beta and Early Access',
+      '11. Intellectual Property',
+      '12. Copyright Complaints (DMCA)',
+      '13. Outside Services',
+      '14. Accessibility',
+      '15. Communications and Alert Delivery',
+      '16. Privacy',
+      '17. Disclaimer of Warranties',
+      '18. Limitation of Liability',
+      '19. Indemnification',
+      '20. Suspension and Termination',
+      '21. Dispute Resolution; Governing Law',
+      '22. General',
+      'Contact',
+    ])
+    expect(headings(PRIVACY)).toEqual([
+      '1. Information We Collect',
+      '2. How We Use Information',
+      '3. AI Features',
+      '4. How We Share Information',
+      '5. Cookies and Tracking',
+      '6. Status Pages',
+      '7. Data Retention and Deletion',
+      '8. Security and Breach Notice',
+      '9. Your Rights and Choices',
+      '10. International Transfers',
+      '11. Children and Schools',
+      '12. Changes to This Policy',
+      'Contact',
+    ])
+  })
+})
+
+describe('the numbers on the privacy page are the numbers in the code', () => {
+  // The phrase checks above would keep passing if a constant moved and the
+  // page did not. These read the constants themselves, so changing one
+  // without changing the sentence beside it fails here.
+
+  /** Small counts are spelled out in the copy; larger ones are digits. */
+  const spelled = (n: number) =>
+    ['zero', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten'][n] ??
+    String(n)
+
+  it('states how much of a conversation is sent to the AI provider', () => {
+    const ai = section(PRIVACY, /^3\. AI Features/)
+    expect(ai).toContain(
+      `earlier messages from the same conversation, up to the last ${HISTORY_LIMIT};`,
+    )
+    // The title and the category travel with each excerpt (composeGrounding).
+    expect(ai).toContain(
+      `the title, the category, and a short excerpt of up to ${spelled(MAX_GROUNDING_ARTICLES)} of your organization's published help documents`,
+    )
+  })
+
+  it('states how far back the public status page reaches', () => {
+    const status = section(PRIVACY, /^6\. Status Pages$/)
+    expect(status).toContain(`daily uptime for the last ${HEATMAP_DAYS} days`)
+    // The page prints when an outage started and how long it lasted, not
+    // the time it ended.
+    expect(status).toContain(
+      `when each outage in the last ${INCIDENT_DAYS} days started and how long it lasted`,
+    )
+    // The two windows belong to the page's query, not to the database rule
+    // behind it (migration 011 has no date bound), and the page says so.
+    expect(status).toContain('Older history of the same kind')
+    expect(status).toContain('it is public too')
+  })
+
+  it('states how long raw check results are kept', () => {
+    const retention = section(PRIVACY, /^7\. Data Retention and Deletion$/)
+    expect(retention).toContain(
+      `Raw results of monitor checks are deleted by a scheduled job once they are ${RETENTION_DAYS} days old.`,
+    )
   })
 })
 
 describe('every outside service the code reaches is named on the privacy page', () => {
   const ROOT = path.resolve(__dirname, '..')
+
+  /** The page's own evidence list. Left out of the scan below, so that an
+   * entry there can never count as proof of itself. */
+  const PRIVACY_SOURCE = path.join('src', 'app', '(legal)', '_content', 'privacy.ts')
 
   function walk(dir: string, out: string[] = []): string[] {
     for (const name of readdirSync(path.join(ROOT, dir))) {
@@ -422,14 +525,19 @@ describe('every outside service the code reaches is named on the privacy page', 
   }
 
   /** Every outside host written in src: anything after https://, plus AWS
-   * endpoints, which the signing code holds as a bare host name. */
+   * endpoints and Discord's webhook hosts, which the code holds as bare
+   * host names. */
   function hostsInSource(): Map<string, string> {
     const found = new Map<string, string>()
     for (const file of walk('src')) {
+      if (file === PRIVACY_SOURCE) continue
       const source = readFileSync(path.join(ROOT, file), 'utf8')
       const patterns = [
         /https:\/\/([a-z0-9][a-z0-9.-]*\.[a-z]{2,})/gi,
         /['"`]([a-z0-9][a-z0-9.-]*\.amazonaws\.com)['"`]/gi,
+        // Discord's two webhook hosts, which the URL check holds as bare
+        // names. discordapp.com is the older one and is still accepted.
+        /['"`]((?:[a-z0-9-]+\.)?discord(?:app)?\.com)['"`]/gi,
       ]
       for (const pattern of patterns) {
         for (const match of source.matchAll(pattern)) {
@@ -457,6 +565,32 @@ describe('every outside service the code reaches is named on the privacy page', 
     'store.example.com': 'a placeholder in example copy',
   }
 
+  /**
+   * Outside services that hold something of ours and leave no trace in src
+   * or package.json, so the two scans above can never find them. Kept by
+   * hand: add a line when such a service is taken on, and the page has to
+   * name it before this passes.
+   */
+  const NO_CODE_FOOTPRINT: ReadonlyArray<{ service: string; holds: string; pageSays: string }> = [
+    {
+      service: 'GitHub',
+      holds:
+        'the source, the CI runs, the watcher workflow, and SUPABASE_DB_URL as a repository secret for the migration check',
+      pageSays: 'GitHub holds our source code and runs our automated checks',
+    },
+    {
+      service: 'GitHub, the database credential',
+      holds: 'see above; the credential is the part a reader most needs to know',
+      pageSays: 'It also holds a credential for the database',
+    },
+    {
+      service: 'the outside scheduler (cron-job.org)',
+      holds:
+        'CRON_SECRET and the sweep address. Its own name carries a hyphen, which the house rule keeps off this page, so it is named by what it does',
+      pageSays: 'An outside scheduler starts our monitoring checks',
+    },
+  ]
+
   const claimedPackages = new Set(PROCESSORS.flatMap((p) => p.evidence.packages ?? []))
   const claimedHosts = new Set(PROCESSORS.flatMap((p) => p.evidence.hosts ?? []))
 
@@ -466,6 +600,23 @@ describe('every outside service the code reaches is named on the privacy page', 
     for (const p of PROCESSORS) {
       expect(sharing, `privacy page does not name ${p.name}`).toContain(`${p.name} (${p.role}). ${p.receives}`)
     }
+  })
+
+  it('names the services that have no footprint in the code', () => {
+    const sharing = section(PRIVACY, /^4\. How We Share Information$/)
+    for (const { service, pageSays } of NO_CODE_FOOTPRINT) {
+      expect(sharing, `privacy page does not name ${service}`).toContain(pageSays)
+    }
+  })
+
+  it('says that our own error reports go to Discord whatever an admin has set', () => {
+    // OPS_DISCORD_WEBHOOK (src/lib/ops/report.ts) is platform level. Discord
+    // is listed as a service an admin turns on, so without this sentence the
+    // page would say Discord receives nothing until an admin acts.
+    const sharing = section(PRIVACY, /^4\. How We Share Information$/)
+    expect(sharing).toContain('Our own error reports also go to Discord, whatever your organization has set up')
+    expect(sharing).toContain('we send a report to a private Discord channel that only we read')
+    expect(sharing).toContain("Stripe's identifier for that subscription")
   })
 
   it('claims every runtime dependency that reaches an outside service', () => {

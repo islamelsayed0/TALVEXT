@@ -6,9 +6,9 @@ The pictures of each screen are in [reports/signed-in-screens](reports/signed-in
 
 ## The one timing fact
 
-A single failed check never opens an outage. The first failure is noted, and the next sweep checks again. The sweep runs every five minutes, so an outage opens **five to ten minutes** after a system really goes down.
+A single failed check never opens an outage. The first failure is noted, and the next sweep checks again. The sweep runs every five minutes, so an outage usually opens **five to ten minutes** after a system really goes down, and sometimes one sweep later. Nothing promises the time.
 
-That does not fit inside a ten minute demo if the clock starts when people sit down. So break one system about eight minutes before you start, and say that you did. The wait is the design: one dropped request should not page anyone.
+That does not fit inside a ten minute demo if the clock starts when people sit down. So break one system about fifteen minutes before you start, do not start until Outages shows it open, and say that you did. The wait is the design: one dropped request should not page anyone.
 
 ## Set up once
 
@@ -25,7 +25,7 @@ The free plan allows two systems. Keep one slot free for the system you add in s
 
 ### A system you can break
 
-Talvext refuses to check private and internal addresses. You cannot point it at localhost, an address on your own network, or a tunnel to your laptop. It must be a real public address.
+Talvext refuses to check private and internal addresses. You cannot point it at localhost or an address on your own network. It must be a public address. Give the system a five minute interval, the shortest, or the wait gets longer.
 
 The simplest choice is a small static page on a Vercel project you own. Turn deployment protection on to break it. It then answers 401 at once, and one click undoes it. Anything that is not an answer in the 200 range within ten seconds counts as down.
 
@@ -35,11 +35,11 @@ Do not edit a system's address to point at something already broken. The screens
 
 | When | Do this |
 |---|---|
-| 15 minutes before | Open https://talvext.com/api/ops/heartbeat. It must answer 200. A 503 means the sweep is stale and nothing below will work. See [RUNBOOK.md](RUNBOOK.md), section 1 |
-| 12 minutes before | Sign in from the home page. Check the dashboard sentence, then press Ask Talvext and ask one throwaway question |
-| 8 minutes before | Break the system. Note the time |
+| 20 minutes before | Open https://talvext.com/api/ops/heartbeat. It must answer 200. A 503 means the sweep is stale, or its heartbeat could not be read, and nothing below will work. See [RUNBOOK.md](RUNBOOK.md), section 1 |
+| 17 minutes before | Sign in from the home page. Check the dashboard sentence, then press Ask Talvext and ask one throwaway question |
+| 15 minutes before | Break the system. Note the time |
 | 5 minutes before | Open your tabs: the dashboard, the broken address, your inbox, your Discord channel, and one private window for the status page |
-| 1 minute before | Systems should show the broken one as Down. If it still says Up, the first sweep has not landed. Wait for it |
+| 1 minute before | Outages should show the broken system with an open outage. If it does not, wait. Do not present the outage until it is there |
 
 ## The walk through
 
@@ -59,7 +59,7 @@ Do not edit a system's address to point at something already broken. The screens
 
 **Do.** Systems, Add a system. Give it a name people will know and paste the address. Leave the interval at five minutes, which is the shortest. Save. Then, in the tab with the address open, turn on deployment protection and reload so people see it fail.
 
-**What it shows.** A new system is checked once right after it is saved, so Pending lasts a moment. Say plainly that the system you broke for the demo is another one, eight minutes ago, because an outage needs two failed checks in a row.
+**What it shows.** A new system is checked once right after it is saved, so Pending lasts a moment. Say plainly that the system you broke for the demo is another one, before you started, because an outage needs two failed checks in a row from the sweep.
 
 ### 4. Documents and the assistant (about 2 minutes)
 
@@ -85,17 +85,17 @@ Replies are not streamed, so a long one arrives all at once.
 
 **Do.** Settings, Audit.
 
-**What it shows.** The status page change from step 6 is at the top, and the ticket you took is below it. The log covers role and tag changes, AI key changes, status page and notification settings, documents, inventory, deleted systems, paused alerts, cloud connections, and ticket status and ownership. It does not hold outages, which have their own timeline, or anything a person wrote. It is append only. A database trigger refuses every update and delete, including from the service role.
+**What it shows.** The status page change from step 6 is at the top, and the ticket you took is below it. The log covers role and tag changes, AI key changes, status page and notification settings, documents, inventory, deleted systems, paused alerts, cloud connections, and ticket status and ownership. It does not hold outages, which have their own timeline, or the text of tickets and conversations. An entry can keep a name a person chose, such as the name of a deleted system. It is append only. A database trigger refuses every update, and every delete short of removing the whole organization, and that holds for the service role too.
 
 ### 8. Usage and billing (about 45 seconds)
 
 **Do.** Settings, Usage. Then Settings, Billing.
 
-**What it shows.** Usage counts messages, tokens, checks and seats. It only displays. Billing shows the plan and its limits. Everything in this repository runs against Stripe test mode, so no real money moves.
+**What it shows.** Usage counts messages, tokens, checks and seats. It only displays. Billing shows the plan and its limits. The live site uses Stripe test keys, so no real money moves.
 
 ### Optional. Cloud costs
 
-Open Cloud costs only if a real subscription or account is connected. The feature is part of the Business plan, and it has not yet been run against a live Azure subscription or AWS account. If it is not connected, say so and show the pictures in [reports/cloud-costs](reports/cloud-costs/README.md).
+Open Cloud costs only if a real subscription or account is connected. The feature is part of the Business plan. The federated connection and the daily job have not yet run against a live Azure subscription or AWS account. If it is not connected, say so and show the pictures in [reports/cloud-costs](reports/cloud-costs/README.md).
 
 ## Afterwards
 
@@ -108,11 +108,11 @@ Open Cloud costs only if a real subscription or account is connected. The featur
 
 | What you see | What it means | What to do |
 |---|---|---|
-| The heartbeat answers 503 before you start | The sweep is stale. No system will be checked and no outage will open | Do not start. [RUNBOOK.md](RUNBOOK.md), section 1 |
-| A system stays Pending | Its first check did not land and the sweep is not running | Check the heartbeat. Use an outage that already exists |
+| The heartbeat answers 503 before you start | The sweep is stale, or its heartbeat row could not be read. Assume no system will be checked and no outage will open | Do not start. [RUNBOOK.md](RUNBOOK.md), section 1 |
+| A system stays Pending | Its first check did not land, and no sweep has reached it yet | Check the heartbeat. Use an outage that already exists |
 | The outage never opens | The address is answering in the 200 range. Deployment protection can take a moment, and your browser may show a cached page | Reload the address. If it answers 200, Talvext is right |
-| No email arrives | The email settings on the server are missing, the open alert is switched off, or the cooldown held it | Show the Discord message. The two channels are set up separately on purpose |
+| No email arrives | The email settings on the server are missing, the email for opens is switched off, or alerts for that system are paused | Show the Discord message. The two channels are set up separately on purpose |
 | The assistant says it needs a key | The organization has no provider key | You cannot fix this live. Skip to step 6 |
-| A direct link returns 404 | The live site runs on a Clerk development instance, which answers 404 to a signed out direct link | Start from the home page |
+| A direct link returns 404 | The live site runs on a Clerk development instance. Checked on 27 December 2026: a signed out browser is redirected toward sign in, and a request with no browser behind it, such as a link preview, gets 404 | Start from the home page |
 
 If something breaks that you cannot explain, say so and move on. The decision log records what broke in production before and what was done about it.
