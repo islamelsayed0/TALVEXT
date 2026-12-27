@@ -6,6 +6,64 @@ future work; do not log routine implementation details.
 
 ---
 
+## 2026-12-27 — Every signed in screen rebuilt to the approved look, from one shared kit
+
+**Decided: the look the owner approved on the local preview is what the real
+screens are, and they are all built from one small kit.** Until now only the
+dashboard carried that look. The screens approved beside it were hand written
+sketches with sample data, so the live app still showed the older card layout
+on Get support, My requests, Tickets, Documents, Inventory, Systems, Outages
+and the pages behind each row. The owner reviewed the live site, found it did
+not match what had been approved, and asked for the approved screens to be the
+real ones.
+
+What was done:
+
+- **One kit.** `src/app/dashboard/_shell/table.tsx` holds the head of a
+  screen (one h1, one sentence that says where things stand), the segmented
+  filters with their counts, the glass panel a table sits on, and the cell,
+  link and pill classes. The dashboard was the source; it now imports them
+  like every other screen.
+- **Pages decide, screens draw.** Each `page.tsx` fetches and decides. The
+  markup lives in a pure `...Screen` component in the route's `ui.tsx`, which
+  takes values and server actions as props and can be rendered in a test with
+  no session and no database. That is also how the local preview is made: the
+  same components, rendered with sample data.
+- **Nothing drawn that is not real.** A control in a sketch with nothing
+  behind it in the app was left out: topic chips and routing to teams, adding
+  a picture, a board view of tickets, departments on documents, an owner on an
+  outage. The sketch line "goes to the right team" became "goes straight to
+  your IT team", because there are no teams yet.
+- **Documents is a file organizer.** The owner asked for this after seeing the
+  flat table. A folder is the document's category, opened in place with the
+  browser's own disclosure element, so it works with no script and with the
+  keyboard. The row of category pills is gone because the folders are the
+  categories; an address that carries `category` still narrows the list.
+- **The recent checks strip stays, and says more.** The owner asked to keep
+  it on Systems and to add it to the dashboard. A check that answered is a
+  tall mark and one that failed is a short one, so the strip no longer relies
+  on color, and a hidden sentence gives the same checks in words.
+- **Sentences only claim what the data supports.** "Your one system is not
+  down" was wrong for a system that had never been checked or was paused. The
+  sentences on Systems and on the dashboard are now built from all four
+  counts and say "up" only for what is up.
+- **One clock.** Lists and the pages behind them show the organization's
+  time in the same words. The detail pages used to show UTC.
+- **A phone keeps the data.** Where a column is hidden on a narrow screen,
+  its value rides in the quiet line under the row's name.
+- **Product words.** People read "system" and "outage". The outage timeline
+  now writes its events in those words, and the three sentences already
+  stored in the old wording are translated when shown. Alert emails and
+  Discord messages still say "monitor"; that is a separate change.
+
+An outside review of the first pass found two faults that would have blocked
+it (the false all clear above, and the missing category control, which was
+answered by the folders) and thirteen lesser ones, which were fixed before the
+branch was pushed. Not rebuilt in this pass: the settings screens, the
+assistant chat, and the add and edit forms.
+
+---
+
 ## 2026-12-27 — Sixteen look and feel rules, and the sign in page rebuilt to meet them
 
 **Decided: the site is held to sixteen rules about how it looks and moves,
