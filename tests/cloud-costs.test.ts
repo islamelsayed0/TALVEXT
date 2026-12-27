@@ -571,6 +571,33 @@ describe('costsHero', () => {
     expect(costsHero({ ...base, pull: { kind: 'waiting' } }).title).toBe('Waiting on Azure')
   })
 
+  it('promises the first numbers within a day, which is how often costs are read', () => {
+    // Costs are collected by a daily job, so a connection made just after
+    // today's run waits for tomorrow's. The sentence used to say a few
+    // minutes, which was true only while the pull rode the five minute sweep.
+    const h = costsHero({ ...base, pull: { kind: 'waiting' } })
+    expect(h.subtitle).toContain('once a day')
+    expect(h.subtitle).toContain('within a day')
+    expect(h.subtitle).not.toMatch(/minutes/)
+    expect(h.subtitle).not.toContain('-')
+  })
+
+  it('says the first read is under way, since a save starts one', () => {
+    // Waiting is now the short gap while the pull made at save is still
+    // running, so the page says to look again before it talks about a day.
+    const h = costsHero({ ...base, pull: { kind: 'waiting' } })
+    expect(h.subtitle).toContain('reading its costs now')
+    expect(h.subtitle).toContain('Reload this page')
+    expect(h.subtitle.indexOf('Reload this page')).toBeLessThan(h.subtitle.indexOf('once a day'))
+  })
+
+  it('tells the admin a refused first pull can be tried again by connecting again', () => {
+    const azure = costsHero({ ...base, pull: { kind: 'failed-first' } })
+    expect(azure.subtitle).toContain('Connect the subscription again')
+    expect(azure.subtitle).toContain('tries again tomorrow')
+    expect(azure.subtitle).not.toContain('-')
+  })
+
   it('says so when the first pull was refused', () => {
     const h = costsHero({ ...base, pull: { kind: 'failed-first' } })
     expect(h.title).toBe('Azure said no')

@@ -2,8 +2,8 @@
  * Pure logic for Azure cost monitoring (BRD F23): the daily due check, the
  * pull window, and the shaping of Cost Management query rows into the daily
  * rollups migration 026 stores. No I/O here, the cert-alerts construction:
- * everything is testable with plain values, and the sweep route owns every
- * read and write.
+ * everything is testable with plain values, and the cost collection route
+ * owns every read and write.
  *
  * Vocabulary, for anyone new to Azure: Cost Management is Azure's billing
  * query API. Asked for "actual cost, daily granularity, grouped by service
@@ -21,7 +21,10 @@ export const AZURE_TOP_SERVICES_LIMIT = 10
 
 /** How many pages of a paginated cost query the pull will follow. One page
  * holds 1000 rows, a day-by-service window is rarely over two pages, and a
- * bound keeps a pathological answer from pinning the sweep. */
+ * bound keeps a pathological answer from pinning the collection run. An
+ * answer with more pages than this is refused whole (cost-client.ts): the
+ * pull fails and what was stored before stays, because the first five pages
+ * of a longer answer add up to a total that is too low and looks real. */
 export const AZURE_MAX_QUERY_PAGES = 5
 
 /** One row of the Cost Management answer, already named. */
@@ -51,9 +54,9 @@ function utcDateString(ms: number): string {
 /**
  * One pull attempt per subscription per UTC day, success or failure. The
  * stamp is last_pull_at (every attempt moves it), so a failed morning pull
- * does not turn the five minute sweep into 288 failing Azure calls a day;
- * the next attempt is tomorrow and the staleness banner tells the admin the
- * truth in the meantime.
+ * does not turn into a failing Azure call on every run of the job, however
+ * often it is scheduled; the next attempt is tomorrow and the staleness
+ * banner tells the admin the truth in the meantime.
  */
 export function azurePullDue(lastPullAtIso: string | null, nowMs: number): boolean {
   if (lastPullAtIso === null) return true

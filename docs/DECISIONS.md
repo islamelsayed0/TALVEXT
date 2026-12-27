@@ -6,6 +6,182 @@ future work; do not log routine implementation details.
 
 ---
 
+## 2026-12-26 — A cloud connection is read the moment it is saved
+
+Follows the entry below. Moving cost collection to a daily job left a new
+connection with nothing to show for up to a day. This closes that gap
+without bringing the cloud back into the monitoring sweep.
+
+**Decided: the connect action starts one pull for the connection it just
+saved.** It is the same pull the daily job makes, through the same code:
+the whole answer or nothing, the same stamps, the same writes on the
+service role through `src/lib/db/cost-collection.ts`. The action waits up
+to eight seconds for it, so the page usually opens with numbers on it. Past
+that the pull carries on behind the response and the page says to reload.
+The pattern is the one a new monitor already uses for its first check.
+
+**Decided: only a connection that has never had a good pull.** The rule is
+one column: `last_success_at` is null. A new connection is pulled. Saving a
+connection the daily job already reads pulls nothing, which matters on AWS,
+where each cost request is billed to the customer. When the first try is
+refused, usually because the cloud has not finished handing the new sign in
+its role, connecting again is the retry, and the page says so.
+
+**Decided: a pull and nothing more.** No spend alert, no expiry warning and
+no savings tips at save. Those stay with the daily job. The job's heartbeat
+is not touched either: that row says the scheduled job ran, and one admin
+pressing Save must not make it look alive.
+
+**It cannot fail the save.** The connection is stored before the pull
+starts. Whatever the pull does, including a deployment missing its own
+service role key, is logged by name and costs the wait until the next daily
+run.
+
+**Whose organization.** The row is found by the organization the save
+resolved from the signed in session, together with the subscription or
+account. Nothing from the form picks the organization.
+tests/isolation/cost-collection-isolation.test.ts proves the read returns
+nothing for another organization's subscription or account.
+
+**Open.** The pull at save leaves the job's own `last_pull_at`, so the daily
+job skips that connection for the rest of that UTC day and savings tips
+first appear the day after. A first pull that outlives the response relies
+on the host keeping the function alive, which is unproven until it runs
+there. Nothing here has run against a real subscription or account.
+
+**Affects.** `src/app/api/cron/collect-costs/first-pull.ts` (new),
+`src/app/dashboard/costs/actions.ts`, `src/app/dashboard/costs/aws/actions.ts`,
+`connectAzure` and `connectAws` (they now hand back the organization they
+saved under), two scoped reads in `src/lib/db/cost-collection.ts`, and the
+waiting and refused messages in `src/app/dashboard/_costs/lib.ts`.
+tests/first-pull.test.ts covers the rule, the writes and the wait.
+
+---
+
+## 2026-12-26 — Cloud cost collection is its own job, and an unfinished Azure answer is refused whole
+
+Two changes to how cloud costs are read. Both close a way the cost feature
+could report something that was not true.
+
+**Decided: an Azure answer that is not finished fails the pull.** The Azure
+client reads a cost answer one page at a time and stops at five pages. When
+the fifth page still named a next page, the client returned the rows it had
+and the pull stored them as the month. It now throws `AzureApiError` with
+the same sentence the AWS client uses for the same case, and the same
+status of 200, because Azure did answer. Nothing from that pull is written.
+The days stored by the last complete pull stay. The connection is stamped
+`failed` through the path every other failure already takes, so the page
+shows the admin the same notice as for a refused sign in. This holds for
+both Azure roads, the Cost Management query and the usage details fallback.
+
+**Decided: a next page address on another host also fails the pull.** The
+client already refused to follow a `nextLink` that pointed away from
+`management.azure.com`, since the request carries the customer's token. It
+refused by stopping, which had the same result as the page cap: a short
+answer stored as complete. It now fails the pull for the same reason. One
+existing test expected the short answer and was changed to expect the
+refusal.
+
+**Why.** A low total is worse than no total. An admin who sees a small
+month has no reason to doubt it, sets a budget against it, and gets no
+alert. A failed pull says so on the page and keeps yesterday's complete
+numbers. The AWS client was written this way from the start (entry of
+2026-12-25); this brings Azure level with it.
+
+**Decided: cost collection is a scheduled job of its own.** The Azure and
+AWS pulls, the Azure savings tips and the cost alerts moved out of
+`/api/cron/check-monitors` into `/api/cron/collect-costs`. The new route
+uses the same bearer check as the sweep, `isAuthorizedCronRequest`, with
+the same limit on wrong guesses, and creates no database client until the
+check has passed. The sweep no longer imports a cloud client, a cost
+function or the cost data layer. tests/cost-collection-separation.test.ts
+walks the sweep's import graph and fails if any of them comes back.
+
+**Why.** The pulls ran inside the sweep, after the monitor checks and
+before the heartbeat stamp, and shared its sixty seconds. One pull can take
+more than that by itself: the Azure client allows fifteen seconds a request
+and up to five pages. A slow cloud could therefore end the sweep before it
+stamped. The checks had run, but the watcher would report monitoring as
+dead when only a cost request was slow. Monitoring is the product's first
+promise and cost numbers are a day old by nature. The first must not
+depend on the second.
+
+**Decided: the job runs once a day from Vercel Cron.** `vercel.json` has
+one `crons` entry, `0 6 * * *`, for the new route. Vercel sends a GET with
+the project's `CRON_SECRET` as the bearer token, so the secret is not
+copied anywhere new. Daily is how often the pulls ran in effect before:
+the sweep called them every five minutes and a guard let each connection
+through once per UTC day. That guard stays, so a second run on the same
+day asks no cloud a second time. Six in the morning keeps the run clear of
+UTC midnight, where a run that drifts across the date line would skip a
+day. The route also answers POST, for a manual run or an extra schedule.
+
+**Why Vercel Cron and not the sweep's scheduler.** The sweep is driven by
+cron-job.org, which is configured by hand outside this repository (entry
+of 2026-07-27). A schedule in `vercel.json` is reviewed, versioned and
+deployed with the route it calls. The daily limit of the plan Talvext is
+on is exactly the cadence wanted. It also means the two jobs do not share
+a scheduler, so one outage does not stop both.
+
+**Decided: the heartbeat table holds one row per job.** Migration 032
+widens the check on `platform_heartbeat.id` from `'sweep'` to `'sweep'` or
+`'costs'` and inserts the second row. The cost job stamps `costs`; the
+sweep stamps `sweep`; neither can move the other. The columns, the trigger
+that counts runs and the grants are unchanged. A second row was chosen over
+new columns because every reader already names its row by id, and over a
+new table because the grants and the trigger would have had to be written
+again and kept in step. `readCostCollectionHeartbeat` in
+`src/lib/db/heartbeat.ts` is the matching read, with its own threshold of
+fifty hours: one missed day is forgiven, two are not.
+
+**Decided: anon sees the sweep row only.** The policy that let anon read
+the table is replaced by one scoped to `id = 'sweep'`. Anon reads this
+table for the public freshness endpoint and nothing public reads the cost
+row. Signed in sessions read both rows, as they read the one before. The
+rows still name no organization.
+
+**Decided: a tenant's failed pull is not a failed run.** `last_success_at`
+on the `costs` row is held back only when the job could not do its own
+work: list the connections, read the plans, read the alert routing. One
+organization's refused sign in is that organization's stale numbers and is
+shown on its own page. Counting it against the job would make the job look
+broken whenever any customer let a credential expire.
+
+**Decided: one run does what fits and leaves the rest.** The job works the
+connections oldest attempt first and stops starting new ones after thirty
+five seconds. A connection it did not reach is not stamped, so it is still
+due on the next run. Each connection runs inside its own error boundary,
+so one that throws does not stop the next.
+
+**Affects.** A new connection now gets its first numbers within a day, not
+within minutes, because nothing pulls between daily runs. The waiting
+message on the cloud costs page says so. (The entry above this one closes
+that gap with a pull at save.) docs/RUNBOOK.md describes the job,
+its manual run, its heartbeat row and an optional hourly POST from
+cron-job.org that shortens the wait. Database access for the job is in
+`src/lib/db/cost-collection.ts`; the route holds no query. The four step
+files moved from `check-monitors/` to `collect-costs/` unchanged in
+behavior. tests/isolation/heartbeat-isolation.test.ts now proves every
+earlier property on both rows and adds the anon scope and the separation
+of the two stamps. tests/isolation/cost-collection-isolation.test.ts
+proves the service role queries stay inside one organization.
+
+**Open.** Nothing here has run on Vercel or against Azure or AWS. That
+Vercel Cron sends the bearer token, and that the plan allows a daily job,
+are read from Vercel's documentation, not observed. Nothing outside the
+deployment watches the `costs` row, so a job that stops running is noticed
+only when an organization's page reports stale numbers two days later. The
+usage details fallback reads up to five thousand records for a window of up
+to two months; a busy subscription on that road will now fail every pull where it used to
+store a short month, and needs a narrower request or a higher bound before
+it can succeed. Azure Advisor's list of savings tips still stops at three
+pages without saying so. Two runs at the same moment can both pull the same
+connection, as two sweeps could before. Migration 032 must be applied to
+the hosted database with this change; until it is, pulls run and every run
+reports that its heartbeat could not be written.
+
+---
+
 ## 2026-12-26 — The dashboard is glass throughout, as approved on the preview
 
 **Amends.** The entry below, written hours earlier, put glass on the

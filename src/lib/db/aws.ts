@@ -186,12 +186,17 @@ export async function listAwsDailyCosts(fromDay: string): Promise<AwsDailyCost[]
  * audience. It cannot prove the role may read costs or that Cost Explorer
  * is turned on in the account; that is the first pull's job, and the screen
  * says so if it fails. No cost request is made here, because AWS charges
- * the customer for each one.
+ * the customer for each one. The caller starts the first pull after the
+ * save, and only for an account with no numbers yet. The organization the
+ * row was saved under, read from the session, is handed back for that.
  *
  * The caller has already checked the plan. Input is already parsed
  * (parseAwsConnectForm).
  */
-export async function connectAws(input: { accountId: string; roleArn: string }): Promise<void> {
+export async function connectAws(input: {
+  accountId: string
+  roleArn: string
+}): Promise<{ orgId: string }> {
   const orgUuid = await activeOrgUuid()
 
   try {
@@ -228,7 +233,7 @@ export async function connectAws(input: { accountId: string; roleArn: string }):
 
   // The same account and the same role again: it just signed in, and there
   // is nothing stored to replace.
-  if (existing && existing.role_arn === input.roleArn) return
+  if (existing && existing.role_arn === input.roleArn) return { orgId: orgUuid }
 
   // The same account through a different role. One update, so the budget
   // and the pull history stay as they are; the table's own check keeps the
@@ -239,7 +244,7 @@ export async function connectAws(input: { accountId: string; roleArn: string }):
       .update({ role_arn: input.roleArn })
       .eq('id', existing.id)
     if (error) throw error
-    return
+    return { orgId: orgUuid }
   }
 
   const { error: insErr } = await client
@@ -253,6 +258,7 @@ export async function connectAws(input: { accountId: string; roleArn: string }):
     .select('id')
     .single()
   if (insErr) throw insErr
+  return { orgId: orgUuid }
 }
 
 /** Sets or clears (null) one connection's monthly budget. */

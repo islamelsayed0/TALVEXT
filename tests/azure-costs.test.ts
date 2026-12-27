@@ -5,8 +5,10 @@ import {
   AzureApiError,
   pullDailyCostEntries,
   queryDailyCosts,
+  queryUsageDetailsCosts,
 } from '@/lib/azure/cost-client'
 import {
+  AZURE_MAX_QUERY_PAGES,
   AZURE_TOP_SERVICES_LIMIT,
   azurePullDue,
   azurePullRange,
@@ -419,19 +421,146 @@ describe('the HTTP client: one attempt, safe errors, no secret anywhere', () => 
     expect(calls).toHaveLength(1)
   })
 
-  it('a nextLink pointing off the management host is not followed', async () => {
+  it('a nextLink pointing off the management host is not followed, and the answer is refused', async () => {
     const page = fixturePage([[1, 20260809, 'Storage', 'USD']]) as {
       properties: Record<string, unknown>
     }
     page.properties.nextLink = 'https://evil.example.com/steal-token'
     stubFetch([Response.json(page)])
-    const entries = await queryDailyCosts({
-      subscriptionId: '11111111-aaaa-4111-8111-111111111111',
-      accessToken: 'FAKE-TOKEN',
-      from: '2026-07-01',
-      to: '2026-08-10',
-    })
-    expect(entries).toHaveLength(1)
+    // Not followed: the bearer token would go with the request. Not treated
+    // as the end either: Azure said there is more, so the one page in hand
+    // is part of an answer and must not be stored as a whole one.
+    const failure = await expectAzureFailure(
+      queryDailyCosts({
+        subscriptionId: '11111111-aaaa-4111-8111-111111111111',
+        accessToken: 'FAKE-TOKEN',
+        from: '2026-07-01',
+        to: '2026-08-10',
+      }),
+    )
+    expect(failure.message).toContain('does not follow')
+    expect(failure.message).not.toContain('evil.example.com')
     expect(calls).toHaveLength(1)
+  })
+})
+
+describe('an unfinished Azure answer is refused whole, never returned short', () => {
+  const ARGS = {
+    subscriptionId: '11111111-aaaa-4111-8111-111111111111',
+    accessToken: 'FAKE-TOKEN',
+    from: '2026-07-01',
+    to: '2026-08-10',
+  }
+  const NEXT = 'https://management.azure.com/subscriptions/x/more?page='
+
+  afterEach(() => {
+    vi.restoreAllMocks()
+  })
+
+  /** Serves `pages` in order, one fresh Response each, and counts requests.
+   * A request past the last page fails the test: the client must never ask
+   * for a page beyond its bound. */
+  function servePages(pages: unknown[]) {
+    const fetchMock = vi.fn(async () => {
+      const served = fetchMock.mock.calls.length - 1
+      if (served >= pages.length) throw new Error('asked for a page past the last one')
+      return Response.json(pages[served])
+    })
+    global.fetch = fetchMock as unknown as typeof fetch
+    return fetchMock
+  }
+
+  /** `count` Cost Management pages, one row each. Every page but the last
+   * names a next page. */
+  function queryPages(count: number) {
+    return Array.from({ length: count }, (_, i) => {
+      const page = fixturePage([[i + 1, 20260801 + i, 'Storage', 'USD']]) as {
+        properties: Record<string, unknown>
+      }
+      if (i < count - 1) page.properties.nextLink = `${NEXT}${i + 2}`
+      return page
+    })
+  }
+
+  /** The same for the usage details road. */
+  function usagePages(count: number) {
+    return Array.from({ length: count }, (_, i) => ({
+      value: [
+        {
+          properties: {
+            date: `2026-08-${String(i + 1).padStart(2, '0')}T00:00:00Z`,
+            costInBillingCurrency: i + 1,
+            billingCurrencyCode: 'USD',
+            meterCategory: 'Storage',
+          },
+        },
+      ],
+      ...(i < count - 1 ? { nextLink: `${NEXT}${i + 2}` } : {}),
+    }))
+  }
+
+  it('queryDailyCosts rejects an answer one page longer than the bound', async () => {
+    const fetchMock = servePages(queryPages(AZURE_MAX_QUERY_PAGES + 1))
+    const err = await queryDailyCosts(ARGS).catch((e: unknown) => e)
+    expect(err).toBeInstanceOf(AzureApiError)
+    expect((err as AzureApiError).status).toBe(200)
+    expect((err as AzureApiError).message).toMatch(/more cost data than Talvext reads in one pull/)
+    expect((err as AzureApiError).message).toContain(`${AZURE_MAX_QUERY_PAGES} pages`)
+    // It read up to the bound and stopped. The extra page was never asked for.
+    expect(fetchMock).toHaveBeenCalledTimes(AZURE_MAX_QUERY_PAGES)
+  })
+
+  it('queryDailyCosts accepts an answer that ends exactly on the last allowed page', async () => {
+    const fetchMock = servePages(queryPages(AZURE_MAX_QUERY_PAGES))
+    const entries = await queryDailyCosts(ARGS)
+    expect(entries).toHaveLength(AZURE_MAX_QUERY_PAGES)
+    expect(entries.reduce((sum, e) => sum + e.cost, 0)).toBe(
+      (AZURE_MAX_QUERY_PAGES * (AZURE_MAX_QUERY_PAGES + 1)) / 2,
+    )
+    expect(fetchMock).toHaveBeenCalledTimes(AZURE_MAX_QUERY_PAGES)
+  })
+
+  it('the usage details road rejects the same way', async () => {
+    const fetchMock = servePages(usagePages(AZURE_MAX_QUERY_PAGES + 1))
+    const err = await queryUsageDetailsCosts(ARGS).catch((e: unknown) => e)
+    expect(err).toBeInstanceOf(AzureApiError)
+    expect((err as AzureApiError).message).toMatch(/more cost data than Talvext reads in one pull/)
+    expect(fetchMock).toHaveBeenCalledTimes(AZURE_MAX_QUERY_PAGES)
+  })
+
+  it('the usage details road accepts an answer that ends exactly on the last allowed page', async () => {
+    const fetchMock = servePages(usagePages(AZURE_MAX_QUERY_PAGES))
+    const entries = await queryUsageDetailsCosts(ARGS)
+    expect(entries).toHaveLength(AZURE_MAX_QUERY_PAGES)
+    expect(fetchMock).toHaveBeenCalledTimes(AZURE_MAX_QUERY_PAGES)
+  })
+
+  it('the usage details road refuses a next page off the management host', async () => {
+    const fetchMock = servePages([
+      { value: [], nextLink: 'https://evil.example.com/steal-token' },
+    ])
+    const err = await queryUsageDetailsCosts(ARGS).catch((e: unknown) => e)
+    expect(err).toBeInstanceOf(AzureApiError)
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+  })
+
+  it('an unfinished query answer is not papered over by asking the other API', async () => {
+    // Only a 429 sends the pull down the usage details road. An unfinished
+    // answer surfaces as it is, after exactly the bound of requests.
+    const fetchMock = servePages(queryPages(AZURE_MAX_QUERY_PAGES + 1))
+    await expect(pullDailyCostEntries(ARGS)).rejects.toBeInstanceOf(AzureApiError)
+    expect(fetchMock).toHaveBeenCalledTimes(AZURE_MAX_QUERY_PAGES)
+  })
+
+  it('a 429 followed by an unfinished usage details answer still fails the pull', async () => {
+    const pages = usagePages(AZURE_MAX_QUERY_PAGES + 1)
+    const fetchMock = vi.fn(async () => {
+      const served = fetchMock.mock.calls.length - 1
+      if (served === 0) return new Response('', { status: 429 })
+      return Response.json(pages[served - 1])
+    })
+    global.fetch = fetchMock as unknown as typeof fetch
+    await expect(pullDailyCostEntries(ARGS)).rejects.toThrow(/more cost data/)
+    expect(fetchMock).toHaveBeenCalledTimes(1 + AZURE_MAX_QUERY_PAGES)
   })
 })

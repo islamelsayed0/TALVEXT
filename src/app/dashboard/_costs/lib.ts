@@ -511,7 +511,7 @@ export function costsHero(input: {
       title: 'AWS said no',
       accent: 'no',
       subtitle:
-        'The connection is saved, but the first try to read costs was refused. Cost Explorer has to be turned on once in the AWS console, and AWS takes about a day to prepare its numbers after that. Talvext tries again tomorrow.',
+        'The connection is saved, but the first try to read costs was refused. Cost Explorer has to be turned on once in the AWS console, and AWS takes about a day to prepare its numbers after that. Talvext tries again tomorrow. To try sooner, connect the account again.',
       note: null,
     }
   }
@@ -520,7 +520,7 @@ export function costsHero(input: {
       title: 'Azure said no',
       accent: 'no',
       subtitle:
-        'The connection is saved, but the first try to read costs was refused. Azure can take a few minutes to hand a new sign in its role. Talvext tries again tomorrow.',
+        'The connection is saved, but the first try to read costs was refused. Azure can take a few minutes to hand a new sign in its role. Connect the subscription again in a few minutes to try once more. Otherwise Talvext tries again tomorrow.',
       note: null,
     }
   }
@@ -543,7 +543,7 @@ export function costsHero(input: {
   return {
     title: `Waiting on ${name}`,
     accent: name,
-    subtitle: `The connection is saved. The first numbers arrive within a few minutes. A brand new ${cloud === 'aws' ? 'account' : 'subscription'} can take a day to have any.`,
+    subtitle: `The connection is saved and Talvext is reading its costs now. Reload this page in a minute. If nothing shows, costs are read once a day, so the first numbers arrive within a day. A brand new ${cloud === 'aws' ? 'account' : 'subscription'} can take a day longer to have any.`,
     note: null,
   }
 }
@@ -786,7 +786,8 @@ export function defaultExpiry(nowMs: number): string {
 
 /**
  * Whether an alert has anywhere to go: a notification email or a Discord
- * webhook in the org's settings. The sweep sends to exactly these.
+ * webhook in the org's settings. The daily cost collection sends to exactly
+ * these.
  */
 export function alertsCanReach(
   settings: { notification_email: string | null; discord_webhook: string | null } | null,
@@ -799,7 +800,7 @@ export function alertsCanReach(
 }
 
 /** What the budget pane promises about being told, and it promises only
- * what the sweep does. */
+ * what the daily cost collection does. */
 export function budgetAlertSentence(canReach: boolean): string {
   return canReach
     ? 'One alert goes out the day a month passes the budget.'

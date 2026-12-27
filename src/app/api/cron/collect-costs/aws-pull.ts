@@ -6,9 +6,9 @@ import { mintFederationAssertion } from '@/lib/azure/workload-identity'
 import { errorName, logError } from '@/lib/log'
 
 /**
- * One AWS account's daily pull (migration 030), as a step the sweep calls
- * with the reads and writes handed in, so its order can be tested without a
- * network or a database.
+ * One AWS account's daily pull (migration 030), as a step the collection
+ * run calls with the reads and writes handed in, so its order can be tested
+ * without a network or a database.
  *
  * The order is the whole design:
  *   1. An identity token is minted for the organization that OWNS THE ROW.
@@ -25,7 +25,7 @@ import { errorName, logError } from '@/lib/log'
  * is the word 'failed'.
  *
  * One attempt, no retry, and it never throws. A refusal is that org's
- * staleness notice, never the sweep's failure.
+ * staleness notice, never the run's failure.
  */
 
 export type AwsPullConnection = {
@@ -57,7 +57,7 @@ export type AwsPullDeps = {
   stamp: (columns: AwsPullStamp) => Promise<void>
 }
 
-/** The real network calls. The sweep adds the two database writes. */
+/** The real network calls. The caller adds the two database writes. */
 export const AWS_PULL_NETWORK: Pick<AwsPullDeps, 'mintAssertion' | 'assumeRole' | 'fetchCosts'> = {
   mintAssertion: mintFederationAssertion,
   assumeRole: assumeRoleWithWebIdentity,

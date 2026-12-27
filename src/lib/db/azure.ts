@@ -28,7 +28,7 @@ import { OrgNotSyncedError } from './monitors'
  * returned, never logged, and never put in an error. Nothing in this module
  * can read it back: encrypted_secret is not in the authenticated SELECT
  * grant, so the selects below name their columns and leave it out. The one
- * reader is the sweep, through lib/azure/credential-vault.ts.
+ * reader is the daily cost collection, through lib/azure/credential-vault.ts.
  */
 
 export type AzureConnectionSummary = {
@@ -246,6 +246,9 @@ export async function listAzureDailyCosts(fromDay: string): Promise<AzureDailyCo
  *
  * The caller has already checked the plan. Input is already parsed
  * (parseConnectForm): lower case ids in Azure's format, a trimmed secret.
+ *
+ * Hands back the organization it saved under, read from the session, so the
+ * caller can start the first pull for exactly that organization.
  */
 export async function connectAzure(
   input:
@@ -258,7 +261,7 @@ export async function connectAzure(
         expiresAt: string | null
       }
     | { kind: 'federated'; subscriptionId: string; tenantId: string; clientId: string },
-): Promise<void> {
+): Promise<{ orgId: string }> {
   // A federated sign in is made for THIS organization, so its org is
   // resolved before Azure is asked. The audience comes from the session's
   // own org row, never from the form, so pasting another company's tenant
@@ -328,11 +331,11 @@ export async function connectAzure(
       .update({ encrypted_secret: encrypted, credential_expires_at: expiresAt })
       .eq('id', existing.id)
     if (error) throw error
-    return
+    return { orgId: orgUuid }
   }
   // The same federated connection again: it just signed in, and there is
   // nothing stored to replace.
-  if (samePrincipal) return
+  if (samePrincipal) return { orgId: orgUuid }
 
   // A different service principal for a subscription already connected, or
   // the same one changing how it signs in. The tenant, the appId and the
@@ -376,6 +379,7 @@ export async function connectAzure(
       .eq('id', created.id)
     if (error) throw error
   }
+  return { orgId: orgUuid }
 }
 
 /** Sets or clears (null) one connection's monthly budget. */

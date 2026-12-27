@@ -3,7 +3,13 @@
 import { auth } from '@clerk/nextjs/server'
 import { revalidatePath } from 'next/cache'
 import { redirect } from 'next/navigation'
+import { after } from 'next/server'
 
+import {
+  FIRST_PULL_WAIT_MS,
+  firstAzurePull,
+  waitUpTo,
+} from '@/app/api/cron/collect-costs/first-pull'
 import { getActiveOrgViewer } from '@/lib/auth/org-viewer'
 import { getEntitlements } from '@/lib/billing/entitlements'
 import {
@@ -45,7 +51,8 @@ async function cloudCostsOnPlan(): Promise<boolean> {
  * Connects an Azure subscription. The order is the point: admin first, then
  * the plan (so a lower tier never stores a cloud credential, the August
  * packaging ruling), then the shape of what was pasted, and only then the
- * one sign in against Azure and the write.
+ * one sign in against Azure and the write. The first read of costs follows
+ * a successful save and never a refused one.
  *
  * A refusal comes back as form state, not in the address bar: the ids and
  * the reason stay on the page and out of history and logs.
@@ -78,12 +85,26 @@ export async function connectAzureAction(
   const parsed = parseConnectForm(raw, Date.now())
   if (!parsed.ok) return { error: parsed.error, values }
 
+  let saved: { orgId: string }
   try {
-    await connectAzure(parsed.value)
+    saved = await connectAzure(parsed.value)
   } catch (err) {
     if (err instanceof AzureConnectError) return { error: err.message, values }
     throw err
   }
+
+  // The first pull, right after the save: costs are otherwise read once a
+  // day, so a new connection would show nothing until the next run. after()
+  // keeps it alive once the response has gone, and the wait is short, so the
+  // page usually arrives with numbers and a slow Azure never holds up Save.
+  // It never throws, and it does nothing for a connection that already has
+  // numbers.
+  const firstPull = firstAzurePull({
+    orgId: saved.orgId,
+    subscriptionId: parsed.value.subscriptionId,
+  })
+  after(firstPull)
+  await waitUpTo(firstPull, FIRST_PULL_WAIT_MS)
 
   revalidatePath(PAGE)
   redirect(`${PAGE}?${new URLSearchParams({ done: 'connected' })}`)

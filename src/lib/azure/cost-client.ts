@@ -75,6 +75,40 @@ function advisorErrorMessage(status: number): string {
   return `Azure Advisor returned HTTP ${status}.`
 }
 
+const MANAGEMENT_ORIGIN = 'https://management.azure.com/'
+
+/**
+ * The address of the next page of a cost answer, or null when the answer is
+ * finished. A link that leaves the management host is never followed: the
+ * bearer token would travel with the request. It is not treated as the end
+ * of the answer either. Azure said there is more, Talvext will not read it,
+ * so the answer is unfinished and the pull fails.
+ */
+function nextCostPageUrl(next: unknown): string | null {
+  if (typeof next !== 'string' || next === '') return null
+  if (!next.startsWith(MANAGEMENT_ORIGIN)) {
+    throw new AzureApiError(
+      'Azure pointed to the rest of its cost answer at an address Talvext does not follow.',
+      200,
+    )
+  }
+  return next
+}
+
+/**
+ * The refusal of an answer that is still unfinished at the page bound, the
+ * cost-explorer.ts rule. A cost total built from part of the answer would be
+ * too low and would look exactly like a real one, so nothing is returned and
+ * the pull fails. The status is 200 because Azure did answer; it is this
+ * client that refuses to use what it got.
+ */
+function unfinishedCostAnswer(): AzureApiError {
+  return new AzureApiError(
+    `Azure returned more cost data than Talvext reads in one pull (${AZURE_MAX_QUERY_PAGES} pages).`,
+    200,
+  )
+}
+
 export type AzureCredential = {
   tenantId: string
   clientId: string
@@ -140,6 +174,10 @@ export async function acquireAzureTokenWithAssertion(args: {
  * service name, over [from, to] inclusive ('YYYY-MM-DD'). Follows the
  * response's nextLink for large answers, bounded at AZURE_MAX_QUERY_PAGES;
  * that is pagination of one answer, not a retry.
+ *
+ * An answer that is still unfinished at the bound is refused whole, and so
+ * is one whose next page is somewhere this client will not go. The caller
+ * gets every row of the answer or an error, never the first part of it.
  */
 export async function queryDailyCosts(args: {
   subscriptionId: string
@@ -153,8 +191,8 @@ export async function queryDailyCosts(args: {
     '?api-version=2023-11-01'
 
   const entries: AzureCostEntry[] = []
-  let url: string | null = firstUrl
-  for (let page = 0; page < AZURE_MAX_QUERY_PAGES && url !== null; page++) {
+  let url = firstUrl
+  for (let page = 0; page < AZURE_MAX_QUERY_PAGES; page++) {
     const res: Response = await fetch(url, {
       method: 'POST',
       headers: {
@@ -179,10 +217,13 @@ export async function queryDailyCosts(args: {
     if (!res.ok) throw new AzureApiError(costsErrorMessage(res.status), res.status)
     const payload: unknown = await res.json()
     entries.push(...parseCostQueryPage(payload))
-    const next = (payload as { properties?: { nextLink?: unknown } }).properties?.nextLink
-    url = typeof next === 'string' && next.startsWith('https://management.azure.com/') ? next : null
+    const next = nextCostPageUrl(
+      (payload as { properties?: { nextLink?: unknown } }).properties?.nextLink,
+    )
+    if (next === null) return entries
+    url = next
   }
-  return entries
+  throw unfinishedCostAnswer()
 }
 
 /**
@@ -192,6 +233,10 @@ export async function queryDailyCosts(args: {
  * the Query API's per client type budget is zero on some subscription
  * offers. parseUsageDetailsPage aggregates the records back into the same
  * entries the query would have returned.
+ *
+ * The same refusal as the query: an answer unfinished at the bound is an
+ * error, never a shorter list. It matters more on this road, where a page
+ * is a thousand raw records and a busy subscription has many of them.
  */
 export async function queryUsageDetailsCosts(args: {
   subscriptionId: string
@@ -206,8 +251,8 @@ export async function queryUsageDetailsCosts(args: {
     `?api-version=2024-08-01&$top=1000&$filter=${encodeURIComponent(filter)}`
 
   const entries: AzureCostEntry[] = []
-  let url: string | null = firstUrl
-  for (let page = 0; page < AZURE_MAX_QUERY_PAGES && url !== null; page++) {
+  let url = firstUrl
+  for (let page = 0; page < AZURE_MAX_QUERY_PAGES; page++) {
     const res: Response = await fetch(url, {
       headers: { authorization: `Bearer ${args.accessToken}` },
       signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
@@ -215,15 +260,16 @@ export async function queryUsageDetailsCosts(args: {
     if (!res.ok) throw new AzureApiError(costsErrorMessage(res.status), res.status)
     const payload: unknown = await res.json()
     entries.push(...parseUsageDetailsPage(payload))
-    const next = (payload as { nextLink?: unknown }).nextLink
-    url = typeof next === 'string' && next.startsWith('https://management.azure.com/') ? next : null
+    const next = nextCostPageUrl((payload as { nextLink?: unknown }).nextLink)
+    if (next === null) return entries
+    url = next
   }
-  return entries
+  throw unfinishedCostAnswer()
 }
 
 export type DailyCostPull = {
   entries: AzureCostEntry[]
-  /** Which API answered; carried into the sweep's counts, never required. */
+  /** Which API answered. Informational, never required. */
   source: 'query' | 'usage_details'
 }
 
@@ -235,7 +281,9 @@ export type DailyCostPull = {
  * against a real subscription (Azure for Students, 2026-09-08), where the
  * Query API grants unrecognized client applications a permanent budget of
  * ZERO while usage details answers normally. One attempt per API per pull,
- * and every other failure status still surfaces immediately.
+ * and every other failure status still surfaces immediately. An unfinished
+ * answer is one of those: it is not a 429, so it is never papered over by
+ * asking the other API.
  */
 export async function pullDailyCostEntries(args: {
   subscriptionId: string

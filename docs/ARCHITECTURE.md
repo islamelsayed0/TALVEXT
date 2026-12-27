@@ -15,16 +15,19 @@ flowchart LR
         Hook["/api/webhooks/clerk<br/>signature verified"]
         Status["/status/:slug<br/>public, cached, limited in the proxy"]
         Sweep["/api/cron/check-monitors<br/>bearer token, fails closed"]
+        Costs["/api/cron/collect-costs<br/>bearer token, fails closed"]
         Beat["/api/ops/heartbeat<br/>public: 200 fresh, 503 stale"]
     end
 
     subgraph DB["Postgres, row level security is the tenant boundary"]
         Tenant[("Tenant tables<br/>monitors, incidents, tickets,<br/>documents, inventory, audit log")]
         Vault[("org_api_keys<br/>ciphertext only; encrypted_key<br/>withheld from every session")]
-        Pulse[("platform_heartbeat<br/>one row, belongs to no tenant")]
+        Pulse[("platform_heartbeat<br/>one row per job, belongs to no tenant")]
     end
 
     Scheduler["cron-job.org<br/>every 5 minutes"]
+    Daily["Vercel Cron<br/>once a day"]
+    Clouds["Azure Cost Management,<br/>AWS Cost Explorer"]
     Watcher["GitHub Actions<br/>every 30 minutes, outside the deployment"]
     Targets["The URLs each org asked us to watch"]
     Providers["Anthropic, OpenAI, Google"]
@@ -49,6 +52,11 @@ flowchart LR
     Sweep --> Pulse
     Sweep --> Targets
     Sweep --> Channels
+    Daily --> Costs
+    Costs -- "service role" --> Tenant
+    Costs -- "its own row" --> Pulse
+    Costs --> Clouds
+    Costs --> Channels
     Watcher --> Beat
     Beat --> Pulse
 ```
@@ -69,10 +77,19 @@ role. No user session holds a verb that writes a role. That is why the role
 stored in the database can be trusted as the authority over the role asserted
 in the token.
 
-**The sweep is the only thing that runs without a person.** An external
-scheduler presents a bearer token every five minutes and the route fails closed
-without it. The sweep checks whichever monitors are due, decides incidents,
-sends alerts, and stamps the heartbeat row.
+**Two jobs run without a person, and they share nothing but a table.** An
+external scheduler presents a bearer token every five minutes and the sweep
+route fails closed without it. The sweep checks whichever monitors are due,
+decides incidents, sends alerts, and stamps its heartbeat row. Once a day
+Vercel Cron calls the cost collection route with the same kind of token. It
+reads what each connected Azure subscription and AWS account cost, stores the
+days, sends the cost alerts, and stamps a heartbeat row of its own. The sweep
+makes no call to a cloud, so a cloud that answers slowly can cost the cost job
+a run and cannot touch the stamp that says monitoring is alive
+([DECISIONS.md](DECISIONS.md), 2026-12-26). One read happens outside that
+schedule: saving a new connection starts a single pull for it, through the
+same code, so its first numbers do not wait a day. That pull stamps no
+heartbeat and sends no alert.
 
 **The watcher is deliberately outside the box.** Talvext also monitors Talvext,
 but those monitors are checked by the same sweep whose health is in question, so

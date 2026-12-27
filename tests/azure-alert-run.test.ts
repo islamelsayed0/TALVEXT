@@ -6,7 +6,7 @@ import {
   type AzureAlertDeps,
   type AzureAlertStamp,
   type StoredCostRow,
-} from '@/app/api/cron/check-monitors/azure-alerts'
+} from '@/app/api/cron/collect-costs/azure-alerts'
 
 // The alert step of the daily pull, driven with fakes: what it sends, in
 // which order, and what it writes to the ledgers afterwards.
