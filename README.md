@@ -25,7 +25,7 @@ These are the real screens rendered with sample data for a made up office. They 
 | Accessibility checked against WCAG 2.2 AA | An axe scan of 11 pages with no rule excluded, run by hand before a release and not yet in CI. Status is a shape and a word, never color alone | `tests/e2e/accessibility.spec.mjs`, `src/components/status-mark.tsx` |
 | Secrets handling | Customer AI keys encrypted with AES 256 GCM. A secret scan in the commit hook and on every pull request | `src/lib/chat/encryption.ts`, `.githooks/pre-commit` |
 
-In total: 33 database migrations, and more than 2,300 tests in 127 files.
+In total: 34 database migrations, and more than 2,300 tests in 129 files.
 
 ## How it fits together
 
@@ -46,7 +46,7 @@ flowchart LR
     end
 
     db[("Supabase Postgres<br/>row level security on every table")]
-    alerts["Email and Discord"]
+    alerts["Email, Discord and Slack"]
     clouds["Azure and AWS<br/>no stored secret when federated"]
 
     person --> clerk
@@ -70,7 +70,7 @@ The full diagrams, the terms and the tables are in [docs/ARCHITECTURE.md](docs/A
 | App | One Next.js 16 app in TypeScript, on Vercel |
 | Database | Supabase Postgres |
 | Sign in | Clerk, with Clerk Organizations as the tenants |
-| Alerts | Resend for email, Discord webhooks |
+| Alerts | Resend for email, Discord and Slack webhooks. All three are on every plan |
 | AI | Each organization brings its own key for Anthropic, OpenAI or Google |
 | Billing | Stripe, set up with test keys |
 | Tests | Vitest, and Playwright with axe |

@@ -17,7 +17,7 @@ That does not fit inside a ten minute demo if the clock starts when people sit d
 | A demo organization | Create it in the app the normal way. Never insert an `organizations` row by hand. See [RUNBOOK.md](RUNBOOK.md), section 2 |
 | An AI provider key | Settings, AI providers. Add a key for Anthropic, OpenAI or Google. Without one the assistant cannot answer, unless the plan includes managed answers and the platform key is set |
 | Two published documents | Documents, New document. One of them should plainly answer the question you plan to ask. Leave the audience tags empty so every member can read it |
-| Alerts | Settings, Notifications. Set an inbox and a Discord webhook you can show on screen. Press Send a test and confirm both arrive |
+| Alerts | Settings, Notifications. Set an inbox and a Discord webhook you can show on screen. A Slack webhook works the same way. Press Send a test and confirm each one arrives |
 | A system you can break | See below |
 | Some history | A few weeks of checks make the recent checks strip and the uptime numbers worth showing |
 
@@ -38,7 +38,7 @@ Do not edit a system's address to point at something already broken. The screens
 | 20 minutes before | Open https://talvext.com/api/ops/heartbeat. It must answer 200. A 503 means the sweep is stale, or its heartbeat could not be read, and nothing below will work. See [RUNBOOK.md](RUNBOOK.md), section 1 |
 | 17 minutes before | Sign in from the home page. Check the dashboard sentence, then press Ask Talvext and ask one throwaway question |
 | 15 minutes before | Break the system. Note the time |
-| 5 minutes before | Open your tabs: the dashboard, the broken address, your inbox, your Discord channel, and one private window for the status page |
+| 5 minutes before | Open your tabs: the dashboard, the broken address, your inbox, your Discord or Slack channel, and one private window for the status page |
 | 1 minute before | Outages should show the broken system with an open outage. If it does not, wait. Do not present the outage until it is there |
 
 ## The walk through
@@ -71,7 +71,7 @@ Replies are not streamed, so a long one arrives all at once.
 
 ### 5. The outage (about 2 minutes)
 
-**Do.** Open Outages. The one you set up should be open. Open it and read What happened. Show the email and the Discord message. Then press Open a ticket about this, and on the ticket press Take ticket.
+**Do.** Open Outages. The one you set up should be open. Open it and read What happened. Show the email and the Discord or Slack message. Then press Open a ticket about this, and on the ticket press Take ticket.
 
 **What it shows.** The outage opened by itself and is dated from the first failed check, not from the moment it was confirmed. Outage alerts are on every plan. The ticket is linked to the outage, and it now says who has it. Two people pressing Take ticket at once cannot both win, because the database decides in one statement.
 
@@ -111,7 +111,7 @@ Open Cloud costs only if a real subscription or account is connected. The featur
 | The heartbeat answers 503 before you start | The sweep is stale, or its heartbeat row could not be read. Assume no system will be checked and no outage will open | Do not start. [RUNBOOK.md](RUNBOOK.md), section 1 |
 | A system stays Pending | Its first check did not land, and no sweep has reached it yet | Check the heartbeat. Use an outage that already exists |
 | The outage never opens | The address is answering in the 200 range. Deployment protection can take a moment, and your browser may show a cached page | Reload the address. If it answers 200, Talvext is right |
-| No email arrives | The email settings on the server are missing, the email for opens is switched off, or alerts for that system are paused | Show the Discord message. The two channels are set up separately on purpose |
+| No email arrives | The email settings on the server are missing, the email for opens is switched off, or alerts for that system are paused | Show the Discord or Slack message. The channels are set up separately on purpose |
 | The assistant says it needs a key | The organization has no provider key | You cannot fix this live. Skip to step 6 |
 | A direct link returns 404 | The live site runs on a Clerk development instance. Checked on 27 December 2026: a signed out browser is redirected toward sign in, and a request with no browser behind it, such as a link preview, gets 404 | Start from the home page |
 

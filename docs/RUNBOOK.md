@@ -142,7 +142,7 @@ A total outage takes both the checker and the checked with it. That is true of s
 
 ## 3. The operator error channel
 
-`OPS_DISCORD_WEBHOOK` receives Talvext's own platform failures. It must never be a customer's webhook from notification settings.
+`OPS_DISCORD_WEBHOOK` receives Talvext's own platform failures. It must never be a customer's webhook from notification settings. Customers are alerted by email, Discord and Slack. This channel is separate from all three and is Discord only.
 
 **Set up.** Create a channel in your own Discord server, create a webhook for it, and set the full address as `OPS_DISCORD_WEBHOOK` in the Vercel project. Then trigger a fresh build from a new commit.
 

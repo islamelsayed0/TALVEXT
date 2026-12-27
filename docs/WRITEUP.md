@@ -131,30 +131,32 @@ The suite does not skip when the database is missing. It fails and prints the co
 
 ## 4. Alerts
 
-**What it is.** When an outage opens, reopens or closes, the organization is told by email and in Discord.
+**What it is.** When an outage opens, reopens or closes, the organization is told by email, in Discord and in Slack. Those three are the channels, and all three are on every plan.
 
 **How it works.**
 
-1. An admin sets an email address and a Discord webhook address in Settings, Notifications. They are stored in `org_notification_settings`, which only admins can read.
+1. An admin sets an email address, a Discord webhook address and a Slack webhook address in Settings, Notifications. They are stored in `org_notification_settings`, which only admins can read.
 2. After the sweep writes an outage change, it calls `notifyIncidentEvent` in `src/lib/notifications/dispatch.ts`. That is the one place alerts fan out.
-3. Email goes through Resend (`email.ts`). Discord gets a card (`discord.ts`).
+3. Email goes through Resend (`email.ts`). Discord gets a card (`discord.ts`). Slack gets the same words as a message made from that card (`slack.ts`), with the state said in words and no color. Each channel is tried on its own, so one that fails does not stop the others.
 4. A reopen inside the cooldown sends nothing, so a system that flaps does not flood the channel. The cooldown never holds an open or a close. Email for opens and for closes are two settings an admin can switch off.
 5. An admin can pause alerts for one system for up to 24 hours (migration 021). Checks still run and outages still open. Only the messages are held. The database enforces the 24 hour limit.
 6. The same sweep warns when a system's TLS certificate is 14 days from expiry, 3 days from expiry, and expired, once each (migration 020).
 7. On plans that include it, the sweep also sends one digest a day, by email only, at the time and in the time zone the organization chose. A day with nothing to report sends none.
 8. Talvext's own failures go to a separate operator channel through `src/lib/ops/report.ts`. A customer's channel never receives them.
+9. A Slack address is only ever `https://hooks.slack.com/services/` and what follows it. The form refuses anything else in words, the sender checks again before every post, and a database constraint holds the same rule (migration 034). The server makes the request, so this is also what stops the field being pointed at an internal address.
 
-**Why this way, and what it cost.** A failed send is logged and dropped. It never fails the sweep, because the outage record matters more than the message about it. The cost is that a lost alert is not retried. Outage alerts are on every plan, because a monitoring product that cannot tell someone their site is down is broken, not cheaper.
+**Why this way, and what it cost.** A failed send is logged and dropped. It never fails the sweep, because the outage record matters more than the message about it. The cost is that a lost alert is not retried. Outage alerts are on every plan, because a monitoring product that cannot tell someone their site is down is broken, not cheaper. Slack is included in that. The BRD made it a paid extra, and the 2026-12-27 decision removed the gate.
 
 **Check it yourself.**
 
 | Command | What it proves |
 |---|---|
 | `npx vitest run tests/notifications.test.ts` | Which channel fires for which event, and the cooldown |
+| `npx vitest run tests/slack.test.ts tests/slack-settings.test.ts` | Which addresses the Slack field accepts and refuses, what the message says, and that one channel failing does not stop the others |
 | `npx vitest run tests/maintenance-windows.test.ts tests/cert-alerts.test.ts tests/digest.test.ts` | Paused alerts, certificate warnings and the digest |
-| Settings, Notifications, Send a test | A real message to both channels |
+| Settings, Notifications, Send a test | A real message to every saved channel |
 
-**Not done.** Alert emails and Discord messages still say "monitor" where the screens now say "system".
+**Not done.** Alert emails and the Discord and Slack messages still say "monitor" where the screens now say "system". A webhook address is shown in full to an admin on the settings screen and is stored as plain text, readable only by admins of that organization. The Discord post has no time limit. The Slack post has one, of five seconds. The Send a test button has no rate limit.
 
 ---
 
@@ -231,7 +233,7 @@ The suite does not skip when the database is missing. It fails and prints the co
 7. `/api/cron/collect-costs` runs once a day from Vercel Cron. It skips a connection already tried that UTC day, takes the oldest attempt first, and stops starting new ones after 35 seconds. Two runs that overlap could both pull the same connection, because a run reads its list before it stamps. Whatever it did not reach is still due on the next run.
 8. Rows go to `azure_daily_costs` and `aws_daily_costs`. Azure savings tips from Azure Advisor go to `azure_recommendations`. Only admins of the organization can read them.
 9. An answer that is not complete fails the whole pull, and the last complete numbers stay.
-10. Three alerts use the same email and Discord channels: the month passed its budget, a day cost far more than usual, and an Azure client secret is about to expire.
+10. Three alerts use the same email, Discord and Slack channels: the month passed its budget, a day cost far more than usual, and an Azure client secret is about to expire.
 11. A new connection is read once right after it is saved (`first-pull.ts`), so the page does not sit empty for a day. That makes two writers of the cost rows: this pull and the daily job.
 12. The job stamps its own heartbeat row, `costs`. The monitoring sweep imports no cloud code at all.
 
