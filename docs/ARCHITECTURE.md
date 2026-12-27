@@ -1,8 +1,34 @@
 # Talvext architecture
 
-Two diagrams: the platform, then the cloud side. The narrative that explains
-why it is shaped this way is in [WRITEUP.md](WRITEUP.md); the rulings behind
-each choice are in [DECISIONS.md](DECISIONS.md).
+This page is the map. It has the terms, two diagrams, the ways into the database, the scheduled jobs, the screens, the tables and where the code lives.
+
+How each part works step by step, and why it was built that way, is in [WRITEUP.md](WRITEUP.md). The dated decisions are in [DECISIONS.md](DECISIONS.md).
+
+## The system in one paragraph
+
+Talvext is one Next.js app on Vercel with one Postgres database on Supabase. People sign in through Clerk, and each Clerk organization is one tenant. Every request from a signed in person reaches the database carrying that person's own token, and the database decides which rows they may see. Two scheduled jobs run with no person present: one checks the systems every five minutes, one reads cloud costs once a day. A workflow on GitHub watches the first job from outside.
+
+## The terms
+
+| Term | Plain meaning |
+|---|---|
+| Tenant, organization | One customer's office. All of its data carries its organization id |
+| Row level security (RLS) | A Postgres feature. The database checks every row against a rule before it returns or changes it |
+| Policy | One of those rules. For example: a row is visible when its organization is the caller's organization |
+| Grant | Permission for a database role to use a verb (select, insert, update, delete) on a table or on named columns |
+| Database role | Who the database thinks is asking. Talvext uses three: `authenticated`, `anon` and the service role |
+| Service role | A database role that skips every policy. Only server code with no user present may use it |
+| Session token | A signed note from Clerk that says who the user is and which organization is active. Also called a JWT |
+| Claim | One field inside that token, such as the organization id |
+| Webhook | A request another service sends to Talvext when something changes there. Its signature is its proof |
+| Migration | A numbered SQL file that changes the database. They are applied in order |
+| Trigger | A database function that runs by itself when a row changes |
+| Sweep | The job that checks every system that is due, every five minutes |
+| Heartbeat | A row a job stamps each time it runs, so something else can tell it is alive |
+| Bearer token | A shared secret sent in a request header. The scheduled routes refuse any request without it |
+| Bring your own key | The customer supplies their own AI provider key. Talvext stores it encrypted and uses it for them |
+| Workload identity federation | A cloud trusts a short lived token from Talvext's host in place of a stored password |
+| Audience | A field in that token. Each organization gets its own, which is what keeps customers apart in the cloud |
 
 ## The platform
 
@@ -11,43 +37,48 @@ flowchart LR
     User["Signed in user"]
     Visitor["Anonymous visitor"]
     Clerk["Clerk<br/>sessions, organizations, roles"]
+    Stripe["Stripe<br/>test mode"]
 
     subgraph App["Talvext, one Next.js app on Vercel"]
-        Screens["Server components<br/>and server actions"]
+        Screens["Dashboard screens,<br/>server actions, /api/chat"]
         Hook["/api/webhooks/clerk<br/>signature verified"]
-        Status["/status/:slug<br/>public, cached, limited in the proxy"]
+        Pay["/api/webhooks/stripe<br/>signature verified"]
+        Status["/status/:slug<br/>public, cached, rate limited"]
         Sweep["/api/cron/check-monitors<br/>bearer token, fails closed"]
         Costs["/api/cron/collect-costs<br/>bearer token, fails closed"]
         Beat["/api/ops/heartbeat<br/>public: 200 fresh, 503 stale"]
     end
 
     subgraph DB["Postgres, row level security is the tenant boundary"]
-        Tenant[("Tenant tables<br/>monitors, incidents, tickets,<br/>documents, inventory, audit log")]
-        Vault[("org_api_keys<br/>ciphertext only; encrypted_key<br/>withheld from every session")]
-        Pulse[("platform_heartbeat<br/>one row per job, belongs to no tenant")]
+        Tenant[("Tenant tables<br/>systems, outages, tickets, documents,<br/>inventory, cloud costs, audit log")]
+        Vault[("org_api_keys<br/>ciphertext only, withheld<br/>from every user session")]
+        Billing[("org_billing<br/>written by the Stripe webhook")]
+        Pulse[("platform_heartbeat<br/>one row per job, no tenant")]
     end
 
     Scheduler["cron-job.org<br/>every 5 minutes"]
     Daily["Vercel Cron<br/>once a day"]
     Clouds["Azure Cost Management,<br/>AWS Cost Explorer"]
     Watcher["GitHub Actions<br/>every 30 minutes, outside the deployment"]
-    Targets["The URLs each org asked us to watch"]
+    Targets["The addresses each<br/>organization asked to watch"]
     Providers["Anthropic, OpenAI, Google"]
-    Channels["Resend email, Discord webhooks"]
+    Channels["Resend email,<br/>Discord webhooks"]
 
     User --> Clerk
     Clerk -- "session token, forwarded<br/>as the database access token" --> Screens
     User --> Screens
     Visitor --> Status
 
-    Clerk -. "orgs and memberships" .-> Hook
+    Clerk -. "organizations and memberships" .-> Hook
     Hook -- "service role: the only writer<br/>of tenancy itself" --> Tenant
+    Stripe -. "subscription events" .-> Pay
+    Pay -- "service role" --> Billing
 
     Screens == "as the caller: authenticated role,<br/>RLS decides every row" ==> Tenant
-    Status == "as anon: column scoped grants,<br/>gated on the public flag" ==> Tenant
+    Status == "as anon: named columns only,<br/>only for opted in organizations" ==> Tenant
 
-    Screens -- "server only, decrypted<br/>in request scope" --> Vault
-    Screens -- "grounded in what the caller<br/>could already read" --> Providers
+    Screens -- "server only, decrypted<br/>for one call" --> Vault
+    Screens -- "grounded in documents<br/>the caller can read" --> Providers
 
     Scheduler --> Sweep
     Sweep -- "service role" --> Tenant
@@ -63,152 +94,189 @@ flowchart LR
     Beat --> Pulse
 ```
 
-## Reading it
+Route and table names in the diagram are the real ones. The screens say Systems and Outages. The routes and tables behind them still say monitors and incidents.
 
-**The two thick edges are the whole tenancy story.** Both cross the Postgres
-boundary, and neither one trusts application code to decide what comes back.
-The signed in path arrives as `authenticated` carrying the caller's own Clerk
-token, so row level security resolves their organization and filters. The public
-status page path arrives as `anon`, which holds no policy on anything except
-rows whose organization has opted its page public, and column grants cap what
-even those rows can reveal to an id, a name, and a slug.
+### How to read it
 
-**The dotted edge feeds the only writer of tenancy itself.** Organizations and
-memberships arrive from Clerk by webhook, and that route writes on the service
-role. No user session holds a verb that writes a role. That is why the role
-stored in the database can be trusted as the authority over the role asserted
-in the token.
+**The two thick arrows are the tenancy story.** Both cross into Postgres, and neither trusts application code to decide what comes back. A signed in request arrives as `authenticated` with the caller's own Clerk token, so the policies filter to their organization. The public status page arrives as `anon`, which can read a few named columns and only for organizations that turned their page on.
 
-**Two jobs run without a person, and they share nothing but a table.** An
-external scheduler presents a bearer token every five minutes and the sweep
-route fails closed without it. The sweep checks whichever monitors are due,
-decides incidents, sends alerts, and stamps its heartbeat row. Once a day
-Vercel Cron calls the cost collection route with the same kind of token. It
-reads what each connected Azure subscription and AWS account cost, stores the
-days, sends the cost alerts, and stamps a heartbeat row of its own. The sweep
-makes no call to a cloud, so a cloud that answers slowly can cost the cost job
-a run and cannot touch the stamp that says monitoring is alive
-([DECISIONS.md](DECISIONS.md), 2026-12-26). One read happens outside that
-schedule: saving a new connection starts a single pull for it, through the
-same code, so its first numbers do not wait a day. That pull stamps no
-heartbeat and sends no alert.
+**The dotted arrow from Clerk feeds the only writer of tenancy.** Organizations and memberships arrive by webhook, and that route writes with the service role. No user session can write a role. That is why the role stored in the database is trusted over the role in the token.
 
-**The watcher is deliberately outside the box.** Talvext also monitors Talvext,
-but those monitors are checked by the same sweep whose health is in question, so
-they freeze on green when it dies. The GitHub workflow is the only thing in this
-diagram that can observe the sweep's death, because it is the only thing that
-does not depend on the sweep being alive.
+**Two jobs run with no person present.** An outside scheduler calls the sweep every five minutes. Vercel Cron calls cost collection once a day. Both routes refuse a request without the bearer token, including when the token was never configured. The sweep makes no call to a cloud, so a slow cloud cannot delay the stamp that says monitoring is alive.
 
-**The vault has no edge to the browser, and that is the point.** A provider key
-is encrypted before it reaches Postgres, the ciphertext column is withheld from
-every signed in session's select grant, and decryption happens on the server in
-request scope at the moment of a provider call.
+**The watcher sits outside on purpose.** Talvext also monitors itself, but those checks are run by the same sweep. If the sweep dies they freeze on their last result. The GitHub workflow is the only thing here that does not depend on the sweep being alive.
 
-**What the diagram leaves out**, so nobody reads it as complete: the incident
-state machine that turns each check result into at most one action, the audit
-log triggers that write from inside the same transaction as the change they
-record, and the daily digest. All three ride the edges already drawn.
+**The key table has no arrow to the browser.** A provider key is encrypted before it reaches Postgres. The ciphertext column is left out of every user session's select grant. It is decrypted on the server, for one provider call.
+
+**What the diagram leaves out.** The outage engine that turns each check into at most one action, the triggers that write the audit log in the same transaction as the change, the daily digest email, and the first check and first cost pull that run right after a save. All of them use arrows already drawn.
+
+## Three ways into the database
+
+| Role | Who arrives as it | What it can reach | Client in the code |
+|---|---|---|---|
+| `authenticated` | Every signed in person | Rows of their own organization, by policy. Admin only tables also check the member's stored role | `createOrgScopedClient` in `src/lib/db/client.ts` |
+| `anon` | The public status page and the heartbeat endpoint | A few named columns of organizations that turned their status page on, and the sweep's heartbeat row | `createAnonClient` in `src/lib/db/client.ts` |
+| Service role | Webhooks, the two scheduled jobs, and a short list of server reads and writes | Everything. It skips every policy | `createAdminClient` in `src/lib/db/admin.ts` |
+
+The comment at the top of `src/lib/db/admin.ts` lists every file allowed to use the service role. Any use outside that list is treated as a tenant isolation bug.
+
+## Scheduled work
+
+| Job | Route | Called by | How often | Heartbeat row |
+|---|---|---|---|---|
+| Monitoring sweep | `/api/cron/check-monitors` | `cron-job.org`, an outside scheduler | Every 5 minutes | `sweep` |
+| Cloud cost collection | `/api/cron/collect-costs` | Vercel Cron, from `vercel.json` | Once a day at 06:00 UTC | `costs` |
+| Outside watcher | `/api/ops/heartbeat` | `.github/workflows/heartbeat.yml` | Every 30 minutes | Reads `sweep` |
+
+The sweep also sends the daily digest and the certificate expiry warnings, and removes raw check rows older than 30 days. Each route sets itself a limit of 60 seconds.
 
 ## The cloud side
 
-How Talvext reads a customer's Azure bill without holding a secret of theirs.
-The longer account, with the sequence and the refusal cases, is in
-[reports/azure-secretless](reports/azure-secretless/README.md) and
-[reports/infra-as-code](reports/infra-as-code/README.md).
+How Talvext reads a customer's cloud bill without holding a secret of theirs. The longer accounts are in [reports/azure-secretless](reports/azure-secretless/README.md), [reports/aws-costs](reports/aws-costs/README.md) and [reports/infra-as-code](reports/infra-as-code/README.md).
 
 ```mermaid
 flowchart LR
-    Admin["Org admin<br/>connects a subscription"]
+    Admin["Organization admin<br/>connects a cloud account"]
 
-    subgraph Cust["The customer's Azure tenant"]
-        TF["Terraform module<br/>infra/azure-cost-reader<br/>applied once by the customer"]
-        Reg["App registration with one<br/>federated credential:<br/>issuer, subject, one audience"]
-        Role["Cost Management Reader<br/>on one subscription"]
+    subgraph Azure["The customer's Azure tenant"]
+        AzTF["Terraform module<br/>infra/azure-cost-reader"]
+        AzReg["App registration with one<br/>federated credential:<br/>issuer, subject, one audience"]
+        AzRole["Cost Management Reader<br/>on one subscription"]
         Entra["Microsoft Entra"]
-        Api["Cost Management and Advisor<br/>read only"]
+        AzApi["Cost Management and Advisor<br/>read only"]
+    end
+
+    subgraph Aws["The customer's AWS account"]
+        AwsTF["Terraform module<br/>infra/aws-cost-reader"]
+        AwsIdp["IAM identity provider<br/>with one audience"]
+        AwsRole["Role with one action:<br/>ce:GetCostAndUsage"]
+        Sts["AWS Security Token Service"]
+        Ce["Cost Explorer"]
     end
 
     subgraph App["Talvext, the same Next.js app"]
-        Connect["Connect form<br/>tenant, app id, subscription"]
+        Connect["Connect form<br/>identifiers only"]
         Mint["Token request<br/>audience names this organization,<br/>taken from the session"]
-        Pull["Daily cost pull<br/>rides the five minute sweep"]
-        Screens["Cloud costs screens<br/>and the dashboard"]
+        First["First pull<br/>right after a save"]
+        Job["/api/cron/collect-costs<br/>once a day"]
+        Screens["Cloud costs screen<br/>and the dashboard"]
     end
 
-    Idp["Hosting platform<br/>identity token service"]
+    Idp["Vercel identity<br/>token service"]
 
     subgraph DB["Postgres, row level security is the tenant boundary"]
-        Conn[("azure_connections<br/>kind, tenant, app id<br/>no secret when federated")]
-        Costs[("azure_daily_costs<br/>azure_recommendations")]
+        Conn[("azure_connections<br/>aws_connections<br/>identifiers, no secret when federated")]
+        Rows[("azure_daily_costs<br/>azure_recommendations<br/>aws_daily_costs")]
     end
 
     CI["GitHub Actions<br/>fmt, validate, terraform test<br/>holding no cloud credential"]
 
-    TF --> Reg
-    TF --> Role
-    CI -. "checks every pull request" .-> TF
+    AzTF --> AzReg
+    AzTF --> AzRole
+    AwsTF --> AwsIdp
+    AwsTF --> AwsRole
+    CI -. "checks every pull request" .-> AzTF
+    CI -. "checks every pull request" .-> AwsTF
 
     Admin --> Connect
     Connect == "as the caller: RLS decides" ==> Conn
-    Connect --> Mint
-    Pull --> Mint
+    Connect --> First
+    First --> Mint
+    Job --> Mint
 
     Mint -- "asks for a signed token" --> Idp
     Idp -- "identity token" --> Mint
-    Mint -- "client assertion" --> Entra
-    Entra -. "issuer, subject and audience<br/>must all match" .-> Reg
-    Entra -- "access token, about an hour" --> Pull
+    Mint -- "token as proof" --> Entra
+    Entra -. "issuer, subject and audience<br/>must all match" .-> AzReg
+    Entra -- "access token" --> Job
+    Mint -- "token as proof" --> Sts
+    Sts -. "audience and subject<br/>must both match" .-> AwsRole
+    Sts -- "credentials for 15 minutes" --> Job
 
-    Pull -- "read costs" --> Api
-    Role -. "is the only permission" .-> Api
-    Pull -- "service role" --> Costs
-    Screens == "as the caller: RLS decides" ==> Costs
+    Job -- "read costs" --> AzApi
+    AzRole -. "is the only permission" .-> AzApi
+    Job -- "read costs" --> Ce
+    AwsRole -. "is the only permission" .-> Ce
+    Job -- "service role" --> Rows
+    Screens == "as the caller: RLS decides" ==> Rows
 ```
 
-### Reading it
+### How to read it
 
-**There is no secret on the federated path, so there is none to leak.** The
-connection row holds a tenant id, an app id and a subscription id, all of
-which are identifiers. At pull time Talvext asks its hosting platform for a
-short lived signed token and presents that to the customer's own directory.
-The customer's federated credential decides whether to honor it.
+**There is no secret on the federated path, so there is none to leak.** A connection row holds identifiers: a tenant id, an app id and a subscription id for Azure, an account id and a role name for AWS. At pull time Talvext asks Vercel for a short lived signed token and presents it to the customer's own cloud. The customer's cloud decides whether to accept it.
 
-**The audience is the tenant boundary on the Azure side.** Each federated
-credential names exactly one audience, and that audience names one Talvext
-organization. The token request takes the organization from the signed in
-session, never from the form. An admin of one organization who pastes another
-organization's tenant and app id gets a token for their own audience, and
-Azure refuses it. Nothing is saved.
+**The audience is the tenant boundary on the cloud side.** Every customer trusts the same app, so the issuer and subject of the token are the same for all of them. The audience is not. It names one Talvext organization, and the token request takes that organization from the signed in session, never from the form. An admin who pastes another organization's identifiers gets a token for their own audience, and the other customer's cloud refuses it.
 
-**The permission is one role on one subscription.** The Terraform module
-grants Cost Management Reader at subscription scope and nothing else. It
-cannot read resources, change them, or see another subscription.
+**The permission is as small as each cloud allows.** On Azure it is one role, Cost Management Reader, on one subscription. On AWS it is one action, `ce:GetCostAndUsage`. Neither can change anything.
 
-**The customer runs the Terraform, not Talvext.** The module creates the app
-registration, the federated credential and the role assignment inside the
-customer's tenant with the customer's own sign in. CI formats, validates and
-tests it on every pull request with mocked providers, so the pipeline never
-holds a cloud credential.
+**The customer runs the Terraform, not Talvext.** Each module creates the trust inside the customer's cloud with the customer's own sign in. CI formats, validates and tests both modules with mocked providers, so the pipeline never holds a cloud credential.
 
-**The thick edges are the same two rules as the platform diagram.** Screens
-read cost rows as the caller and row level security filters them. The pull is
-the one writer, and it writes on the service role from the scheduled sweep.
+**The thick arrows follow the same two rules as the platform diagram.** Screens read cost rows as the caller, and policies limit them to admins of that organization. The daily job is the one writer, and it writes with the service role.
 
-**A second kind of connection exists and is not drawn.** A client secret,
-encrypted before it reaches Postgres and withheld from every session, for a
-tenant that cannot use federation. It replaces the token request with a
-vault read and rides every other edge.
+**One more kind of Azure connection exists and is not drawn.** A client secret, encrypted before it reaches Postgres and withheld from every user session, for a tenant that cannot use federation. It replaces the token request with a read of the encrypted secret. AWS has no such option.
 
-### What this diagram does not yet prove
+### What this diagram does not prove
 
-Stated here so the picture is not read as a claim.
+| Open item | Detail |
+|---|---|
+| No live run | Neither module has been applied to a real tenant or account, and no pull has run against a real cloud. The tests use recorded answers |
+| The token inside a scheduled run | That Vercel hands the identity token to a scheduled job is read from its documentation, not observed |
+| Nothing outside watches the daily job | If Vercel stops calling it, the `costs` heartbeat row stops moving and nobody is told. Each organization's page reports stale numbers two days later |
+| Azure Advisor paging | The list of savings tips stops at three pages without saying so |
 
-- **None of it has run against a live subscription.** The module has not
-  been applied to a real tenant and the federated sign in has not been
-  exercised from the deployed function. The tests use fixtures.
-- **The cost pull shares the monitoring sweep's sixty seconds.** A slow pull
-  can delay the heartbeat that says monitoring is alive. It is due to become
-  its own scheduled job with its own heartbeat.
-- **A pull that stops at its page limit is stored as complete.** It should be
-  rejected and the last complete day kept.
+## The screens
 
+The menu uses the words an office uses. The routes and tables keep the older names.
+
+| Screen | Route | Who sees it | What it is for |
+|---|---|---|---|
+| Dashboard | `/dashboard` | Admin | One sentence that says whether anything is wrong, then what needs a person |
+| Systems | `/dashboard/monitors` | Admin | The addresses Talvext checks, with recent checks and uptime for the last 30 days |
+| Outages | `/dashboard/incidents` | Admin | Opened by Talvext after two failed checks in a row, closed when the system answers again |
+| Tickets | `/dashboard/tickets` | Admin. Staff see their own as My requests | The request queue. A ticket has at most one owner |
+| Documents | `/dashboard/articles` | Admin. Staff read them at `/dashboard/help/articles` | Help articles in folders by category |
+| Inventory | `/dashboard/inventory` | Admin | Stock on hand, with a list of what is running low |
+| Cloud costs | `/dashboard/costs` | Admin, on the Business plan | What Azure or AWS cost this month, a budget, and alerts |
+| Get support | `/dashboard/help` | The staff home | A request box, the person's recent requests, and the assistant |
+| Settings | `/dashboard/settings/...` | Admin | AI providers, notifications, status page, members, billing, usage and the audit log |
+
+The public status page, the pricing page and the legal pages need no sign in.
+
+## The tables
+
+All 26 tables have row level security turned on in the migration that creates them.
+
+| Area | Tables |
+|---|---|
+| Tenancy | `organizations`, `org_members` |
+| Monitoring | `monitors`, `monitor_checks`, `monitor_daily_rollups`, `incidents`, `incident_events` |
+| Support | `tickets`, `ticket_comments`, `ticket_events`, `articles`, `chat_conversations`, `chat_messages` |
+| Keys and settings | `org_api_keys`, `api_key_events`, `org_notification_settings` |
+| Inventory | `inventory_items` |
+| Record of actions | `audit_log` |
+| Cloud costs | `azure_connections`, `azure_daily_costs`, `azure_recommendations`, `aws_connections`, `aws_daily_costs` |
+| Billing | `org_billing`, `stripe_webhook_events` |
+| Platform | `platform_heartbeat` |
+
+## Where the code lives
+
+| Path | What is there |
+|---|---|
+| `src/app/dashboard/` | The signed in screens. Each route's `page.tsx` fetches and decides, and its `ui.tsx` draws |
+| `src/app/dashboard/_shell/` | The frame and the shared kit every screen is built from |
+| `src/app/dashboard/nav-items.ts` | The menu for each role, as data |
+| `src/app/api/cron/` | The two scheduled routes |
+| `src/app/api/webhooks/` | The Clerk and Stripe receivers |
+| `src/app/api/ops/heartbeat/`, `src/app/api/health/` | The two public health answers |
+| `src/app/status/[slug]/` | The public status page |
+| `src/lib/db/` | The typed data layer. Screens and actions read and write through it |
+| `src/lib/monitoring/` | The check, the outage engine, the bearer check and the freshness rules |
+| `src/lib/notifications/` | Email, Discord, the daily digest and the one place alerts fan out |
+| `src/lib/chat/` | The assistant: retrieval, providers, encryption and the key read |
+| `src/lib/azure/`, `src/lib/aws/` | The cloud clients and the federation rules |
+| `src/lib/billing/` | Plans, limits, Stripe and the managed AI allowance |
+| `src/proxy.ts` | Sign in protection for `/dashboard` and the status page rate limit |
+| `supabase/migrations/` | 32 migrations, applied in order |
+| `infra/` | The two Terraform modules |
+| `tests/` | Unit tests. `tests/isolation/` needs the local database. `tests/e2e/` needs a running app |
+| `.github/workflows/` | `ci.yml` with five jobs, and `heartbeat.yml`, the outside watcher |

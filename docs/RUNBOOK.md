@@ -1,258 +1,161 @@
 # Talvext operations runbook
 
-The things a human owns. Everything else in this repository runs itself; what
-is written here either cannot be automated or should not be.
+The things a person has to do by hand. Everything else in this repository runs itself.
 
-Related documents: `docs/DECISIONS.md` is the ruling log and supersedes the
-BRD where they disagree. `docs/DEPLOY_LOG.md` is the dated record of what was
-actually deployed and what broke.
+Related: [DECISIONS.md](DECISIONS.md) is the decision log and wins where it disagrees with the requirements. [DEPLOY_LOG.md](DEPLOY_LOG.md) is the dated record of what was deployed and what broke.
+
+| Section | Topic |
+|---|---|
+| 1 | [The monitoring sweep and its scheduler](#1-the-monitoring-sweep-and-its-scheduler), with [cloud cost collection](#cloud-cost-collection-the-second-scheduled-job) |
+| 2 | [Talvext monitors Talvext](#2-talvext-monitors-talvext) |
+| 3 | [The operator error channel](#3-the-operator-error-channel) |
+| 4 | [Backups and restore](#4-backups-and-restore) |
+| 5 | [The commit hook that scans for secrets](#5-the-commit-hook-that-scans-for-secrets) |
+| 6 | [Environment variables](#6-environment-variables) |
+| 7 | [The domain and the Clerk production instance](#7-the-domain-and-the-clerk-production-instance) |
+| 8 | [The platform AI key](#8-the-platform-ai-key) |
+| 9 | [Billing and the live switch](#9-billing-and-the-live-switch) |
+
+A note on host names. The scheduler, the outside watcher and the Clerk webhook all target `talvex-chi.vercel.app`, not the domain. That is on purpose and section 7 explains why.
 
 ---
 
 ## 1. The monitoring sweep and its scheduler
 
-**The contract.** An external scheduler (cron-job.org) sends a POST to
-`/api/cron/check-monitors` every five minutes with
-`Authorization: Bearer <CRON_SECRET>`. The sweep has no Vercel cron entry; its
-`crons` entry was removed from `vercel.json` when the external scheduler
-became the contract (decision log, 2026-07-27). The one entry in that block
-today is the daily cost collection described at the end of this section, which
-is not monitoring. GET works too and runs the same sweep, for manual
-invocation.
+**The contract.** An outside scheduler, `cron-job.org`, sends a POST to `/api/cron/check-monitors` every five minutes with the header `Authorization: Bearer <CRON_SECRET>`. A GET runs the same sweep, for a manual run. The sweep has no entry in `vercel.json`. The one entry there is the daily cost collection described at the end of this section.
 
-**Why this has its own section.** This has failed in production. The scheduler
-auto disabled its own job after a 405, at a time when the value it was sending
-no longer matched the deployment's `CRON_SECRET`, and monitoring simply stopped.
-Nothing noticed, because at the time nothing watched it.
+**Why this has its own section.** It has failed in production. The scheduler turned its own job off after a 405, at a time when the value it was sending no longer matched the deployment's `CRON_SECRET`. Monitoring stopped and nothing noticed.
 
-**What watches it now, and what each thing can and cannot see:**
+**What watches it now.**
 
 | Layer | Catches | Does not catch |
 |---|---|---|
-| Dashboard banner (admin, every page) | A stale sweep, whenever an admin looks | Anything while nobody is looking |
-| `.github/workflows/heartbeat.yml`, every 30 min | A stale sweep, a dead deployment, a dead database | Nothing, within its ~45 minute resolution |
-| Talvext monitoring itself (below) | A dead deployment or database, while the sweep is alive | **A dead sweep.** Its own monitors are checked by that same sweep |
+| The stale warning on the dashboard | A stale sweep, whenever an admin looks | Anything while nobody is looking |
+| `.github/workflows/heartbeat.yml`, every 30 minutes | A stale sweep, a dead deployment, a dead database | Nothing, within about 45 minutes |
+| Talvext monitoring itself (section 2) | A dead deployment or database, while the sweep is alive | **A dead sweep.** Its own checks are run by that same sweep |
 
-Read that last row twice before trusting self monitoring as a safety net. It is
-a credibility and demo feature. The GitHub workflow is the actual watcher.
+Read the last row twice. The GitHub workflow is the real watcher.
 
-**When the workflow goes red**, in order:
+**When the workflow goes red, in order:**
 
-1. Open `https://talvex-chi.vercel.app/api/ops/heartbeat` yourself. A 503 with
-   a large `ageSeconds` confirms the sweep, not the workflow, is the problem.
-2. Check `https://talvex-chi.vercel.app/api/health`. A 503 there means the
-   deployment or the database is the problem, not the scheduler.
-3. Open the cron-job.org job. Confirm it is **enabled** (it disables itself
-   after repeated failures), the method is **POST**, and the URL is exact.
-4. Compare the bearer value in the scheduler against `CRON_SECRET` in the
-   Vercel project. This is the pair that has drifted before.
-5. If you change `CRON_SECRET` in Vercel, **trigger a fresh build from a new
-   commit**. A plain redeploy can reuse the previous deployment's environment
-   snapshot, which is exactly how `RESEND_API_KEY` once read as unset.
-6. The sweep is self correcting once it runs. The banner clears within one
-   interval and the workflow goes green on its next scheduled run; there is
-   nothing to replay by hand.
+1. Open `https://talvex-chi.vercel.app/api/ops/heartbeat`. A 503 with a large `ageSeconds` means the sweep is the problem, not the workflow.
+2. Open `https://talvex-chi.vercel.app/api/health`. A 503 there means the deployment or the database is the problem, not the scheduler.
+3. Open the job in `cron-job.org`. Confirm it is **enabled** (it turns itself off after repeated failures), the method is **POST**, and the address is exact.
+4. Compare the bearer value in the scheduler with `CRON_SECRET` in the Vercel project. This is the pair that has drifted before.
+5. If you change `CRON_SECRET` in Vercel, **trigger a fresh build from a new commit**. A plain redeploy can reuse the previous deployment's environment snapshot.
+6. Nothing needs replaying. Once the sweep runs, the warning clears within one interval and the workflow goes green on its next run.
 
-**Do not** point a monitor at `/api/cron/check-monitors`. Without the bearer it
-records as permanently down, and with it, every check would trigger a sweep.
+**Do not** point a system at `/api/cron/check-monitors`. Without the bearer value it records as always down. With it, every check would start a sweep.
+
+### GitHub turns the watcher off after 60 quiet days
+
+GitHub disables a scheduled workflow in a public repository when the repository has had no activity for 60 days. This happened once. The last run was on 8 November 2026, and on 25 December 2026 the workflow was found in the state `disabled_inactivity`. Nothing announces it, and pushing a commit does not turn it back on.
+
+```bash
+gh workflow list --all          # check the state
+gh workflow enable heartbeat    # turn it back on
+```
+
+On 27 December 2026 the workflow was active and its last run passed. After any break of more than a few weeks, run the first command before trusting the watcher.
 
 ### Cloud cost collection, the second scheduled job
 
-**The contract.** Vercel Cron sends a GET to `/api/cron/collect-costs` once a
-day, on the schedule in `vercel.json` (`0 6 * * *`, so some time between 06:00
-and 06:59 UTC). Vercel adds `Authorization: Bearer <CRON_SECRET>` itself, from
-the project's own variable, so there is no second copy of the secret to keep in
-step. It runs on the production deployment only. POST runs the same job.
+**The contract.** Vercel Cron sends a GET to `/api/cron/collect-costs` once a day, on the schedule in `vercel.json` (`0 6 * * *`, so between 06:00 and 06:59 UTC). Vercel adds `Authorization: Bearer <CRON_SECRET>` itself from the project's own variable, so there is no second copy of the secret to keep in step. It runs on the production deployment only. A POST runs the same job.
 
-**Why it is not part of the sweep.** It used to be. The Azure and AWS pulls ran
-inside the sweep, ahead of the heartbeat stamp, and a cloud that answered
-slowly could hold the sweep past its sixty seconds so that the stamp was never
-written. Monitoring would then read as dead because of a cost request. The
-sweep now makes no call to a cloud (decision log, 2026-12-26).
+**Why it is not part of the sweep.** It used to be. A cloud that answered slowly could hold the sweep past its 60 seconds, so the heartbeat was never written and monitoring read as dead. The sweep now makes no call to a cloud. See the entry of 26 December 2026 in the decision log.
 
-**What one run does.** For each connection that has not been tried yet today
-(UTC) and whose plan includes cloud costs: one pull, the savings tips for
-Azure, then the cost alerts. Every attempt is stamped on the connection, so
-running the job again the same day asks no cloud a second time. That is what
-makes a manual run safe, and it is why AWS, which bills the customer about a
-cent a request, is asked once a day however often the job runs.
+**What one run does.** For each connection that has not been tried yet today (UTC) and whose plan includes cloud costs: one pull, the savings tips for Azure, then the cost alerts. Every attempt is stamped on the connection, so a second run the same day asks no cloud a second time. That is what makes a manual run safe. AWS bills the customer about a cent a request, so this matters.
 
 **To run it by hand:**
 
-```
+```bash
 curl -X POST -H "Authorization: Bearer $CRON_SECRET" \
   https://talvex-chi.vercel.app/api/cron/collect-costs
 ```
 
-The answer is counts only: how many were due, pulled and failed for each cloud,
-how many were left for the next run, and how many platform steps failed.
+The answer is counts only: how many were due, pulled and failed for each cloud, how many were left for the next run, and how many platform steps failed.
 
-**Its heartbeat.** The job stamps its own row, `costs`, in
-`platform_heartbeat`. The sweep's row is `sweep`. Neither job can move the
-other's row.
+**Its heartbeat.** The job stamps its own row, `costs`, in `platform_heartbeat`. The sweep's row is `sweep`. Neither job can move the other's row.
 
-```
+```sql
 select id, last_run_at, last_success_at, step_failures, duration_ms
 from platform_heartbeat order by id;
 ```
 
-`last_run_at` on the `costs` row should be less than a day and an hour old. A
-failed pull for one organization does not hold `last_success_at` back: that is
-the organization's stale numbers, shown to its admin on the cloud costs page.
-`last_success_at` lags only when the job could not do its own work, such as
-listing the connections, and that is also posted to the operator channel.
+`last_run_at` on the `costs` row should be less than a day and an hour old. One organization's failed pull does not hold `last_success_at` back. That is the organization's stale numbers, shown to its admin on the cloud costs page. `last_success_at` lags only when the job could not do its own work, such as listing the connections. That is also posted to the operator channel.
 
-**What watches it, and what does not:**
+**What watches it.**
 
 | Layer | Catches | Does not catch |
 |---|---|---|
-| The cloud costs page, per organization | That organization's numbers going two days without a good pull | Anything while no admin is looking |
+| The cloud costs page, for each organization | That organization's numbers going two days without a good pull | Anything while no admin is looking |
 | The operator channel | A run whose own steps failed, or whose heartbeat could not be written | **A job that never runs.** A run that does not happen reports nothing |
-| `.github/workflows/heartbeat.yml` | Nothing about this job | It polls the sweep's freshness only |
+| `.github/workflows/heartbeat.yml` | Nothing about this job | It reads the sweep's freshness only |
 
-Read the middle row twice. If Vercel stops calling the job, nothing pages
-anyone. The `costs` row simply stops moving, and each organization's page says
-its numbers are stale two days later. Checking that row is a manual step until
-something outside the deployment watches it.
+Read the middle row twice. If Vercel stops calling the job, nobody is told. Checking the `costs` row is a manual step until something outside the deployment watches it.
 
-**First numbers.** A connection is read once, right after it is saved, so its
-first numbers do not wait for the next daily run
-(`src/app/api/cron/collect-costs/first-pull.ts`). That pull does not move the
-`costs` row and sends no alerts. If it was refused, the page says so, and
-connecting the same subscription or account again tries once more. A refused
-first pull is logged as `costs.first_pull_failed` with the cloud and the
-error's name.
+**First numbers.** A connection is read once right after it is saved (`src/app/api/cron/collect-costs/first-pull.ts`). That pull does not move the `costs` row and sends no alerts. If it was refused, the page says so, and connecting the same subscription or account again tries once more. A refused first pull is logged as `costs.first_pull_failed`.
 
-**An optional second schedule.** A connection whose first pull was refused
-waits for the next daily run unless someone connects it again. To shorten
-that, add a job in cron-job.org that sends a POST to `/api/cron/collect-costs`
-every hour with the same bearer value as the sweep's job. It costs no customer
-anything, because a connection already tried today is skipped. It does make
-this job depend on the same third party scheduler and the same copied secret
-as the sweep, which is the reason it is not the default.
+**An optional second schedule.** To shorten the wait after a refused first pull, add a job in `cron-job.org` that sends a POST to `/api/cron/collect-costs` every hour with the same bearer value as the sweep's job. It costs no customer anything, because a connection already tried today is skipped. It does make this job depend on the same outside scheduler and the same copied secret as the sweep, which is why it is not the default.
 
-**After the deploy that adds this job**, apply migration 032 before or with
-it. Until the `costs` row exists the pulls still run, but every run reports
-`cron.costs.heartbeat_stamp_failed` to the operator channel.
+**The database side.** Migration 032 adds the `costs` row. If a run ever reports `cron.costs.heartbeat_stamp_failed`, check that the row exists.
+
+**Not yet proven.** No pull has run against a real Azure subscription or AWS account, and the job has not been watched running on Vercel.
 
 ---
 
-### GitHub switches the watcher off after 60 quiet days
+## 2. Talvext monitors Talvext
 
-GitHub disables a scheduled workflow in a public repository when the
-repository has had no activity for 60 days. The heartbeat is a scheduled
-workflow, so a quiet stretch silently removes the outside watcher. This
-happened once: the last run was 2026-11-08, and on 2026-12-25 the workflow
-was found in the state `disabled_inactivity`. Nothing announces it.
+The platform monitors itself and publishes its own status page. It is a demo that is always on, and it gives a visitor something real to look at.
 
-Check the state:
+**The organization is a real Clerk organization**, created the normal way and copied into Postgres by the webhook. Do not insert a row into `organizations` by hand. A made up `clerk_org_id` breaks the rule every policy depends on: nobody could sign in to that organization and the webhook would never fix it. There is no seed script on purpose.
 
-```bash
-gh workflow list --all
-```
-
-Turn it back on:
-
-```bash
-gh workflow enable heartbeat
-```
-
-Pushing a commit does not turn it back on. After any break of more than a
-few weeks, run the check above before trusting the watcher.
-
-## 2. Talvext monitors Talvext (BRD S5)
-
-The platform monitors itself and publishes its own status page. This is both a
-credibility feature and the permanent demo the BRD asks for.
-
-**The organization is a real Clerk organization**, created the ordinary way and
-synced into Postgres by the existing webhook. Do not insert a row into
-`organizations` by hand: a fabricated `clerk_org_id` breaks the invariant every
-RLS policy depends on, so nobody could sign in to that org, nobody could manage
-its monitors, and the webhook would never reconcile it. There is deliberately
-no seed script, because it could not run before a human created the Clerk org
-anyway, and a service role script in the repository whose only job is inserting
-tenant rows is a capability worth not having.
-
-**Setup, about two minutes, once:**
+**Set up, once, about two minutes:**
 
 1. Create an organization named `Talvext` in Clerk, signed in as the operator.
-2. Confirm the sync landed: Clerk, Webhooks, Message Attempts should show a
-   200 for `organization.created`. If `org_members` stays empty, the
-   membership event is not subscribed; see `docs/DEPLOY_LOG.md`, which records
-   this exact failure happening once already.
-3. In Talvext, switch to that org and add three monitors at a 300 second
-   interval:
-   - `https://talvex-chi.vercel.app/` — the deployment serves.
-   - `https://talvex-chi.vercel.app/api/health` — the runtime reaches Postgres.
-   - `https://talvex-chi.vercel.app/api/ops/heartbeat` — the endpoint the
-     external watcher depends on is itself serving.
-4. Settings, Status page: enable it with the slug `talvext`. The slug moved
-   from `talvex` on 2026-08-04, after the rename, together with the
-   `TALVEX_SLUG` default in `tests/e2e/health.spec.mjs`: the two change in
-   the same pull request or the verify command below starts checking a slug
-   nobody serves. The env var name itself keeps its old spelling, like every
-   config shaped identifier.
-5. Settings, Notifications: set the notification email, so the platform's own
-   incidents go somewhere. Enabling the daily digest here is reasonable too.
+2. Confirm the sync landed. In Clerk, Webhooks, Message Attempts should show a 200 for `organization.created`. If `org_members` stays empty, the membership event is not subscribed. [DEPLOY_LOG.md](DEPLOY_LOG.md) records this exact fault as Fault 2.
+3. In Talvext, switch to that organization and add three systems with a five minute interval:
+
+   | Address | What it proves |
+   |---|---|
+   | `https://talvex-chi.vercel.app/` | The deployment serves pages |
+   | `https://talvex-chi.vercel.app/api/health` | The app can reach Postgres |
+   | `https://talvex-chi.vercel.app/api/ops/heartbeat` | The address the outside watcher depends on is answering |
+
+4. Settings, Status page: turn it on with the slug `talvext`. The default slug in `tests/e2e/health.spec.mjs` must match, so change both in the same pull request. That file reads the slug from a variable named `TALVEX_SLUG`, which keeps its old spelling.
+5. Settings, Notifications: set the email address so the platform's own outages go somewhere.
 
 **Verify:** `BASE_URL=https://talvex-chi.vercel.app node tests/e2e/health.spec.mjs`
 
 ### What this is not
 
-**Self monitoring cannot detect a dead sweep.** The three monitors above are
-checked by the same sweep whose health is in question, so when it stops, they
-stop being checked and the Talvext status page freezes showing whatever it last
-saw, which is usually all green. It will look reassuring at precisely the
-moment it should not.
+**Self monitoring cannot detect a dead sweep.** The three systems above are checked by the same sweep whose health is in question. When it stops, they stop being checked, and the status page freezes on whatever it last saw, which is usually all up. It looks reassuring at exactly the moment it should not.
 
-What it does catch, while the sweep is alive, is a dead deployment or a dead
-database. That is worth having. It is not a watcher, and it does not replace
-`.github/workflows/heartbeat.yml`. Do not let a BRD close out record S5 as
-covering what section 1 covers.
+What it does catch, while the sweep is alive, is a dead deployment or a dead database. That is worth having. It does not replace `.github/workflows/heartbeat.yml`.
 
-**Note the circularity, and accept it deliberately:** the sweep is now checking
-Talvext from Talvext, so a total outage takes both the checker and the checked
-with it. That is inherent to self monitoring anywhere, and it is the reason the
-external watcher in section 1 is not optional.
+A total outage takes both the checker and the checked with it. That is true of self monitoring anywhere, and it is the reason the outside watcher in section 1 is not optional.
 
 ---
 
 ## 3. The operator error channel
 
-`OPS_DISCORD_WEBHOOK` receives Talvext's own platform failures. It is not, and
-must never be, any customer's webhook from notification settings.
+`OPS_DISCORD_WEBHOOK` receives Talvext's own platform failures. It must never be a customer's webhook from notification settings.
 
-**Setup:** create a channel in your own Discord server, create a channel
-webhook, and set the full URL as `OPS_DISCORD_WEBHOOK` in the Vercel project.
-Then trigger a fresh build (same environment snapshot trap as above).
+**Set up.** Create a channel in your own Discord server, create a webhook for it, and set the full address as `OPS_DISCORD_WEBHOOK` in the Vercel project. Then trigger a fresh build from a new commit.
 
-When unset, platform errors are logged once and not posted, which is the
-intended behaviour locally.
+When it is unset, platform errors are logged once and not posted. That is the intended behavior on a local machine.
 
-**What it will and will not tell you:** it rides the same deployment that
-produced the error, so it reports a failing step inside a running sweep. It
-reports nothing at all if the deployment is down. That case is section 1's
-workflow.
+**What it can and cannot tell you.** It runs inside the same deployment that produced the error, so it reports a failing step inside a running job. It reports nothing if the deployment is down. That case belongs to the workflow in section 1.
 
 ---
 
-## 4. Backups and restore (BRD S6)
+## 4. Backups and restore
 
-**What cannot be done, stated plainly.** Supabase point in time recovery is a
-paid add on on a paid plan, and this project's Supabase organization is on the
-**free** plan. **S6's first clause, "point in time recovery enabled", is not
-met and cannot be met without spending money.** That is a budget decision, not
-an engineering one, and nothing below substitutes for it. Report S6 as partly
-met, never as green.
+**What cannot be done.** Supabase point in time recovery is a paid add on to a paid plan, and this project's Supabase organization is on the **free** plan. The requirement "point in time recovery enabled" is **not met** and cannot be met without spending money. That is a budget decision, not an engineering one. Report the backup requirement as partly met, never as done.
 
-Compounding it: one Supabase project backs local, preview, and production
-(decision log, 2026-07-23). There is nowhere to restore *to* without disturbing
-the only database, which is why the drill below restores into a local stack.
+One Supabase project also backs development, preview and production. There is nowhere to restore to without disturbing the only database, which is why the drill below restores into a local stack.
 
-**What is met:** S6's second clause, "restore procedure documented and tested
-once". The procedure is here and it has been run; see `docs/DEPLOY_LOG.md` for
-the dated result.
+**What is met.** The second half of the requirement: a restore procedure that is written down and has been run once. It was run on 30 July 2026, and [DEPLOY_LOG.md](DEPLOY_LOG.md) has the result.
 
 ### Taking a dump
 
@@ -260,21 +163,17 @@ the dated result.
 npm run db:dump          # writes ./backups/<UTC timestamp>/{schema,data}.sql
 ```
 
-`./backups/` is gitignored. **A dump contains every tenant row in the
-database.** Treat the file the way you would treat the database: do not commit
-it, do not put it in a shared drive, delete it when the drill is over.
+`./backups/` is ignored by git. **A dump contains every tenant row in the database.** Treat the file the way you would treat the database. Do not commit it, do not put it in a shared drive, and delete it when the drill is over.
 
-**When to take one by hand**, since nothing takes one on a schedule:
+Nothing takes a dump on a schedule. Take one by hand:
 
-- Before applying any migration that drops or rewrites a column.
-- Before any repair of `supabase_migrations.schema_migrations`.
-- Before the production project is split out from the shared one.
+- before applying any migration that drops or rewrites a column
+- before any repair of the migration history table
+- before production is moved to its own Supabase project
 
 ### The restore drill
 
-The assertion is not that the commands exited zero. It is that the **isolation
-suite passes against the restored data**, which exercises every RLS policy,
-grant, trigger, and check constraint the schema is supposed to carry.
+The proof is not that the commands exit with zero. It is that the **isolation suite passes against the restored data**, which exercises every policy, grant, trigger and check constraint the schema should carry.
 
 ```bash
 npm run db:start
@@ -287,371 +186,216 @@ npx vitest run tests/isolation      # this passing is the proof
 npm run db:reset                    # put the local stack back to migration state
 ```
 
-**Expect seven errors on the data step**, all of the form
-`relation "storage.<table>" does not exist`. The local stack does not run the
-Storage service and Talvext stores no files, so those tables are empty and their
-absence is harmless. Any error naming a `public.` table is real and must be
-investigated.
+**Expect seven errors on the data step**, all of the form `relation "storage.<table>" does not exist`. The local stack does not run the Storage service and Talvext stores no files, so those tables are empty and their absence is harmless. Any error that names a `public.` table is real and must be looked into.
 
 ### What this does not cover
 
-- **No schedule.** RPO is "whenever the operator last ran `npm run db:dump`".
-- **No off site copy.** The dump lives wherever it was written.
-- **No automated verification.** The drill is manual.
+| Gap | Detail |
+|---|---|
+| No schedule | The recovery point is whenever the operator last ran `npm run db:dump` |
+| No copy elsewhere | The dump lives wherever it was written |
+| No automated check | The drill is manual |
 
-Automated dumps into GitHub Actions artifacts were considered and **rejected**:
-it would put a second complete copy of the tenant database somewhere with
-weaker access controls and 90 day retention, which is a downgrade dressed as
-progress. When there is customer data worth protecting there will also be a
-budget, and the right answer then is the paid feature. Recorded so it is not
-proposed again as a free win.
+Automatic dumps into GitHub Actions artifacts were considered and **rejected**. That would put a second full copy of the tenant database somewhere with weaker access control and 90 days of retention.
 
-**This must change before the first real customer**, together with moving
-production to its own Supabase project. Those two decisions move as a pair.
+**This must change before the first real customer**, together with moving production to its own Supabase project. Those two decisions move as a pair.
 
 ---
 
-## 5. The pre commit secret scan
+## 5. The commit hook that scans for secrets
 
-`npm ci` runs `git config core.hooksPath .githooks`, so `.githooks/pre-commit`
-installs itself and scans staged changes with
-`gitleaks protect --staged --redact`.
+`npm ci` runs `git config core.hooksPath .githooks`, so `.githooks/pre-commit` installs itself. It scans staged changes with `gitleaks git --staged --redact`.
 
-**It fails closed when gitleaks is missing**, which means a fresh machine
-cannot commit until `brew install gitleaks` has run. That is deliberate: a hook
-that passes when the scanner is absent produces confidence without cover, the
-same reasoning that removed the escape hatch from the migration drift guard.
-To commit without scanning, do it explicitly with `git commit --no-verify`.
+**It fails closed when gitleaks is missing.** A fresh machine cannot commit until `brew install gitleaks` has run. That is on purpose: a hook that passes when the scanner is absent gives confidence without cover. To commit without scanning, say so with `git commit --no-verify`.
 
-The hook is a convenience that catches the mistake before it enters history.
-**The CI gitleaks job is the boundary**, because a local hook is bypassable and
-absent on any machine that has not installed dependencies. S2 asked for pre
-commit scanning and this delivers it; it does not upgrade the hook into a
-security control.
+The hook is a convenience that catches a mistake before it enters history. **The gitleaks job in CI is the boundary**, because a local hook can be skipped and is absent on any machine that has not installed the packages.
 
 ---
 
 ## 6. Environment variables
 
-Every variable is documented in `.env.example`, which
-`tests/env-hygiene.test.ts` keeps honest. Two traps worth repeating because
-both have cost real debugging time:
+Every variable is documented in `.env.example`, which `tests/env-hygiene.test.ts` keeps honest. Two traps have each cost real debugging time:
 
-- **`NEXT_PUBLIC_*` values are inlined at build time.** Changing one in the
-  Vercel dashboard does nothing until a new build runs.
-- **A plain redeploy can reuse the original deployment's environment
-  snapshot.** After setting or changing any variable, push a commit.
+- **`NEXT_PUBLIC_*` values are inlined at build time.** Changing one in the Vercel dashboard does nothing until a new build runs.
+- **A plain redeploy can reuse the original deployment's environment snapshot.** After setting or changing any variable, push a commit.
 
-Preview deployments are **partly** configured: seven variables target Preview,
-but the four `NEXT_PUBLIC_*` values, `CLERK_SECRET_KEY`, and
-`SUPABASE_SERVICE_ROLE_KEY` do not. Those are exactly auth and database, so a
-preview build still has neither and the practical conclusion is unchanged.
-Finishing it is a dashboard task, tracked in `docs/DEPLOY_LOG.md`.
+Preview deployments were never fully configured, so a preview build cannot be relied on for sign in or database access. Finishing that is a dashboard task, tracked in [DEPLOY_LOG.md](DEPLOY_LOG.md).
 
 ---
 
-## 7. The domain, and the Clerk production instance
+## 7. The domain and the Clerk production instance
 
-**Status: partly done.** Steps 1 and 2 were completed on 2026-08-04:
-`talvext.com` is attached to the Vercel project and serves the app, with
-`www` as a 308 redirect to the apex. DNS lives at Cloudflare but the records
-are DNS only, deliberately: the proxy was tried and reversed the same day,
-and the superseding entry in `docs/DECISIONS.md` (2026-08-04) records why and
-what it would take to turn it back on. Clerk
-still runs **development** keys, so steps 3 through 9 remain. Every step here
-is yours: it involves DNS and three dashboards, and none of it can or should
-be automated.
+**Status: partly done.** Steps 1 and 2 were finished on 4 August 2026. `talvext.com` is attached to the Vercel project and serves the app, and `www` redirects to it. DNS is at Cloudflare with every record set to DNS only. The proxy was tried and reversed the same day, and the decision log entry of 4 August 2026 says why. Clerk still runs **development** keys, so steps 3 to 9 remain. Every step involves DNS and three dashboards, and none of it can be automated.
 
-**Why it is worth an evening.** The development instance costs more than the
-banner suggests. A signed out visitor who deep links to `/dashboard` gets a
-**404 instead of a redirect to sign in**, because a development instance
-establishes session context through a dev browser token that a cold link does
-not carry (`x-clerk-auth-reason: protect-rewrite, dev-browser-missing`). That
-is recorded in `docs/DECISIONS.md` (2026-07-22) and in the README's honest
-boundaries. It is also the difference between a demo link and the portfolio
-artifact BRD C5 asks for.
+**Why it matters.** On a development instance, a signed out visitor who opens `/dashboard` directly gets a **404 and not a redirect to sign in** (`x-clerk-auth-reason: protect-rewrite, dev-browser-missing`). The site also shows a development banner.
 
-**Do the steps in order.** Several of them are gated on DNS propagating, and
-step 5 has a failure mode that looks like a bug somewhere else entirely.
+**Do the steps in order.** Several wait on DNS, and step 5 has a failure that looks like a bug somewhere else.
 
-### 1. The domain is chosen: talvext.com
+### Step 1. The domain is chosen: talvext.com
 
-`talvext.com` was purchased on 2026-08-03 at standard price, within the budget
-BRD section 9.1 set. The purchase followed the product rename recorded in
-`docs/DECISIONS.md` (2026-08-03): the Talvex domain space was economically
-closed, so the name moved and the domain came with it.
+`talvext.com` was bought on 3 August 2026, after the rename recorded in the decision log on the same date.
 
-The choice matters this much because the name gets baked into `clerk.<domain>`
-and `accounts.<domain>` DNS records, into a Google OAuth client, into a Clerk
-webhook endpoint, and into the records below. Changing it later is this whole
-section again, which is exactly what the naming rule in the decision log
-exists to prevent happening a fourth time.
+The name gets written into `clerk.<domain>` and `accounts.<domain>` DNS records, a Google OAuth client and a Clerk webhook endpoint. Changing it later means doing this whole section again.
 
-### 2. Vercel: attach the domain
+### Step 2. Vercel: attach the domain
 
-Vercel, project **talvex**, Settings, Domains, Add.
+In Vercel, open the project named `talvex`, then Settings, Domains, Add.
 
-**What the screen asks for** depends on where the domain lives:
+| Where the domain was bought | What to do |
+|---|---|
+| Through Vercel | Nothing more. DNS is set up for you |
+| Elsewhere | Either point the name servers at Vercel, or keep your own DNS and add the records Vercel shows. Copy the values from its screen |
 
-- **Bought through Vercel:** nothing further. DNS is configured for you.
-- **Bought elsewhere:** Vercel shows one of two options. Either point the
-  registrar's nameservers at Vercel, or keep your registrar's DNS and add the
-  records it displays, normally an `A` record on the apex and a `CNAME` on
-  `www`. Vercel shows the exact values; do not type them from memory.
+Vercel issues the TLS certificate itself once DNS resolves. Expect minutes, sometimes hours. Decide whether the main host is `talvext.com` or `www`, and set the other to redirect.
 
-Vercel issues the TLS certificate itself once DNS resolves. Expect minutes,
-occasionally hours.
+### Step 3. Clerk: create the production instance
 
-Decide now whether the canonical host is the apex (`talvext.com`) or `www`, and
-set the other to redirect. Whichever you choose is the one that goes in every
-record in the table at the end of this section.
+In the Clerk dashboard, open the **Talvex** application (the application object kept its earlier name), then use the environment switcher at the top to **create a production instance**. This is not a new application.
 
-### 3. Clerk: create the production instance
+Clerk offers to copy your development settings. Accept, then **check each setting anyway**. Not everything copies, and the two that matter most are in steps 4 and 5.
 
-Clerk dashboard, the **Talvex** application, then the environment switcher at
-the top: **create a production instance**. This is not a new application.
+Clerk asks for the production domain and returns DNS records to add:
 
-Clerk offers to clone your development settings. Take it, then **check each
-setting afterwards anyway**, because not everything clones and the two that
-matter most are in steps 4 and 5.
+| Record | Kind | Purpose |
+|---|---|---|
+| `clerk.<domain>` | CNAME | The Frontend API |
+| `accounts.<domain>` | CNAME | The hosted account pages |
+| `clkmail`, `clk._domainkey`, `clk2._domainkey` | CNAME | Email |
 
-**What it asks for:** the production domain. It then returns a set of DNS
-records to add at your registrar:
+These records are why this was put off. They cannot be added to a `*.vercel.app` address, because Vercel owns that zone.
 
-- `clerk.<domain>` — a CNAME, the Frontend API.
-- `accounts.<domain>` — a CNAME, the hosted account pages.
-- Email records: a `clkmail` CNAME and two DKIM CNAMEs
-  (`clk._domainkey` and `clk2._domainkey`).
+**Every one of these records must be DNS only (grey cloud) in Cloudflare.** Cloudflare sets new records to Proxied by default, and a proxied `clerk.` or `accounts.` record fails Clerk's check with no error that points at the cloud icon.
 
-**These records are the whole reason this was deferred.** They cannot be added
-to a `*.vercel.app` subdomain because Vercel owns that zone, which is why
-"free subdomain" and "Clerk production instance" were mutually exclusive
-(`docs/DECISIONS.md`, 2026-07-22).
+Clerk verifies the records on its own screen. Give it time before assuming failure.
 
-**Every one of these records must be DNS only (grey cloud) in Cloudflare.**
-Cloudflare defaults new records to Proxied, and a proxied `clerk.` or
-`accounts.` CNAME fails Clerk's verification with no error pointing at the
-cloud icon. The whole zone is DNS only by decision, so any orange cloud on
-this zone is a mistake.
+### Step 4. Google: your own OAuth application
 
-Clerk verifies them on its own screen. Give it time before assuming failure.
+The development instance used Clerk's **shared** Google credentials, which is why the consent screen says `accounts.dev`. A production instance may not use them.
 
-### 4. Google: your own OAuth application, now mandatory
-
-The development instance used Clerk's **shared** Google credentials, which is
-why the consent screen currently says `accounts.dev`. A production instance
-may not use them. This is queued item 3 in `docs/DEPLOY_LOG.md`, which was
-optional when it was written and is not any more.
-
-1. Google Cloud Console, create or select a project for Talvext.
-2. APIs and Services, OAuth consent screen. External user type. App name,
-   support email, developer contact.
+1. In Google Cloud Console, create or pick a project for Talvext.
+2. APIs and Services, OAuth consent screen. Choose External. Fill in the app name, a support address and a developer contact.
 3. Credentials, Create Credentials, OAuth client ID, Web application.
-4. **The redirect URI is not a guess.** In Clerk, go to User and
-   Authentication, Social Connections, Google, and toggle off "Use shared
-   credentials". Clerk then displays the exact redirect URI. Paste that.
-5. Paste the Google client ID and secret back into that same Clerk screen.
+4. **Do not guess the redirect address.** In Clerk, go to User and Authentication, Social Connections, Google, and turn off "Use shared credentials". Clerk then shows the exact redirect address. Paste that.
+5. Paste the Google client ID and secret back into the same Clerk screen.
 
-### 5. Supabase: third party auth, and the trap that costs a night
+### Step 5. Supabase: third party auth, and the trap
 
-Clerk's setup page at `dashboard.clerk.com/setup/supabase` configures a Clerk
-instance for Supabase. **Run it against the production instance**, not the
-development one you already did this for. Then, in the Supabase dashboard for
-project `rdfuzadtraxzrrthhnnp`: Authentication, Third Party Auth, add a Clerk
-integration for the **new** domain.
+Clerk's setup page at `dashboard.clerk.com/setup/supabase` prepares a Clerk instance for Supabase. **Run it against the production instance.** Then, in the Supabase dashboard for the project: Authentication, Third Party Auth, add a Clerk integration for the **new** domain.
 
-**Read this part twice.** That setup adds a `role: authenticated` claim to
-Clerk session tokens, and **it is configured per instance. It does not carry
-over from development.**
+**Read this part twice.** That setup adds a `role: authenticated` claim to Clerk session tokens, and **it is set per instance. It does not carry over from development.**
 
-If you miss it, nothing looks broken. The app deploys, the domain resolves,
-Google sign in works, and the dashboard comes up **completely empty**, because
-the token reaches Postgres without the role, so every RLS predicate matches
-nothing and every query returns zero rows. That is the failure shape the
-2026-07-21 `hidePersonal` entry calls the worst kind in this system: it is
-indistinguishable from an account that genuinely has no data, so it gets
-diagnosed as a bug in whatever screen happened to be open.
+If you miss it, nothing looks broken. The app deploys, the domain resolves, Google sign in works, and the dashboard comes up **completely empty**. The token reaches Postgres without the role, so every policy matches nothing and every query returns zero rows. It looks the same as an account with no data, so it gets blamed on whatever screen was open.
 
-**Nothing else about the database changes.** The RLS claim pattern is the
-same, so there is no migration, and the isolation suite is unaffected because
-it mints its own tokens against a local stack and never talks to Clerk at all.
+Nothing else about the database changes. There is no migration, and the isolation suite is unaffected because it makes its own tokens against a local stack.
 
-### 6. Vercel: swap exactly two environment variables
+### Step 6. Vercel: swap exactly two variables
 
 In the **Production** environment:
 
-- `NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY` — `pk_test_...` becomes `pk_live_...`
-- `CLERK_SECRET_KEY` — `sk_test_...` becomes `sk_live_...`
+| Variable | From | To |
+|---|---|---|
+| `NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY` | `pk_test_...` | `pk_live_...` |
+| `CLERK_SECRET_KEY` | `sk_test_...` | `sk_live_...` |
 
-`CLERK_WEBHOOK_SIGNING_SECRET` waits for step 7, because it does not exist
-yet.
+`CLERK_WEBHOOK_SIGNING_SECRET` waits for step 7, because it does not exist yet.
 
-**Change nothing else, and one of those matters more than the rest:** rotating
-`API_KEY_ENCRYPTION_SECRET` would invalidate every stored BYOK provider key
-and every org would have to re add theirs. `CRON_SECRET`, the Supabase keys,
-`RESEND_*` and `OPS_DISCORD_WEBHOOK` are all unrelated to this change and
-should be left alone.
+**Change nothing else.** Above all, do not rotate `API_KEY_ENCRYPTION_SECRET`. That would make every stored AI provider key unreadable, and every organization would have to add theirs again.
 
-### 7. Clerk: recreate the webhook endpoint
+### Step 7. Clerk: create the webhook endpoint again
 
-Webhook endpoints belong to an instance, so the development one does not
-follow you.
+Webhook endpoints belong to an instance, so the development one does not follow you. In Clerk (production instance): Configure, Webhooks, Add Endpoint.
 
-Clerk (production instance), Configure, Webhooks, Add Endpoint.
+- **Address:** `https://talvex-chi.vercel.app/api/webhooks/clerk`. Use the `vercel.app` host, **not** the domain. Whatever sits in front of the domain, now or later, could challenge or drop webhook deliveries. That does not raise an error. It quietly stops organization sync. The outside watcher and the scheduler target the `vercel.app` host for the same reason.
+- **Events:** exactly the six that `src/lib/db/clerk-sync.ts` handles: `organization.created`, `organization.updated`, `organization.deleted`, `organizationMembership.created`, `organizationMembership.updated`, `organizationMembership.deleted`.
+- **Secret:** copy the new signing secret (`whsec_...`) into `CLERK_WEBHOOK_SIGNING_SECRET` in Vercel Production.
 
-- URL: `https://talvex-chi.vercel.app/api/webhooks/clerk` — the vercel.app
-  hostname, **not** the domain. The hostname is immune to whatever sits in
-  front of the domain, now or later: a future proxy, an edge rule, or a DNS
-  change could challenge or drop webhook deliveries, which does not error,
-  it silently stops org sync, the exact fault shape of `docs/DEPLOY_LOG.md`
-  Fault 2. The external watcher and the cron scheduler target the vercel.app
-  hostname for the same reason.
-- Subscribe to exactly these six, the ones `src/lib/db/clerk-sync.ts` handles:
-  `organization.created`, `organization.updated`, `organization.deleted`,
-  `organizationMembership.created`, `organizationMembership.updated`,
-  `organizationMembership.deleted`.
-- Copy the new signing secret (`whsec_...`) into
-  `CLERK_WEBHOOK_SIGNING_SECRET` in Vercel Production.
+**Signing secrets are per endpoint.** Using the development value again gives a 400 on every delivery, which reads as a broken app, not a wrong secret.
 
-**Signing secrets are per endpoint.** Reusing the development value produces a
-400 on every delivery, which reads as a broken app rather than a wrong secret.
+### Step 8. Redeploy from a new commit
 
-### 8. Redeploy from a new commit
+Not a plain redeploy. Both reasons are in section 6.
 
-Not a plain redeploy. Both reasons are in section 6 above: `NEXT_PUBLIC_*`
-values are inlined at build time, and a plain redeploy can reuse the previous
-deployment's environment snapshot. The reference update pull request in the
-table below is a convenient real commit to be that build.
+### Step 9. Verify, in this order
 
-### 9. Verify, in this order
+Each check rules out a cause for the next one.
 
-The order matters: each check rules out a cause for the next one.
-
-1. `https://<domain>/` returns 200 and there is **no Clerk development
-   banner**.
-2. `https://<domain>/dashboard`, signed out, in a private window,
-   **redirects to sign in rather than returning 404**. This is the defect the
-   whole section exists to remove. If it still 404s, the deployment is still
-   running development keys, so step 6 or step 8 did not take.
+1. `https://<domain>/` returns 200 and shows **no Clerk development banner**.
+2. `https://<domain>/dashboard`, signed out, in a private window, **redirects to sign in**. If it still returns 404, the deployment is still on development keys, so step 6 or step 8 did not take.
 3. Google sign in shows **your** consent screen, not `accounts.dev`.
-4. **The real test of steps 5 and 7.** Create a throwaway organization. In
-   Clerk, Webhooks, Message Attempts, confirm a 200 for **both**
-   `organization.created` and `organizationMembership.created`. Then confirm
-   matching rows landed in `public.organizations` and `public.org_members`.
-   A missing membership row is the exact fault recorded in
-   `docs/DEPLOY_LOG.md` under Fault 2, and it silently disables every admin
-   gated feature.
-5. **The zero rows check.** Sign in as an existing user with real data and
-   confirm the dashboard shows it. An empty dashboard here means the step 5
-   role claim is missing, not that anything else is wrong.
+4. Create a throwaway organization. In Clerk, Webhooks, Message Attempts, confirm a 200 for **both** `organization.created` and `organizationMembership.created`. Then confirm matching rows in `public.organizations` and `public.org_members`. A missing membership row quietly turns off every admin only feature.
+5. Sign in as an existing user with real data and confirm the dashboard shows it. An empty dashboard here means the role claim from step 5 is missing.
 6. `BASE_URL=https://<domain> node tests/e2e/health.spec.mjs`
 
-### 10. Afterwards: the monitors are database rows, not code
+### Afterwards: the self monitoring systems are database rows
 
-The three self monitoring monitors from section 2 point at
-`talvex-chi.vercel.app`. They live in the `monitors` table, so they are
-changed in the app (Monitors, each one, Edit), not in a pull request. Until
-they are, the platform is watching a hostname that still answers as a Vercel
-alias but is no longer the truth.
+The three systems from section 2 point at `talvex-chi.vercel.app`. They live in the `monitors` table, so they are changed in the app (Systems, each one, Edit), not in a pull request. The old `vercel.app` address keeps working. Nothing breaks when a domain is attached. Things only become stale, which is harder to notice.
 
-The old `talvex-chi.vercel.app` alias keeps working. Nothing breaks the moment
-you attach a domain; things merely become stale, which is the harder problem
-to notice.
+### Which `vercel.app` references may change
 
-### The `vercel.app` references, and which of them may change
+Make one small pull request after the Clerk production instance is live. Do not find and replace across the repository, because that would rewrite the dated records.
 
-One small pull request after the domain is live. **The split matters:** a
-find and replace across the repository would rewrite the historical record,
-which is the opposite of what these documents are for.
-
-**Update these. They point at the running deployment:**
+**These point at the running deployment and may be updated:**
 
 | Where | What it is |
 |---|---|
-| `.github/workflows/heartbeat.yml` | the external watcher's actual target |
-| `tests/ops-heartbeat.test.ts` | asserts the workflow contains that URL, so **it changes in the same commit or CI goes red** |
-| `README.md` | the Live link, and the `/status/talvext` link |
-| `docs/RUNBOOK.md` | section 1's two checks, and section 2's three monitor URLs |
-| `docs/DEMO.md` | the demo target and its preflight check |
-| `tests/e2e/health.spec.mjs` | the usage example in the header comment |
+| `.github/workflows/heartbeat.yml` | The outside watcher's target |
+| `tests/ops-heartbeat.test.ts` | Asserts the workflow contains that address, so **it changes in the same commit or CI goes red** |
+| `docs/RUNBOOK.md` | The two checks in section 1 and the three addresses in section 2 |
+| `tests/e2e/health.spec.mjs` | The example in its header comment |
 
-That test and workflow pairing is deliberate rather than an annoyance: it is
-what stops the watcher quietly pointing at a hostname nobody serves any more.
+**Leave these alone. They are dated records:** `docs/DEPLOY_LOG.md`, the dated entries in `docs/DECISIONS.md`, `docs/PHASE_0_PLAN.md` and `docs/BRD.md`.
 
-**Leave these alone. They are dated records of what was true at the time:**
-`docs/DEPLOY_LOG.md` (every occurrence), the 2026-07-22 entry in
-`docs/DECISIONS.md`, `docs/PHASE_0_PLAN.md`, and `docs/BRD.md`.
-
-**That pull request also carries the decision log entry**, superseding the
-2026-07-22 ruling that Talvext ships on a development instance, plus a deploy
-log entry recording what actually happened and anything that surprised you.
-Neither is written in advance: this log records decisions taken, not planned.
+That pull request also carries a new decision log entry that supersedes the ruling that Talvext ships on a development instance, and a deploy log entry for what happened. Neither is written in advance.
 
 ---
 
 ## 8. The platform AI key
 
-Managed AI answers (F13 PR 3) run on a platform key: my money per request,
-serving orgs whose plan includes answers and who have no BYOK key of their
-own. BYOK chat never touches it. The key is provider agnostic: the env
-contract is `PLATFORM_AI_PROVIDER` (`anthropic` or `openai`) plus the
-MATCHING key variable, `PLATFORM_ANTHROPIC_API_KEY` or
-`PLATFORM_OPENAI_API_KEY`. Exactly one configured pair is valid. The
-provider unset, unrecognized, or naming a provider whose key variable is
-empty all mean the managed path is off: entitled orgs see the honest
-unavailable copy and the ticket door, BYOK is unaffected, and nothing
-fails at boot.
+Managed AI answers run on a key the operator pays for. They serve organizations whose plan includes answers and who have no key of their own. Chat on an organization's own key never touches it.
 
-**The shape of the protection, two layers.** The database cap is the first
-layer: each org is metered against its monthly allowance by counting the
-`chat_messages` rows that are the answers, and at the cap the product
-refuses with the Get Help door. The provider side limit is the second
-layer, the backstop behind the cap: it bounds the SUM across all orgs plus
-anything a bug could ever leak past the per org meter. The cap protects
-each tenant's experience; the limit protects the bank account. Both exist
-on purpose; neither replaces the other.
+**The contract.** `PLATFORM_AI_PROVIDER` is `anthropic` or `openai`, and the matching key variable is `PLATFORM_ANTHROPIC_API_KEY` or `PLATFORM_OPENAI_API_KEY`. Exactly one pair is valid. If the provider is unset, not recognized, or names a provider whose key is empty, the managed path is off. Organizations entitled to it see a plain message and the request form. Nothing fails at start.
 
-**Setup, Anthropic.** Create a dedicated workspace in the Anthropic console
-(so the spend limit and the usage graphs cover exactly this product and
-nothing else you run), set a monthly workspace spend limit you would not
-mind losing entirely, and create the key inside that workspace. Set
-`PLATFORM_AI_PROVIDER=anthropic` and the key as
-`PLATFORM_ANTHROPIC_API_KEY` in the Vercel project.
+**Two layers of protection.**
 
-**Setup, OpenAI.** The equivalent guard rail is a dedicated project: create
-one in the OpenAI platform settings (again, this product only), set a
-monthly budget limit on the project, and create the key scoped to that
-project. Set `PLATFORM_AI_PROVIDER=openai` and the key as
-`PLATFORM_OPENAI_API_KEY` in the Vercel project.
+| Layer | What it limits |
+|---|---|
+| The count in the database | Each organization against its monthly allowance. It counts the `chat_messages` rows that are the answers |
+| The spend limit at the provider | The total across every organization, and anything a bug could leak past the count |
 
-Either way, finish with a fresh build: the section 6 trap applies in full,
-a plain redeploy can reuse the old environment snapshot.
+The first protects each customer's experience. The second protects the operator's money. Keep both.
 
-**Models.** The managed path answers on its own model table,
-`PLATFORM_MODELS` in `src/lib/chat/providers.ts`, cheap tier by default and
-deliberately separate from the BYOK defaults beside it: moving the managed
-tier must never move what a customer's own key pays for, or the reverse.
+**Set up.**
 
-**What the ops events mean.**
+| Provider | Steps |
+|---|---|
+| Anthropic | Create a workspace for this product only. Set a monthly spend limit you could afford to lose. Create the key inside that workspace. Set `PLATFORM_AI_PROVIDER=anthropic` and the key as `PLATFORM_ANTHROPIC_API_KEY` |
+| OpenAI | Create a project for this product only. Set a monthly budget limit on it. Create the key inside that project. Set `PLATFORM_AI_PROVIDER=openai` and the key as `PLATFORM_OPENAI_API_KEY` |
 
-- `chat.platform_key.not_configured` (once per process): an org that paid
-  for managed answers asked while no valid provider and key pair was set.
-  Fix the pair or expect the unavailable degrade to stay up.
-- `chat.platform_key.failed` (posted to the operator channel once per
-  process, name only; the log records every failure): the provider refused
-  the key at answer time. The three usual reasons are the spend or budget
-  limit firing, rate limiting, and a revoked or invalid key. Members saw
-  the unavailable copy and the ticket door, never an error page, and no
-  retry was attempted: the send path makes exactly one attempt per answer,
-  because a retry would multiply spend against the very limit that is
-  firing.
+Then build from a new commit (section 6).
 
-**Rotation.** Create the new key in the same workspace or project, update
-the matching key variable in Vercel, then push a commit or trigger a fresh
-build (the section 6 trap again: a plain redeploy can reuse the old
-environment snapshot and keep answering on the old key). When the new
-build is live, delete the old key in the console and watch the operator
-channel: a `chat.platform_key.failed` after rotation means a stale build
-or a mispasted key. Switching providers is the same dance with
-`PLATFORM_AI_PROVIDER` changed too; the old provider's key variable can
-then be deleted.
+**Models.** The managed path uses its own model table, `PLATFORM_MODELS` in `src/lib/chat/providers.ts`. It is kept apart from the defaults used with a customer's own key, so changing one never changes what the other pays for.
+
+**What the log events mean.**
+
+| Event | Meaning |
+|---|---|
+| `chat.platform_key.not_configured` | An entitled organization asked while no valid provider and key pair was set. Logged once per process |
+| `chat.platform_key.failed` | The provider refused the key at answer time. Usual causes: the spend limit, rate limiting, or a revoked key. Members saw the plain message and the request form. There is no retry, because a retry would spend more against the limit that is firing |
+
+**Rotation.** Create the new key in the same workspace or project. Update the matching variable in Vercel. Build from a new commit. When the new build is live, delete the old key and watch the operator channel. A `chat.platform_key.failed` after rotation means a stale build or a wrong paste.
+
+---
+
+## 9. Billing and the live switch
+
+Everything in this repository runs against Stripe test mode.
+
+| Task | How |
+|---|---|
+| Create the test catalog | `npm run stripe:seed`. It creates the products and prices, and reports what already exists when run again |
+| Receive events | Point a Stripe webhook endpoint at `/api/webhooks/stripe` and set `STRIPE_WEBHOOK_SECRET`. The route answers 503 when that secret is missing |
+| See which mode is in use | The billing screen says when no real charge can happen. It works that out from the key in use |
+
+**Going live is a decision a person makes.** No code path, scheduled job or migration does it. The conditions are recorded in the decision log entry of 7 August 2026. The seed script refuses a live key unless it is run with `--live`, and refuses `--live` unless the key is live. The landing page does not link to `/pricing` until then, and `tests/pricing-page.test.ts` holds that.
+
+**Waiving a plan for one organization.** There is no switch for this. The only writers of `org_billing` are the Stripe webhook and the terms acceptance. A waiver would need either a new operator path with its own audit entry, or a subscription created in Stripe at no charge so the webhook writes the plan. Neither has been built or tried.

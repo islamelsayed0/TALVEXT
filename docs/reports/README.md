@@ -6,7 +6,7 @@ One report per piece of work: what was built and why, the architecture with diag
 |---|---|---|
 | [Cloud cost monitoring for Azure](cloud-costs/README.md) | 2026-12-24 to 2026-12-25 | Built and tested locally. Not yet run against a live Azure subscription. |
 | [Connecting Azure with no stored secret](azure-secretless/README.md) | 2026-12-25 | Built and tested locally. Not yet run against a live Azure tenant. |
-| [The Azure setup as Terraform, checked in CI](infra-as-code/README.md) | 2026-12-25 | Validated and tested locally. The CI job has not yet run on GitHub. |
+| [The Azure setup as Terraform, checked in CI](infra-as-code/README.md) | 2026-12-25 | Validated and tested locally. The CI job passed on GitHub on 2026-12-27. |
 | [AWS costs on the cloud costs page](aws-costs/README.md) | 2026-12-25 | Built and tested locally. Not yet run against a live AWS account. |
 | [The signed in screens, rebuilt from one shared kit](signed-in-screens/README.md) | 2026-12-27 | Built, tested and reviewed. Not yet checked in a signed in session with real data. |
 
