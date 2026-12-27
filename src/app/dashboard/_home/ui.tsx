@@ -2,6 +2,8 @@ import Link from 'next/link'
 
 import { StatusText } from '@/components/status-mark'
 
+import { H2, MORE, PILL, TD, TD_EMPTY, TD_NUM, TH, TH_NUM } from '../_shell/table'
+
 import {
   moreLowSentence,
   type AttentionRow,
@@ -21,29 +23,6 @@ import {
  * rendered. Every status pairs a shape, a word and a color through
  * StatusText, so no state is carried by color alone.
  */
-
-// Table cells. The alignment and the vertical padding are kept out of the
-// shared part, so a variant never sets one property twice.
-const HEAD =
-  'border-b border-white/8 px-3 py-[9px] first:pl-[18px] last:pr-[18px] max-[359px]:px-2 max-[359px]:first:pl-3 max-[359px]:last:pr-3 text-[12.5px] font-medium whitespace-nowrap text-muted-foreground'
-const TH = `${HEAD} text-left`
-const TH_NUM = `${HEAD} text-right`
-const CELL = 'border-b border-white/8 px-3 align-middle first:pl-[18px] last:pr-[18px] max-[359px]:px-2 max-[359px]:first:pl-3 max-[359px]:last:pr-3'
-const TD = `${CELL} py-2.5`
-const TD_NUM = `${TD} text-right whitespace-nowrap tabular-nums`
-/** The one cell of a table with nothing to list. */
-const TD_EMPTY = `${CELL} text-secondary-foreground`
-const H2 = 'text-[15px] font-semibold text-foreground'
-/** The link to the full page, beside a section's title. Underlined, so it is
- * not a link by color alone. */
-// The one primary action. Not the shared primaryButton: that carries a 12px
-// radius in the utilities layer, which beat the pill and drew a rectangle.
-const PILL =
-  'pill-primary inline-flex items-center justify-center px-[18px] py-2.5 text-sm font-semibold text-primary-foreground max-lg:min-h-11'
-
-const MORE =
-  // The padding and its negative margin give a thumb 44px without moving a line.
-  'text-[13px] text-secondary-foreground underline underline-offset-[3px] hover:text-foreground max-lg:-my-3 max-lg:inline-block max-lg:py-3 max-lg:leading-5'
 
 /**
  * The count strip. One bordered row; the cells are told apart by hairlines.
