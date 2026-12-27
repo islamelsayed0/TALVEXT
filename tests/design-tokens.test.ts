@@ -183,6 +183,10 @@ describe('reserved colors', () => {
   //   --status-*  the base status colors (green up, red down, amber pending)
   //   --wash-*    the translucent fills behind status icons and chips, derived
   //               from the status colors, so necessarily green and red too
+  // A third name is sanctioned for one value only:
+  //   --ambient-*  the warm glow in the corner of the signed in background,
+  //                approved with the glass look. It is light on the page, not
+  //                a state, and the test below holds it to that one use.
   // Every OTHER color literal in globals.css must be neutral (warm gray) or the
   // accent blue. The scan reads rgba as well as hex, so a colored value cannot
   // hide behind the alpha syntax: that would make rgba the known way past the
@@ -208,11 +212,22 @@ describe('reserved colors', () => {
   // The sanctioned exceptions, collected from the --status-* and --wash-*
   // declarations themselves, so the exemption is tied to those names.
   const sanctioned = new Set<string>()
-  for (const m of css.matchAll(/--(?:status|wash)-[\w-]+:\s*([^;]+);/gi)) {
+  for (const m of css.matchAll(/--(?:status|wash|ambient)-[\w-]+:\s*([^;]+);/gi)) {
     const lit = m[1].match(COLOR_RE)?.[0]
     const ch = lit ? channelsOf(lit) : null
     if (ch) sanctioned.add(key(ch))
   }
+
+  it('uses the ambient glow once, in the signed in background, and nowhere else', () => {
+    expect([...css.matchAll(/--ambient-[\w-]+:/g)]).toHaveLength(1)
+    const uses = [...css.matchAll(/var\(--ambient-warm\)/g)]
+    expect(uses).toHaveLength(1)
+    const lit = css.slice(css.indexOf('.dash-lit {'), css.indexOf('}', css.indexOf('.dash-lit {')))
+    expect(lit).toContain('var(--ambient-warm), transparent')
+    // Never as a Tailwind color: it has no --color-* alias, so no utility
+    // can put it on text, a border or a fill.
+    expect(css).not.toMatch(/--color-ambient/)
+  })
 
   it('outside the status and wash tokens, no green, amber, or red appears', () => {
     for (const m of css.matchAll(COLOR_RE)) {
