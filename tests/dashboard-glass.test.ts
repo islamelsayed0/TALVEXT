@@ -114,10 +114,20 @@ describe('the glass frame', () => {
     }
   })
 
-  it('moves the assistant into the top bar on a narrow screen, where it covers nothing', () => {
+  it('keeps the assistant bottom right on a narrow screen, clear of the phone\'s bottom edge', () => {
     const ask = readFileSync('src/app/dashboard/_shell/ask-talvext-widget.tsx', 'utf8')
-    expect(ask).toContain('max-lg:top-2 max-lg:right-3 max-lg:bottom-auto max-lg:flex-col-reverse')
     expect(ask).toContain('bottom-[max(1.5rem,env(safe-area-inset-bottom))]')
+    expect(ask).toContain('max-lg:bottom-[calc(1rem+env(safe-area-inset-bottom))]')
+    expect(ask).toContain('max-lg:right-[max(1rem,env(safe-area-inset-right))]')
+    // It was moved into the top bar once, on a reviewer's advice. It stays put.
+    expect(ask).not.toContain('max-lg:top-')
+    expect(ask).not.toContain('max-lg:bottom-auto')
+  })
+
+  it('leaves room under the last row on a narrow screen for the assistant and the bottom edge', () => {
+    expect(shell).toMatch(
+      /\{children\}[\s\S]*?aria-hidden="true"\s+className="h-\[calc\(5rem\+env\(safe-area-inset-bottom\)\)\] flex-none lg:hidden"/,
+    )
   })
 
   it('opens the menu as a dialog above everything, with the page behind it inert', () => {

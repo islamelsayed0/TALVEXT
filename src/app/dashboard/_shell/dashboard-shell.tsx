@@ -387,9 +387,16 @@ export function DashboardShell({
         {sweepBanner ? <SweepStaleBanner {...sweepBanner} /> : null}
 
         {children}
+
+        {/* Room under the last row on a narrow screen, so the floating
+            assistant and the phone's own bottom edge never cover it. */}
+        <div
+          aria-hidden="true"
+          className="h-[calc(5rem+env(safe-area-inset-bottom))] flex-none lg:hidden"
+        />
       </div>
 
-      {/* The floating assistant, over the content, unchanged. */}
+      {/* The floating assistant, bottom right over the content on every screen. */}
       {/* Not while the menu is open: the menu is the only thing on screen then. */}
       {mobileOpen ? null : (
         <AskTalvextWidget chatEntry={chatEntry} isAdmin={isAdmin} providers={providers} />

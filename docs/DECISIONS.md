@@ -32,10 +32,16 @@ or folded phone, up through a foldable opened flat. The phone layout, top
 bar and menu drawer, now holds until 1024px: at 768px the open rail left
 the page 458px, narrower than on the phone it had just grown from.
 
-**The assistant on a narrow screen.** On a desktop it floats bottom right,
-as approved. Below 1024px it sits in the top bar instead. Floating over a
-phone's page it covered the filter at 320px and a table row at 390px, and
-no amount of bottom padding fixes that anywhere but the end of the scroll.
+**The assistant on a narrow screen.** It floats bottom right on every
+screen, a phone included, as approved. After the outside review it was
+moved into the top bar below 1024px, because floating over a phone's page
+it covered the filter at 320px and a table row at 390px. That move was
+reversed on 2026-12-27: the owner's ruling is that the assistant belongs
+bottom right on a phone too, the way a phone app places its main floating
+action. What answers the review instead is room: every page ends with a
+spacer on a narrow screen, so the last row always scrolls clear of the
+pill, and both the pill and the spacer add the phone's bottom safe area
+inset so neither sits under the home indicator.
 
 **After an outside review of this look.** A second review was pointed at
 the approved look itself and told not to argue with it. What it found and

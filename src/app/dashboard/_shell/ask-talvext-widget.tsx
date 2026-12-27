@@ -12,9 +12,10 @@ import { DisclosureLine, fullChatHref, type ProviderOption } from '../chat/ui'
 import { useChat } from '../chat/use-chat'
 
 /**
- * The floating AI entry point, fixed bottom right. On a narrow screen it
- * moves into the top bar instead, where it covers nothing: floating over a
- * phone's page it sat on top of the table and the filter. The trigger is the accent
+ * The floating AI entry point, fixed bottom right on every screen, a phone
+ * included. On a narrow screen it sits clear of the phone's own bottom edge
+ * (the safe area inset), and the shell leaves room under the last row of
+ * every page so the pill never ends up covering it. The trigger is the accent
  * glass pill; clicking it opens a compact chat popup in place, so anyone can ask
  * the assistant from any screen without leaving it. It reuses the full chat
  * backend (/api/chat) and message styling; the conversation is the same model,
@@ -109,7 +110,7 @@ export function AskTalvextWidget({
 
 
   return (
-    <div className="fixed right-6 bottom-[max(1.5rem,env(safe-area-inset-bottom))] z-50 flex flex-col items-end gap-3 max-lg:top-2 max-lg:right-3 max-lg:bottom-auto max-lg:flex-col-reverse">
+    <div className="fixed right-6 bottom-[max(1.5rem,env(safe-area-inset-bottom))] z-50 flex flex-col items-end gap-3 max-lg:right-[max(1rem,env(safe-area-inset-right))] max-lg:bottom-[calc(1rem+env(safe-area-inset-bottom))]">
       {open ? (
         <section
           id={panelId}
