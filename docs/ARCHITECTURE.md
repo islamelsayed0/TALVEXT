@@ -1,8 +1,10 @@
 # Talvext architecture
 
-One page. The narrative that explains why it is shaped this way is in
-[WRITEUP.md](WRITEUP.md); the rulings behind each choice are in
-[DECISIONS.md](DECISIONS.md).
+Two diagrams: the platform, then the cloud side. The narrative that explains
+why it is shaped this way is in [WRITEUP.md](WRITEUP.md); the rulings behind
+each choice are in [DECISIONS.md](DECISIONS.md).
+
+## The platform
 
 ```mermaid
 flowchart LR
@@ -106,3 +108,107 @@ request scope at the moment of a provider call.
 state machine that turns each check result into at most one action, the audit
 log triggers that write from inside the same transaction as the change they
 record, and the daily digest. All three ride the edges already drawn.
+
+## The cloud side
+
+How Talvext reads a customer's Azure bill without holding a secret of theirs.
+The longer account, with the sequence and the refusal cases, is in
+[reports/azure-secretless](reports/azure-secretless/README.md) and
+[reports/infra-as-code](reports/infra-as-code/README.md).
+
+```mermaid
+flowchart LR
+    Admin["Org admin<br/>connects a subscription"]
+
+    subgraph Cust["The customer's Azure tenant"]
+        TF["Terraform module<br/>infra/azure-cost-reader<br/>applied once by the customer"]
+        Reg["App registration with one<br/>federated credential:<br/>issuer, subject, one audience"]
+        Role["Cost Management Reader<br/>on one subscription"]
+        Entra["Microsoft Entra"]
+        Api["Cost Management and Advisor<br/>read only"]
+    end
+
+    subgraph App["Talvext, the same Next.js app"]
+        Connect["Connect form<br/>tenant, app id, subscription"]
+        Mint["Token request<br/>audience names this organization,<br/>taken from the session"]
+        Pull["Daily cost pull<br/>rides the five minute sweep"]
+        Screens["Cloud costs screens<br/>and the dashboard"]
+    end
+
+    Idp["Hosting platform<br/>identity token service"]
+
+    subgraph DB["Postgres, row level security is the tenant boundary"]
+        Conn[("azure_connections<br/>kind, tenant, app id<br/>no secret when federated")]
+        Costs[("azure_daily_costs<br/>azure_recommendations")]
+    end
+
+    CI["GitHub Actions<br/>fmt, validate, terraform test<br/>holding no cloud credential"]
+
+    TF --> Reg
+    TF --> Role
+    CI -. "checks every pull request" .-> TF
+
+    Admin --> Connect
+    Connect == "as the caller: RLS decides" ==> Conn
+    Connect --> Mint
+    Pull --> Mint
+
+    Mint -- "asks for a signed token" --> Idp
+    Idp -- "identity token" --> Mint
+    Mint -- "client assertion" --> Entra
+    Entra -. "issuer, subject and audience<br/>must all match" .-> Reg
+    Entra -- "access token, about an hour" --> Pull
+
+    Pull -- "read costs" --> Api
+    Role -. "is the only permission" .-> Api
+    Pull -- "service role" --> Costs
+    Screens == "as the caller: RLS decides" ==> Costs
+```
+
+### Reading it
+
+**There is no secret on the federated path, so there is none to leak.** The
+connection row holds a tenant id, an app id and a subscription id, all of
+which are identifiers. At pull time Talvext asks its hosting platform for a
+short lived signed token and presents that to the customer's own directory.
+The customer's federated credential decides whether to honor it.
+
+**The audience is the tenant boundary on the Azure side.** Each federated
+credential names exactly one audience, and that audience names one Talvext
+organization. The token request takes the organization from the signed in
+session, never from the form. An admin of one organization who pastes another
+organization's tenant and app id gets a token for their own audience, and
+Azure refuses it. Nothing is saved.
+
+**The permission is one role on one subscription.** The Terraform module
+grants Cost Management Reader at subscription scope and nothing else. It
+cannot read resources, change them, or see another subscription.
+
+**The customer runs the Terraform, not Talvext.** The module creates the app
+registration, the federated credential and the role assignment inside the
+customer's tenant with the customer's own sign in. CI formats, validates and
+tests it on every pull request with mocked providers, so the pipeline never
+holds a cloud credential.
+
+**The thick edges are the same two rules as the platform diagram.** Screens
+read cost rows as the caller and row level security filters them. The pull is
+the one writer, and it writes on the service role from the scheduled sweep.
+
+**A second kind of connection exists and is not drawn.** A client secret,
+encrypted before it reaches Postgres and withheld from every session, for a
+tenant that cannot use federation. It replaces the token request with a
+vault read and rides every other edge.
+
+### What this diagram does not yet prove
+
+Stated here so the picture is not read as a claim.
+
+- **None of it has run against a live subscription.** The module has not
+  been applied to a real tenant and the federated sign in has not been
+  exercised from the deployed function. The tests use fixtures.
+- **The cost pull shares the monitoring sweep's sixty seconds.** A slow pull
+  can delay the heartbeat that says monitoring is alive. It is due to become
+  its own scheduled job with its own heartbeat.
+- **A pull that stops at its page limit is stored as complete.** It should be
+  rejected and the last complete day kept.
+
