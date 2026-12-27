@@ -142,6 +142,57 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
   # ===========================================================
+  # JOB: dependency-audit
+  # Does anything we depend on have a KNOWN security hole?
+  #
+  # secret-scan (above) looks at OUR code for leaked keys. This job
+  # looks at OTHER people's code: the packages in package-lock.json.
+  # npm keeps a public list of known vulnerabilities, and "npm audit"
+  # compares the lock file against it. It needs no install and no
+  # secret, so it finishes in seconds.
+  #
+  # What blocks a merge: a HIGH or CRITICAL advisory in a package
+  # that ships to users (--omit=dev leaves out test and lint tools).
+  # What is only reported: everything else, in the run summary.
+  # The fix is usually one command, "npm audit fix", or a version
+  # bump in package.json.
+  # ===========================================================
+  dependency-audit:
+    runs-on: ubuntu-latest
+
+    # Read the code, nothing else.
+    permissions:
+      contents: read
+
+    steps:
+      - name: Get the code
+        uses: actions/checkout@v4
+
+      - name: Install Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      # The gate. Exit code 1 here means a real, known hole ships
+      # to production, and the red X is the point.
+      - name: Audit what ships to users
+        run: npm audit --omit=dev --audit-level=high
+
+      # The report. Dev tools never reach a customer, so their
+      # advisories do not block a merge, but they are still written
+      # to the run summary where a reviewer will see them. "|| true"
+      # is deliberate and is ONLY on this report step.
+      - name: Report on everything, dev tools included
+        if: always()
+        run: |
+          {
+            echo '### npm audit, all dependencies'
+            echo '```'
+            npm audit || true
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  # ===========================================================
   # JOB 3: migration-drift
   # Is the shared Supabase project actually running the
   # migrations we already merged?
