@@ -6,6 +6,92 @@ future work; do not log routine implementation details.
 
 ---
 
+## 2026-12-27 — Sixteen look and feel rules, and the sign in page rebuilt to meet them
+
+**Decided: the site is held to sixteen rules about how it looks and moves,
+each one measured before and after, and each one kept by a test where a test
+can keep it.** The rules came from the owner as a list: shared vertical edges,
+a title and preview picture per page, smooth or no animation, one family of
+grays, no wrapped buttons or short headings, no striped gradients, a slashed
+zero in code text, overlapping things fading as one, readable contrast, a
+visible focus ring, no sideways scroll, no thin weights, errors in words,
+nothing jumping during load, tinted shadows under colored things, and hanging
+opening quotes.
+
+Measured on the live site at 320, 390, 768 and 1440 pixels before any change,
+nine of the sixteen already held: grays, contrast, focus, sideways scroll,
+thin weights, errors in words, reduced motion, the group fade, and the
+slashed zero. What did
+not hold, and what was done:
+
+- **Nothing jumps while loading.** The sign in page shifted by 0.40 on a
+  320 pixel phone (0.1 is the line for a good page), because the form mounts
+  late into a vertically centered column. The page now hangs from the top,
+  the form's place is held at its measured height from the first frame, and a
+  placeholder with the same heading fills it until the form arrives.
+- **Link previews.** No page had Open Graph or Twitter tags, and eight signed
+  in pages shared two titles. Every page now has its own title, and each of
+  the eight public routes has its own preview picture, drawn from one
+  template in the brand's colors (`src/lib/share-image.tsx`).
+  `src/lib/meta.ts` fills the tab title and the preview from the same pair of
+  strings. The site's address comes from the two variables Vercel sets
+  itself, so there is nothing to configure.
+- **Wrapping.** Six headings and one button broke onto two lines at phone or
+  narrow card widths. Each display size now has a floor measured against its
+  longest heading at 320 pixels. The pricing button "Start free, upgrade
+  inside" became "Start free" with "Then upgrade inside." as a note under it.
+- **Code text.** Already held: rendered and looked at, Geist Mono draws its
+  zero with a slash by default. Mono text now also asks for the slashed zero
+  outright, through the variable Tailwind's own numeric utilities compose
+  from, which covers a device that falls back to its own mono face.
+- **Shadows.** The blue pill carried a plain black drop shadow. It now
+  carries a navy one.
+- **Gradients.** The signed in background has a fine grain laid over its
+  three lights, which is what the sign in background already did.
+- **Hanging quotes.** Set on headings and quotations. Only Safari supports
+  the property today, so `.hang-quote` is a fallback for a line known to open
+  with a quote. No page currently opens a line with one.
+
+**The sign in page was redesigned in the same pass, at the owner's request.**
+What changed and why:
+
+- The placeholder logo was a three quarter ring, which reads as a loading
+  spinner on the one page where a spinner means "wait". The mark is now a
+  solid T with its foot cut on a diagonal. A first draft ended the crossbar
+  in a round status light; an outside review said it would read as a broken
+  T at small sizes, and drawn at 16 pixels beside four alternatives it did.
+- The heading was the wordmark alone. It is now a sentence, "Sign in to
+  Talvext", and the brand sits small in the corner as the way home.
+- A first draft split the screen and put a statement pane beside the form.
+  The same review called that the most recognizable template in the genre,
+  and it was right: the pane said nothing a person signing in needs. The page
+  is one column on the same lit background as the signed in screens, so
+  signing in does not change rooms.
+- Field labels are visible. They had been hidden in favor of placeholders,
+  which disappear the moment someone types or a password manager fills the
+  field.
+- Everything shares one left edge, the provider's own two lines included.
+
+**Not changed, on purpose.** The "Secured by Clerk" line and the "Development
+mode" line are the provider's. They are aligned with the column and never
+hidden with CSS: the first is removed by a setting on a paid plan, the second
+goes away when the app moves to a production Clerk instance. The Google
+button keeps the product's blue; the same review noted that Google's own
+guidelines prefer its light, dark or neutral button, which is an open
+question for the owner and not a call made here. Field borders stay under
+3 to 1 against the page, as recorded in `tests/design-tokens.test.ts`; with
+visible labels a field is no longer identified by its border alone.
+
+**What a test cannot hold.** Whether overlapping things fade as one and
+whether a gradient shows stripes are judged by eye. The shift during load,
+sideways scroll and the one h1 rule need a running browser, so they are in
+`tests/e2e/accessibility.spec.mjs`, which now loads every public page at 320
+pixels on a slowed connection and fails on any of the three. Run against the
+live site before this change, that check fails on sign in and sign up and
+passes everywhere else.
+
+---
+
 ## 2026-12-26 — A ticket can have one owner: taken, never assigned, and the take is the database's
 
 **Decided: assignment, deferred on 2026-07-30, now exists as one narrow

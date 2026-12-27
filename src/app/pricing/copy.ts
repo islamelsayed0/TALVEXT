@@ -16,7 +16,7 @@ export type PricingTier = {
   price: string | null
   blurb: string
   includes: string[]
-  cta: { label: string; href: string }
+  cta: { label: string; href: string; note?: string }
 }
 
 export const PRICING_HERO = {
@@ -49,7 +49,7 @@ export const PRICING_TIERS: PricingTier[] = [
       'SSL expiry warnings',
       'Maintenance windows',
     ],
-    cta: { label: 'Start free, upgrade inside', href: '/sign-up' },
+    cta: { label: 'Start free', href: '/sign-up', note: 'Then upgrade inside.' },
   },
   {
     name: 'Pro',
@@ -62,7 +62,7 @@ export const PRICING_TIERS: PricingTier[] = [
       'Inventory and audit log',
       '300 managed AI answers a month included',
     ],
-    cta: { label: 'Start free, upgrade inside', href: '/sign-up' },
+    cta: { label: 'Start free', href: '/sign-up', note: 'Then upgrade inside.' },
   },
   {
     name: 'Business',
@@ -73,7 +73,7 @@ export const PRICING_TIERS: PricingTier[] = [
       'Everything in Pro',
       '300 managed AI answers a month included',
     ],
-    cta: { label: 'Start free, upgrade inside', href: '/sign-up' },
+    cta: { label: 'Start free', href: '/sign-up', note: 'Then upgrade inside.' },
   },
   {
     name: 'Custom',

@@ -1,46 +1,36 @@
 import { SignIn } from "@clerk/nextjs";
-import Link from "next/link";
 
-import { AuthShell } from "@/components/auth-shell";
-import { LogoMark } from "@/components/brand/logo-mark";
+import {
+  AuthFormSkeleton,
+  AuthShell,
+  AuthSlot,
+} from "@/components/auth-shell";
+import { LegalNotice } from "@/components/legal-notice";
+import { pageMeta } from "@/lib/meta";
+import { AUTH_COPY } from "@/lib/theme/clerk-localization";
+
+export const metadata = pageMeta({
+  title: "Sign in — Talvext",
+  description: "Sign in to Talvext and pick up where you left off.",
+  path: "/sign-in",
+});
+
+/** The height of the widget's first screen, measured on the built page. */
+const SLOT_HEIGHT = 444;
 
 // Optional catch all segment so Clerk can own its own sub routes here, for
 // example the factor and verification steps in the Google flow.
 //
-// The visual language lives in the shared Clerk appearance (wordmark and
-// subhead render inside the widget header via localization); this page only
-// provides the chrome around it.
+// The widget mounts on the client, so its place is held by an AuthSlot and
+// filled until then by a placeholder that carries the same heading. The
+// visual language of the widget itself lives in the shared Clerk appearance
+// and the .cl-* rules in globals.css.
 export default function SignInPage() {
   return (
-    <AuthShell>
-      <LogoMark size={48} />
-      <div className="mt-5 w-full">
-        <SignIn />
-      </div>
-      {/* Browsewrap acceptance: notice and links, no checkbox and no stored
-          timestamp. That is deliberate for the free prelaunch period and is
-          recorded in docs/DECISIONS.md. Clickwrap with a recorded timestamp is
-          required before there is anything to pay for. */}
-      <p className="mt-[22px] text-[11.5px] leading-normal text-quiet">
-        By continuing you agree to the{" "}
-        <Link
-          href="/terms"
-          className="text-link underline underline-offset-2 transition-colors hover:text-foreground"
-        >
-          Terms of Service
-        </Link>{" "}
-        and{" "}
-        <Link
-          href="/privacy"
-          className="text-link underline underline-offset-2 transition-colors hover:text-foreground"
-        >
-          Privacy Policy
-        </Link>
-        .
-      </p>
-      <p className="mt-3 text-[11.5px] leading-normal text-quiet">
-        Protected and private. Your data stays yours.
-      </p>
+    <AuthShell footer={<LegalNotice />}>
+      <AuthSlot minHeight={SLOT_HEIGHT}>
+        <SignIn fallback={<AuthFormSkeleton {...AUTH_COPY.signIn} />} />
+      </AuthSlot>
     </AuthShell>
   );
 }

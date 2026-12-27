@@ -21,7 +21,7 @@ import {
   sendTestNotificationAction,
 } from './actions'
 
-export const metadata = { title: 'Settings — Talvext' }
+export const metadata = { title: 'Notifications — Talvext' }
 
 /**
  * Notification settings (F10), admin only exactly like api-keys: same

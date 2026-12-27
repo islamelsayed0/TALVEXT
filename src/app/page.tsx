@@ -3,6 +3,7 @@ import Image from 'next/image'
 import Link from 'next/link'
 
 import { SiteFooter } from '@/components/site-footer'
+import { pageMeta } from '@/lib/meta'
 
 import {
   AUDIENCE,
@@ -19,10 +20,11 @@ import {
 import { HeroBackground } from './_landing/hero-background'
 import { LandingHeader } from './_landing/landing-header'
 
-export const metadata = {
+export const metadata = pageMeta({
   title: 'Talvext — one calm place for your systems',
   description: HERO.sub,
-}
+  path: '/',
+})
 
 // Shared class strings. The primary CTA glow (shadow-cta) and the glass
 // treatments (.liquid-glass, .landing-frame, .landing-panel) are first class in
@@ -88,7 +90,7 @@ export default function Home() {
           className="flex min-h-[calc(78vh-76px)] items-center justify-center px-8"
         >
           <div className="animate-fade-up text-center">
-            <h1 className="font-display text-[clamp(64px,11vw,132px)] font-normal leading-[1.04] tracking-[-0.028em] text-foreground">
+            <h1 className="font-display text-[length:clamp(36px,11vw,132px)] font-normal leading-[1.04] tracking-[-0.028em] text-foreground">
               One <span className="text-accent-text">calm</span> place
             </h1>
             <p className="mx-auto mt-4 max-w-[36rem] text-pretty text-[18px] leading-[1.7] text-muted-foreground">
@@ -246,7 +248,7 @@ export default function Home() {
         <section id="features" className={SECTION}>
           <div className="scroll-reveal max-w-[44rem]">
             <div className={EYEBROW}>{FEATURES_LEAD.eyebrow}</div>
-            <h2 className="mb-4 text-balance font-display text-[clamp(30px,4vw,46px)] font-semibold leading-[1.1] tracking-[-0.03em] text-foreground">
+            <h2 className="mb-4 text-balance font-display text-[length:clamp(22px,min(7vw,max(30px,4vw)),46px)] font-semibold leading-[1.1] tracking-[-0.03em] text-foreground">
               {FEATURES_LEAD.heading}
             </h2>
             <p className="text-pretty text-[16.5px] leading-[1.65] text-muted-foreground">
@@ -275,7 +277,7 @@ export default function Home() {
           <div className="max-w-[44rem]">
             <div className="scroll-reveal">
               <div className={EYEBROW}>How it&apos;s built</div>
-              <h2 className="mb-10 text-balance font-display text-[clamp(30px,4vw,46px)] font-semibold leading-[1.1] tracking-[-0.03em] text-foreground">
+              <h2 className="mb-10 text-balance font-display text-[length:clamp(22px,min(7vw,max(30px,4vw)),46px)] font-semibold leading-[1.1] tracking-[-0.03em] text-foreground">
                 Built to be checked
               </h2>
             </div>
@@ -312,7 +314,7 @@ export default function Home() {
         <section id="who" className={SECTION}>
           <div className="scroll-reveal max-w-[44rem]">
             <div className={EYEBROW}>Who it&apos;s for</div>
-            <h2 className="text-balance font-display text-[clamp(30px,4vw,46px)] font-semibold leading-[1.1] tracking-[-0.03em] text-foreground">
+            <h2 className="text-balance font-display text-[length:clamp(22px,min(7vw,max(30px,4vw)),46px)] font-semibold leading-[1.1] tracking-[-0.03em] text-foreground">
               Small offices, not enterprise sprawl
             </h2>
             <p className="mt-[18px] text-pretty text-[16.5px] leading-[1.65] text-muted-foreground">
@@ -320,10 +322,10 @@ export default function Home() {
               or one person&apos;s second job.
             </p>
           </div>
-          <div className="mt-12 grid grid-cols-1 gap-5 md:grid-cols-3">
+          <div className="mt-12 grid grid-cols-1 gap-5 lg:grid-cols-3">
             {AUDIENCE.map((c) => (
-              <div key={c.title} className="scroll-reveal landing-panel rounded-card p-[34px]">
-                <h3 className="mb-2.5 font-display text-[22px] font-semibold tracking-[-0.01em] text-foreground">
+              <div key={c.title} className="scroll-reveal landing-panel rounded-card p-5 min-[380px]:p-8">
+                <h3 className="mb-2.5 font-display text-[20px] font-semibold tracking-[-0.01em] text-foreground min-[380px]:text-[22px]">
                   {c.title}
                 </h3>
                 <p className="text-pretty text-[15px] leading-[1.6] text-muted-foreground">
@@ -339,7 +341,7 @@ export default function Home() {
           <div className="max-w-[44rem]">
             <div className="scroll-reveal">
               <div className={EYEBROW}>Start free</div>
-              <h2 className="mb-3.5 text-balance font-display text-[clamp(30px,4vw,46px)] font-semibold leading-[1.1] tracking-[-0.03em] text-foreground">
+              <h2 className="mb-3.5 text-balance font-display text-[length:clamp(22px,min(7vw,max(30px,4vw)),46px)] font-semibold leading-[1.1] tracking-[-0.03em] text-foreground">
                 Free while in early access
               </h2>
               <p className="mb-10 text-pretty text-[16.5px] leading-[1.65] text-muted-foreground">

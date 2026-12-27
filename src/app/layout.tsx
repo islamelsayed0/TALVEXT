@@ -4,6 +4,7 @@ import { Geist, Geist_Mono } from "next/font/google";
 
 import { SkipLink } from "@/components/skip-link";
 import { generalSans } from "@/lib/fonts/general-sans";
+import { SITE_NAME, siteUrl } from "@/lib/meta";
 import { clerkAppearance } from "@/lib/theme/clerk-appearance";
 import { clerkLocalization } from "@/lib/theme/clerk-localization";
 
@@ -19,10 +20,25 @@ const geistMono = Geist_Mono({
   subsets: ["latin"],
 });
 
+// Every route inherits these. A public page sets its own title, description
+// and preview text through pageMeta, and its own preview picture through an
+// opengraph-image file beside it; the picture at the root is the fallback.
+// metadataBase is what turns those picture paths into full addresses.
+const DESCRIPTION =
+  "All in one IT operations platform: monitoring, incidents, ticketing, and AI support.";
+
 export const metadata: Metadata = {
+  metadataBase: siteUrl(),
   title: "Talvext",
-  description:
-    "All in one IT operations platform: monitoring, incidents, ticketing, and AI support.",
+  description: DESCRIPTION,
+  openGraph: {
+    title: "Talvext",
+    description: DESCRIPTION,
+    siteName: SITE_NAME,
+    type: "website",
+    locale: "en_US",
+  },
+  twitter: { card: "summary_large_image", title: "Talvext", description: DESCRIPTION },
 };
 
 export default function RootLayout({

@@ -96,7 +96,7 @@ export function DocumentBody({ blocks }: { blocks: MarkdownBlock[] }) {
             const H = `h${block.level}` as 'h2' | 'h3' | 'h4'
             const size =
               block.level === 2
-                ? 'text-[21px] mt-11'
+                ? 'text-[length:clamp(19px,6.2vw,21px)] mt-11'
                 : block.level === 3
                   ? 'text-[17px] mt-8'
                   : 'text-[15.5px] mt-6'
@@ -181,7 +181,7 @@ export function DocumentPage({
 }) {
   return (
     <article className="mx-auto w-full max-w-[46rem] px-6 pt-16 pb-24">
-      <h1 className="font-display text-[clamp(30px,5vw,42px)] font-semibold leading-[1.1] tracking-[-0.028em] text-foreground">
+      <h1 className="font-display text-[length:clamp(24px,max(5vw,min(7.5vw,30px)),42px)] font-semibold leading-[1.1] tracking-[-0.028em] text-foreground">
         {title}
       </h1>
       {effective ? (

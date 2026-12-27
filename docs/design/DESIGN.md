@@ -83,7 +83,7 @@ components`), so their values sit in one place.
 
 | Class | Where | What |
 | --- | --- | --- |
-| `.page-auth` | Auth screens | Full-viewport gradient + glow + film grain |
+| `.dash-lit` | Signed in screens and the screens before the app | Three soft lights on the page color, under a fine grain that keeps them from showing stripes |
 | `.glass` / `.glass-accent` | Dashboard chrome | The one translucent treatment: nav pill, org pill, the accent `Ask Talvext` pill. Cards stay flat |
 | `.nav-item` | Nav pills | Neutral, lifting to an inset highlight when `aria-current="page"` |
 | `.liquid-glass` | Landing | The faintest glass, over the background video: nav pill and the secondary CTA |

@@ -5,7 +5,7 @@ import { getArticle } from '@/lib/db/articles'
 
 import { DocumentScreen } from '../ui'
 
-export const metadata = { title: 'Documents — Talvext' }
+export const metadata = { title: 'Document — Talvext' }
 
 /**
  * One article, rendered from markdown to React elements server side (never
