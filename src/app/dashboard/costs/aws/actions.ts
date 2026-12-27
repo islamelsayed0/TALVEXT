@@ -3,6 +3,13 @@
 import { auth } from '@clerk/nextjs/server'
 import { revalidatePath } from 'next/cache'
 import { redirect } from 'next/navigation'
+import { after } from 'next/server'
+
+import {
+  FIRST_PULL_WAIT_MS,
+  firstAwsPull,
+  waitUpTo,
+} from '@/app/api/cron/collect-costs/first-pull'
 
 import { getActiveOrgViewer } from '@/lib/auth/org-viewer'
 import { getEntitlements } from '@/lib/billing/entitlements'
@@ -51,12 +58,21 @@ export async function connectAwsAction(
   const parsed = parseAwsConnectForm({ roleArn })
   if (!parsed.ok) return { error: parsed.error, values }
 
+  let saved: { orgId: string }
   try {
-    await connectAws(parsed.value)
+    saved = await connectAws(parsed.value)
   } catch (err) {
     if (err instanceof AwsConnectError) return { error: err.message, values }
     throw err
   }
+
+  // The first pull, right after the save, as for Azure (costs/actions.ts).
+  // AWS bills the customer for each cost request, so this makes one only for
+  // an account with no numbers yet, and the daily job does not repeat it the
+  // same day.
+  const firstPull = firstAwsPull({ orgId: saved.orgId, accountId: parsed.value.accountId })
+  after(firstPull)
+  await waitUpTo(firstPull, FIRST_PULL_WAIT_MS)
 
   revalidatePath(PAGE)
   redirect(

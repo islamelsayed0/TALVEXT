@@ -95,6 +95,9 @@ export type LogEvent =
   | 'cron.costs.entitlements_failed'
   | 'cron.costs.routing_failed'
   | 'cron.costs.connection_failed'
+  // The pull made the moment a cloud connection is saved. The cloud's name
+  // and the error's name; never a tenant, a subscription or an account.
+  | 'costs.first_pull_failed'
   // Document suggestions on the ticket form. The name only; never a draft,
   // a term, or a result.
   | 'help.suggestions.failed'

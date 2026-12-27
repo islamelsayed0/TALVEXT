@@ -86,7 +86,10 @@ reads what each connected Azure subscription and AWS account cost, stores the
 days, sends the cost alerts, and stamps a heartbeat row of its own. The sweep
 makes no call to a cloud, so a cloud that answers slowly can cost the cost job
 a run and cannot touch the stamp that says monitoring is alive
-([DECISIONS.md](DECISIONS.md), 2026-12-26).
+([DECISIONS.md](DECISIONS.md), 2026-12-26). One read happens outside that
+schedule: saving a new connection starts a single pull for it, through the
+same code, so its first numbers do not wait a day. That pull stamps no
+heartbeat and sends no alert.
 
 **The watcher is deliberately outside the box.** Talvext also monitors Talvext,
 but those monitors are checked by the same sweep whose health is in question, so

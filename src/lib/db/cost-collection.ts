@@ -21,13 +21,19 @@ import { DEFAULT_TIMEZONE } from './usage'
  * the route only ever passes the org_id of the connection row it is working
  * on.
  *
- * The client is a parameter, the stripe-sync.ts construction, so the route
+ * The one other caller is the pull made the moment a connection is saved
+ * (collect-costs/first-pull.ts). It writes the same service role only
+ * columns the job does, so it has to come through here. Its org id is the
+ * one the save resolved from the signed in session, never a form field, and
+ * it finds its row by that org together with the subscription or account.
+ *
+ * The client is a parameter, the stripe-sync.ts construction, so a caller
  * passes createAdminClient() and nothing in this module can be reached from
  * a session by accident.
  *
  * Failures throw with the database's message and nothing else. No function
- * here logs: the route decides which failures are one organization's problem
- * and which are the platform's.
+ * here logs: the caller decides which failures are one organization's
+ * problem and which are the platform's.
  */
 
 type Db = ReturnType<typeof createAdminClient>
@@ -81,6 +87,39 @@ export type AwsConnectionForCollection = Pick<
   | 'anomaly_alerted_for_day'
 >
 
+/**
+ * One organization's connection for one subscription, for the pull made the
+ * moment it is saved (collect-costs/first-pull.ts), or null when there is no
+ * such row. Both halves of the scope are in the query: the caller passes the
+ * organization the session resolved, and a subscription another organization
+ * connected is simply not found. last_success_at is here because it is the
+ * whole rule for whether a first pull is still owed.
+ */
+export type AzureConnectionForFirstPull = Pick<
+  Tables<'azure_connections'>,
+  | 'id'
+  | 'org_id'
+  | 'subscription_id'
+  | 'tenant_id'
+  | 'client_id'
+  | 'auth_kind'
+  | 'last_success_at'
+>
+
+export async function readAzureConnectionForFirstPull(
+  db: Db,
+  scope: { orgId: string; subscriptionId: string },
+): Promise<AzureConnectionForFirstPull | null> {
+  const { data, error } = await db
+    .from('azure_connections')
+    .select('id, org_id, subscription_id, tenant_id, client_id, auth_kind, last_success_at')
+    .eq('org_id', scope.orgId)
+    .eq('subscription_id', scope.subscriptionId)
+    .maybeSingle()
+  if (error) throw new Error(error.message)
+  return data
+}
+
 /** Every AWS connection on the platform. The route decides which are due. */
 export async function listAwsConnectionsForCollection(
   db: Db,
@@ -88,6 +127,26 @@ export async function listAwsConnectionsForCollection(
   const { data, error } = await db.from('aws_connections').select(AWS_COLLECTION_COLUMNS)
   if (error) throw new Error(error.message)
   return data ?? []
+}
+
+/** The AWS twin of readAzureConnectionForFirstPull, on the same rule. */
+export type AwsConnectionForFirstPull = Pick<
+  Tables<'aws_connections'>,
+  'id' | 'org_id' | 'account_id' | 'role_arn' | 'last_success_at'
+>
+
+export async function readAwsConnectionForFirstPull(
+  db: Db,
+  scope: { orgId: string; accountId: string },
+): Promise<AwsConnectionForFirstPull | null> {
+  const { data, error } = await db
+    .from('aws_connections')
+    .select('id, org_id, account_id, role_arn, last_success_at')
+    .eq('org_id', scope.orgId)
+    .eq('account_id', scope.accountId)
+    .maybeSingle()
+  if (error) throw new Error(error.message)
+  return data
 }
 
 /**

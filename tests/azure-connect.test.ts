@@ -175,6 +175,12 @@ beforeEach(() => {
 })
 
 describe('connectAzure', () => {
+  it('hands back the organization it saved under, read from the session', async () => {
+    // The first pull is started for this organization and no other. It is
+    // the session's own org row, never a value from the form.
+    await expect(connectAzure(input)).resolves.toEqual({ orgId: 'org-uuid' })
+  })
+
   it('asks Azure before it touches the database', async () => {
     vi.mocked(acquireAzureToken).mockImplementation(async () => {
       expect(db.calls).toHaveLength(0)

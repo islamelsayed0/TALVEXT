@@ -149,6 +149,11 @@ beforeEach(() => {
 })
 
 describe('connectAws', () => {
+  it('hands back the organization it saved under, read from the session', async () => {
+    // The first pull is started for this organization and no other.
+    await expect(connectAws(input)).resolves.toEqual({ orgId: 'org-uuid' })
+  })
+
   it('asks AWS as the session organization, whatever role was pasted', async () => {
     await connectAws({
       accountId: '999999999999',

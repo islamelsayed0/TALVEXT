@@ -6,6 +6,58 @@ future work; do not log routine implementation details.
 
 ---
 
+## 2026-12-26 — A cloud connection is read the moment it is saved
+
+Follows the entry below. Moving cost collection to a daily job left a new
+connection with nothing to show for up to a day. This closes that gap
+without bringing the cloud back into the monitoring sweep.
+
+**Decided: the connect action starts one pull for the connection it just
+saved.** It is the same pull the daily job makes, through the same code:
+the whole answer or nothing, the same stamps, the same writes on the
+service role through `src/lib/db/cost-collection.ts`. The action waits up
+to eight seconds for it, so the page usually opens with numbers on it. Past
+that the pull carries on behind the response and the page says to reload.
+The pattern is the one a new monitor already uses for its first check.
+
+**Decided: only a connection that has never had a good pull.** The rule is
+one column: `last_success_at` is null. A new connection is pulled. Saving a
+connection the daily job already reads pulls nothing, which matters on AWS,
+where each cost request is billed to the customer. When the first try is
+refused, usually because the cloud has not finished handing the new sign in
+its role, connecting again is the retry, and the page says so.
+
+**Decided: a pull and nothing more.** No spend alert, no expiry warning and
+no savings tips at save. Those stay with the daily job. The job's heartbeat
+is not touched either: that row says the scheduled job ran, and one admin
+pressing Save must not make it look alive.
+
+**It cannot fail the save.** The connection is stored before the pull
+starts. Whatever the pull does, including a deployment missing its own
+service role key, is logged by name and costs the wait until the next daily
+run.
+
+**Whose organization.** The row is found by the organization the save
+resolved from the signed in session, together with the subscription or
+account. Nothing from the form picks the organization.
+tests/isolation/cost-collection-isolation.test.ts proves the read returns
+nothing for another organization's subscription or account.
+
+**Open.** The pull at save leaves the job's own `last_pull_at`, so the daily
+job skips that connection for the rest of that UTC day and savings tips
+first appear the day after. A first pull that outlives the response relies
+on the host keeping the function alive, which is unproven until it runs
+there. Nothing here has run against a real subscription or account.
+
+**Affects.** `src/app/api/cron/collect-costs/first-pull.ts` (new),
+`src/app/dashboard/costs/actions.ts`, `src/app/dashboard/costs/aws/actions.ts`,
+`connectAzure` and `connectAws` (they now hand back the organization they
+saved under), two scoped reads in `src/lib/db/cost-collection.ts`, and the
+waiting and refused messages in `src/app/dashboard/_costs/lib.ts`.
+tests/first-pull.test.ts covers the rule, the writes and the wait.
+
+---
+
 ## 2026-12-26 — Cloud cost collection is its own job, and an unfinished Azure answer is refused whole
 
 Two changes to how cloud costs are read. Both close a way the cost feature
@@ -103,7 +155,8 @@ so one that throws does not stop the next.
 
 **Affects.** A new connection now gets its first numbers within a day, not
 within minutes, because nothing pulls between daily runs. The waiting
-message on the cloud costs page says so. docs/RUNBOOK.md describes the job,
+message on the cloud costs page says so. (The entry above this one closes
+that gap with a pull at save.) docs/RUNBOOK.md describes the job,
 its manual run, its heartbeat row and an optional hourly POST from
 cron-job.org that shortens the wait. Database access for the job is in
 `src/lib/db/cost-collection.ts`; the route holds no query. The four step

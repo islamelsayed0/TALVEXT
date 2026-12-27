@@ -582,6 +582,22 @@ describe('costsHero', () => {
     expect(h.subtitle).not.toContain('-')
   })
 
+  it('says the first read is under way, since a save starts one', () => {
+    // Waiting is now the short gap while the pull made at save is still
+    // running, so the page says to look again before it talks about a day.
+    const h = costsHero({ ...base, pull: { kind: 'waiting' } })
+    expect(h.subtitle).toContain('reading its costs now')
+    expect(h.subtitle).toContain('Reload this page')
+    expect(h.subtitle.indexOf('Reload this page')).toBeLessThan(h.subtitle.indexOf('once a day'))
+  })
+
+  it('tells the admin a refused first pull can be tried again by connecting again', () => {
+    const azure = costsHero({ ...base, pull: { kind: 'failed-first' } })
+    expect(azure.subtitle).toContain('Connect the subscription again')
+    expect(azure.subtitle).toContain('tries again tomorrow')
+    expect(azure.subtitle).not.toContain('-')
+  })
+
   it('says so when the first pull was refused', () => {
     const h = costsHero({ ...base, pull: { kind: 'failed-first' } })
     expect(h.title).toBe('Azure said no')

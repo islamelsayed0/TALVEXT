@@ -6,7 +6,9 @@ import {
   listAwsConnectionsForCollection,
   listAzureConnectionsForCollection,
   readAlertRouting,
+  readAwsConnectionForFirstPull,
   readAwsCostRows,
+  readAzureConnectionForFirstPull,
   readAzureCostRows,
   readBillingByOrg,
   replaceAzureRecommendations,
@@ -518,5 +520,64 @@ describe('a refused write is an error, never a silent nothing', () => {
         },
       ]),
     ).rejects.toThrow()
+  })
+})
+
+describe('the read behind the pull made when a connection is saved', () => {
+  // collect-costs/first-pull.ts finds its row by the organization the save
+  // resolved from the session, together with the subscription or account.
+  // The service role sees every row, so that pair of filters is the whole
+  // tenant boundary, and it is proven here against the real tables.
+  it('finds A\'s own Azure connection', async () => {
+    const row = await readAzureConnectionForFirstPull(service, {
+      orgId: orgAId,
+      subscriptionId: seed.subA,
+    })
+    expect(row).toMatchObject({ id: azureAId, org_id: orgAId, subscription_id: seed.subA })
+    expect(row).toHaveProperty('last_success_at')
+  })
+
+  it('does not find B\'s subscription under A\'s organization, or A\'s under B\'s', async () => {
+    // A subscription id pasted from another company's portal must not reach
+    // that company's connection, credential or cost rows.
+    expect(
+      await readAzureConnectionForFirstPull(service, { orgId: orgAId, subscriptionId: seed.subB }),
+    ).toBeNull()
+    expect(
+      await readAzureConnectionForFirstPull(service, { orgId: orgBId, subscriptionId: seed.subA }),
+    ).toBeNull()
+  })
+
+  it('never carries the ciphertext', async () => {
+    const row = await readAzureConnectionForFirstPull(service, {
+      orgId: orgAId,
+      subscriptionId: seed.subA,
+    })
+    expect(row).not.toHaveProperty('encrypted_secret')
+    expect(JSON.stringify(row)).not.toContain(FAKE_CIPHERTEXT)
+  })
+
+  it('finds A\'s own AWS account and not B\'s', async () => {
+    const own = await readAwsConnectionForFirstPull(service, {
+      orgId: orgAId,
+      accountId: seed.accountA,
+    })
+    expect(own).toMatchObject({ id: awsAId, org_id: orgAId, account_id: seed.accountA })
+    expect(own).toHaveProperty('last_success_at')
+    expect(
+      await readAwsConnectionForFirstPull(service, { orgId: orgAId, accountId: seed.accountB }),
+    ).toBeNull()
+    expect(
+      await readAwsConnectionForFirstPull(service, { orgId: orgBId, accountId: seed.accountA }),
+    ).toBeNull()
+  })
+
+  it('returns nothing for a subscription nobody connected', async () => {
+    expect(
+      await readAzureConnectionForFirstPull(service, {
+        orgId: orgAId,
+        subscriptionId: randomUUID(),
+      }),
+    ).toBeNull()
   })
 })

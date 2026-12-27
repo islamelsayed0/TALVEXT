@@ -115,13 +115,21 @@ anyone. The `costs` row simply stops moving, and each organization's page says
 its numbers are stale two days later. Checking that row is a manual step until
 something outside the deployment watches it.
 
-**An optional second schedule.** A connection made just after the daily run
-waits until the next one for its first numbers. To shorten that, add a job in
-cron-job.org that sends a POST to `/api/cron/collect-costs` every hour with the
-same bearer value as the sweep's job. It costs no customer anything, because a
-connection already tried today is skipped. It does make this job depend on the
-same third party scheduler and the same copied secret as the sweep, which is
-the reason it is not the default.
+**First numbers.** A connection is read once, right after it is saved, so its
+first numbers do not wait for the next daily run
+(`src/app/api/cron/collect-costs/first-pull.ts`). That pull does not move the
+`costs` row and sends no alerts. If it was refused, the page says so, and
+connecting the same subscription or account again tries once more. A refused
+first pull is logged as `costs.first_pull_failed` with the cloud and the
+error's name.
+
+**An optional second schedule.** A connection whose first pull was refused
+waits for the next daily run unless someone connects it again. To shorten
+that, add a job in cron-job.org that sends a POST to `/api/cron/collect-costs`
+every hour with the same bearer value as the sweep's job. It costs no customer
+anything, because a connection already tried today is skipped. It does make
+this job depend on the same third party scheduler and the same copied secret
+as the sweep, which is the reason it is not the default.
 
 **After the deploy that adds this job**, apply migration 032 before or with
 it. Until the `costs` row exists the pulls still run, but every run reports
