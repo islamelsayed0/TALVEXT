@@ -118,7 +118,7 @@ To ask, open an issue on this repository. Say who you are and what you would use
 
 One cost stays yours. The assistant runs on an AI provider key that your organization brings, and that provider bills you for what you use.
 
-How it works: an approved organization gets a plan grant, a row in a table that only the operator can write, with `npm run grant-plan`. The app gives the organization the better of that grant and whatever it pays for, so nothing Stripe sends can remove it, and its admins see "Plan waived by Talvext" in their audit log and on the billing screen. The operator's steps are in [docs/RUNBOOK.md](docs/RUNBOOK.md#waiving-a-plan-for-one-organization).
+How it works: an approved organization gets a plan grant, a row in a table that only the operator can write, with `npm run grant-plan`. The app gives the organization the better of that grant and whatever it pays for, so nothing Stripe sends can remove it, and its admins see "Plan waived by Talvext" in their audit log and "Waived by Talvext" on the billing screen. The operator's steps are in [docs/RUNBOOK.md](docs/RUNBOOK.md#waiving-a-plan-for-one-organization).
 
 The free plan already covers one organization and two systems with no request needed.
 
