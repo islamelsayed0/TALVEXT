@@ -9,94 +9,98 @@ import {
   ARTICLE_STATUS_LABEL,
   ARTICLE_STATUS_TONE,
   audienceLabel,
-  categoryLabel,
   clipTitle,
   deleteAdvice,
   editHeadline,
-  libraryHeadline,
-  listTitle,
+  filterSentence,
+  librarySentence,
   readersSentence,
   updatedLabel,
 } from '@/app/dashboard/articles/lib'
-import { documentsHeadline } from '@/app/dashboard/help/articles/lib'
+import { documentsSentence, searchSentence } from '@/app/dashboard/help/articles/lib'
 import { MarkdownView } from '@/app/dashboard/help/articles/markdown-view'
 import { parseMarkdown } from '@/lib/articles/markdown'
 
-// The Library (what an admin manages) and Documents (what staff read), as
-// rebuilt in the glass look. The rules here are what the headlines may
-// claim and what a reader is shown; the pages only fetch and pass.
+// Documents as an admin manages them and as staff read them. The two lists
+// are a file organizer on the plain screen kit; the form, the delete page and
+// the reader of one document are still in the glass look. The rules here are
+// what the sentences may claim and what a reader is shown; the pages only
+// fetch and pass. What the two lists render is in documents-screen.test.tsx.
 
 const read = (rel: string) => readFileSync(path.resolve(__dirname, '..', rel), 'utf8')
 
-describe('libraryHeadline', () => {
-  it('says the library is empty and what writing in it does', () => {
-    const h = libraryHeadline({ total: 0, drafts: 0 })
-    expect(h.title).toBe('The library is empty')
-    expect(h.subtitle).toContain('Documents')
+describe('librarySentence', () => {
+  it('says there is nothing yet', () => {
+    expect(librarySentence({ total: 0, drafts: 0 })).toBe('No documents yet.')
   })
 
-  it('leads with drafts, because a draft is what waits on the admin', () => {
-    expect(libraryHeadline({ total: 7, drafts: 2 })).toEqual({
-      title: '2 drafts in the library',
-      accent: '2 drafts',
-      subtitle:
-        'Staff can read 5 of your 7 documents. A draft stays private to admins until you publish it.',
-    })
-    expect(libraryHeadline({ total: 3, drafts: 1 }).title).toBe('One draft in the library')
+  it('says what the documents are for, then leads with drafts', () => {
+    expect(librarySentence({ total: 7, drafts: 2 })).toBe(
+      'The assistant answers from these. 2 of 7 are drafts.',
+    )
+    expect(librarySentence({ total: 3, drafts: 1 })).toBe(
+      'The assistant answers from these. 1 of 3 is a draft.',
+    )
   })
 
   it('says staff can read nothing while nothing is published', () => {
-    const h = libraryHeadline({ total: 2, drafts: 2 })
-    expect(h.title).toBe('2 drafts in the library')
-    expect(h.subtitle).toContain('staff cannot read anything')
-    expect(h.subtitle).not.toMatch(/Staff can read \d/)
+    const none = librarySentence({ total: 2, drafts: 2 })
+    expect(none).toBe('All 2 documents are drafts, so staff cannot read anything yet.')
+    // Nothing is published, so the assistant has nothing to answer from.
+    expect(none).not.toContain('assistant')
+    expect(librarySentence({ total: 1, drafts: 1 })).toBe(
+      'Your one document is a draft, so staff cannot read it yet.',
+    )
   })
 
   it('counts the documents once every one is published', () => {
-    expect(libraryHeadline({ total: 7, drafts: 0 })).toEqual({
-      title: '7 documents in the library',
-      accent: '7 documents',
-      subtitle: 'All of them are published. Staff can read them under Documents.',
-    })
-    const one = libraryHeadline({ total: 1, drafts: 0 })
-    expect(one.title).toBe('One document in the library')
-    expect(one.subtitle).toBe('It is published. Staff can read it under Documents.')
-  })
-
-  it('always says library, the word on the menu', () => {
-    for (const input of [
-      { total: 0, drafts: 0 },
-      { total: 1, drafts: 1 },
-      { total: 4, drafts: 1 },
-      { total: 9, drafts: 0 },
-    ]) {
-      expect(libraryHeadline(input).title).toContain('library')
-    }
-  })
-
-  it('lights only words that are in the title', () => {
-    for (const total of [0, 1, 2, 12]) {
-      for (const drafts of [0, 1, 2, total]) {
-        const h = libraryHeadline({ total, drafts })
-        if (h.accent) expect(h.title, `${total}/${drafts}`).toContain(h.accent)
-      }
-    }
+    expect(librarySentence({ total: 7, drafts: 0 })).toBe(
+      'The assistant answers from these. All 7 are published.',
+    )
+    expect(librarySentence({ total: 1, drafts: 0 })).toBe(
+      'The assistant answers from this document. It is published.',
+    )
   })
 
   it('does not trust a draft count larger than the total', () => {
-    const h = libraryHeadline({ total: 2, drafts: 5 })
-    expect(h.title).toBe('2 drafts in the library')
-    expect(h.subtitle).not.toContain('-')
+    const s = librarySentence({ total: 2, drafts: 5 })
+    expect(s).toBe('All 2 documents are drafts, so staff cannot read anything yet.')
+    expect(s).not.toContain('-')
+  })
+
+  it('never writes a hyphen', () => {
+    for (const total of [0, 1, 2, 12]) {
+      for (const drafts of [0, 1, 2, total]) {
+        expect(librarySentence({ total, drafts }), `${total}/${drafts}`).not.toContain('-')
+      }
+    }
   })
 })
 
-describe('listTitle', () => {
-  it('names what the rows under it are', () => {
-    expect(listTitle({ category: '', q: '' })).toBe('Every document')
-    expect(listTitle({ category: 'Printers', q: '' })).toBe('Printers')
-    expect(listTitle({ category: '', q: 'vpn' })).toBe('Titles with “vpn”')
-    expect(listTitle({ category: 'Network', q: ' vpn ' })).toBe(
-      'Network, titles with “vpn”',
+describe('filterSentence', () => {
+  it('says nothing when nothing narrows the list', () => {
+    expect(filterSentence({ category: '', q: '', shown: 9 })).toBeNull()
+  })
+
+  it('says what the rows on the screen are', () => {
+    expect(filterSentence({ category: 'Printers', q: '', shown: 2 })).toBe(
+      'Showing only Printers.',
+    )
+    expect(filterSentence({ category: '', q: 'vpn', shown: 1 })).toBe(
+      'One title has “vpn” in it.',
+    )
+    expect(filterSentence({ category: '', q: ' vpn ', shown: 3 })).toBe(
+      '3 titles have “vpn” in them.',
+    )
+    expect(filterSentence({ category: 'Network', q: 'vpn', shown: 2 })).toBe(
+      '2 titles in Network have “vpn” in them.',
+    )
+  })
+
+  it('says so when nothing matches', () => {
+    expect(filterSentence({ category: '', q: 'vpn', shown: 0 })).toBe('No document matches.')
+    expect(filterSentence({ category: 'Network', q: '', shown: 0 })).toBe(
+      'No document matches.',
     )
   })
 })
@@ -107,12 +111,6 @@ describe('row labels', () => {
   const MIN = 60_000
   const HOUR = 60 * MIN
   const DAY = 24 * HOUR
-
-  it('puts a document with no category under General, as readers see it', () => {
-    expect(categoryLabel(null)).toBe('General')
-    expect(categoryLabel('  ')).toBe('General')
-    expect(categoryLabel('Printers')).toBe('Printers')
-  })
 
   it('says who a document is for', () => {
     expect(audienceLabel([])).toBe('For everyone')
@@ -187,27 +185,25 @@ describe('the edit screen', () => {
   })
 })
 
-describe('documentsHeadline', () => {
-  it('keeps the word on the staff menu', () => {
-    expect(documentsHeadline({ count: 4, q: '' })).toEqual({
-      title: 'Documents',
-      accent: null,
-      subtitle: 'Guides from your IT team.',
-    })
+describe('the staff list, in words', () => {
+  it('says whose guides these are', () => {
+    expect(documentsSentence({ count: 4, q: '' })).toBe('Guides from your IT team.')
   })
 
   it('says how many titles a search found', () => {
-    expect(documentsHeadline({ count: 1, q: 'vpn' }).subtitle).toBe(
-      'One title has “vpn” in it.',
-    )
-    expect(documentsHeadline({ count: 3, q: 'vpn' }).subtitle).toBe(
-      '3 titles have “vpn” in them.',
-    )
+    expect(searchSentence({ count: 1, q: 'vpn' })).toBe('One title has “vpn” in it.')
+    expect(searchSentence({ count: 3, q: 'vpn' })).toBe('3 titles have “vpn” in them.')
+    expect(searchSentence({ count: 3, q: '' })).toBeNull()
   })
 
   it('tells an empty search from an empty list', () => {
-    expect(documentsHeadline({ count: 0, q: 'vpn' }).title).toBe('Nothing matches')
-    expect(documentsHeadline({ count: 0, q: '' }).title).toBe('No documents yet')
+    expect(searchSentence({ count: 0, q: 'vpn' })).toBe(
+      'No document has “vpn” in its title. Try other words.',
+    )
+    // A search that finds nothing does not mean there are no documents.
+    expect(documentsSentence({ count: 0, q: 'vpn' })).toBe('Guides from your IT team.')
+    expect(documentsSentence({ count: 0, q: '' })).toContain('No documents yet.')
+    expect(searchSentence({ count: 0, q: '' })).toBeNull()
   })
 
   it('never says tags, or hints that other documents exist', () => {
@@ -217,8 +213,8 @@ describe('documentsHeadline', () => {
       { count: 1, q: 'x' },
       { count: 5, q: '' },
     ]) {
-      const h = documentsHeadline(input)
-      expect(`${h.title} ${h.subtitle}`).not.toMatch(/\btags?\b|hidden|locked|other documents/i)
+      const words = `${documentsSentence(input)} ${searchSentence(input) ?? ''}`
+      expect(words).not.toMatch(/\btags?\b|hidden|locked|other documents/i)
     }
   })
 })
@@ -293,9 +289,14 @@ describe('the pages, by their source', () => {
     'src/app/dashboard/help/articles/[id]/page.tsx',
   ].map((p) => [p, read(p)] as const)
 
-  it('are all built from the glass kit, with the one main landmark it owns', () => {
+  it('are all built from the shared kits, with the one main landmark they own', () => {
     for (const ui of [adminUi, staffUi]) {
-      expect(ui).toContain("from '../_shell/glass'".replace('../', ui === staffUi ? '../../' : '../'))
+      const up = ui === staffUi ? '../../' : '../'
+      // The two lists, on the plain screen kit.
+      expect(ui).toContain(`from '${up}_shell/table'`)
+      expect(ui).toMatch(/<ScreenPage[\s>]/)
+      // The form, the delete page and the reader of one document.
+      expect(ui).toContain(`from '${up}_shell/glass'`)
       expect(ui).not.toContain('id="main-content"')
     }
     for (const [name, source] of pages) {
@@ -303,7 +304,7 @@ describe('the pages, by their source', () => {
     }
   })
 
-  it('call the admin side Library and the staff side Documents', () => {
+  it('give each list a tab title of its own, since no two pages may share one', () => {
     expect(read('src/app/dashboard/articles/page.tsx')).toContain("title: 'Library — Talvext'")
     expect(read('src/app/dashboard/help/articles/page.tsx')).toContain(
       "title: 'Documents — Talvext'",
@@ -339,8 +340,11 @@ describe('the pages, by their source', () => {
       expect(adminUi).toContain(`id="${id}"`)
     }
     expect(adminUi.match(/aria-describedby=\{describedBy\}/g)).toHaveLength(3)
-    expect(adminUi).toContain('htmlFor="library-q"')
-    expect(staffUi).toContain('htmlFor="documents-q"')
+    // Both search boxes are the one SearchForm, which ties its label to
+    // the id it is given.
+    expect(adminUi).toContain('<label htmlFor={id} className="sr-only">')
+    expect(adminUi).toContain('id="library-q"')
+    expect(staffUi).toContain('id="documents-q"')
   })
 
   it('keep the field names the server action reads', () => {

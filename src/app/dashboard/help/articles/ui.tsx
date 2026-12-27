@@ -1,33 +1,22 @@
 import Link from 'next/link'
 
 import type { MarkdownBlock } from '@/lib/articles/markdown'
-import type { Article } from '@/lib/db/types'
 
-import {
-  BODY,
-  Doors,
-  FIELD,
-  GlassPage,
-  Hero,
-  LINE_EDGE,
-  LinesPane,
-  PANE,
-  PILL_GO,
-  PILL_QUIET,
-  QUIET,
-  QUIET_TITLE,
-  ROW_LINK,
-} from '../../_shell/glass'
-import type { DocumentsHeadline } from './lib'
+import { BODY, Doors, GlassPage, PANE, PILL_GO, QUIET, QUIET_TITLE, ROW_LINK } from '../../_shell/glass'
+import { FOOTNOTE, MORE, ScreenHead, ScreenPage } from '../../_shell/table'
+import type { Folder } from '../../articles/lib'
+import { FolderList, NarrowedLine, SearchForm } from '../../articles/ui'
 import { MarkdownView } from './markdown-view'
 
 /**
- * What staff read, in the glass look: the list of documents their IT team
- * published for them, and one document.
+ * What staff read: the list of documents their IT team published for them,
+ * as the same file organizer an admin manages them in, and (still in the
+ * older glass look) one document.
  *
- * Member facing copy: no jargon, and the word tags never appears on this
- * side. Nothing here shows a count of, or a locked door to, anything the
- * reader may not open.
+ * Member facing copy: no jargon, and the word for audience labels never
+ * appears on this side. Nothing here shows a count of, or a locked door to,
+ * anything the reader may not open: no state, and no word about who else a
+ * document is for.
  */
 
 const READING_LIST = '/dashboard/help/articles'
@@ -35,65 +24,54 @@ const HOME = '/dashboard/help'
 const REQUEST = '/dashboard/help/ticket'
 
 export function DocumentsScreen({
-  headline,
-  groups,
+  sentence,
+  folders,
   q,
+  found,
 }: {
-  headline: DocumentsHeadline
-  /** Already grouped by category, and already only what this reader may see. */
-  groups: ReadonlyArray<{ category: string; articles: Article[] }>
+  /** The line under the page name. */
+  sentence: string
+  /** Already sorted into folders, and already only what this reader may see. */
+  folders: readonly Folder[]
   q: string
+  /** What the search found, or null with no search on. */
+  found: string | null
 }) {
-  const empty = groups.length === 0
+  const empty = folders.length === 0
   return (
-    <GlassPage width="max-w-[760px]">
-      <Hero {...headline} />
+    <ScreenPage width="max-w-[980px]">
+      <ScreenHead title="Documents" sentence={sentence} />
 
-      <div className="flex flex-col gap-[18px]">
-        {empty && !q ? null : (
-          <form role="search" action={READING_LIST} className="flex items-center gap-2">
-            <label htmlFor="documents-q" className="sr-only">
-              Search documents
-            </label>
-            <input
-              id="documents-q"
-              type="search"
-              name="q"
-              defaultValue={q}
-              placeholder="Search documents"
-              className={`${FIELD} min-w-0 flex-1`}
-            />
-            <button type="submit" className={`${PILL_QUIET} min-h-12`}>
-              Search
-            </button>
-          </form>
-        )}
+      {empty && !q ? null : (
+        <div className="mt-5 flex flex-wrap items-center gap-x-4 gap-y-3">
+          <SearchForm
+            action={READING_LIST}
+            id="documents-q"
+            label="Search documents"
+            placeholder="Search documents"
+            q={q}
+            className="max-sm:w-full"
+          />
+          {found ? (
+            <NarrowedLine sentence={found} href={READING_LIST} all="Show every document" />
+          ) : null}
+        </div>
+      )}
 
-        {groups.map((group, i) => (
-          <LinesPane key={group.category} id={`documents-${i}`} title={group.category}>
-            {group.articles.map((a) => (
-              <li key={a.id} className={LINE_EDGE}>
-                <Link
-                  href={`${READING_LIST}/${a.id}`}
-                  className={`text-[17px] font-medium text-pretty text-foreground ${ROW_LINK}`}
-                >
-                  {a.title}
-                </Link>
-              </li>
-            ))}
-          </LinesPane>
-        ))}
-      </div>
+      {empty ? null : <FolderList label="Folders" folders={folders} manage={false} />}
 
-      <Doors
-        label="More"
-        doors={[
-          ...(q ? [{ href: READING_LIST, label: 'Every document' }] : []),
-          { href: REQUEST, label: 'Send a request' },
-          { href: HOME, label: 'Back to home' },
-        ]}
-      />
-    </GlassPage>
+      <p className={FOOTNOTE}>
+        Need something that is not here?{' '}
+        <Link href={REQUEST} className={MORE}>
+          Send a request
+        </Link>{' '}
+        and your IT team will help directly.{' '}
+        <Link href={HOME} className={MORE}>
+          Back to home
+        </Link>
+        .
+      </p>
+    </ScreenPage>
   )
 }
 
