@@ -1,37 +1,71 @@
 import type { MonitorCheck } from '@/lib/db/types'
 
 /**
- * Response time over recent checks, as a small server rendered SVG. No
- * chart library: one polyline and a few dots cover Phase 1. Colors come
- * from the design tokens via CSS variables (SVG resolves them like any
- * other element), so both themes work and the status palette keeps its
- * meaning: green dots answered, red dots failed.
+ * Response time over the recent checks, server rendered. No chart library:
+ * one thin line on a glass panel, in the one accent color, with quiet
+ * gridlines.
  *
- * Checks are spaced evenly by order, not by wall clock: on the daily Hobby
- * cron the real gaps are enormous and a time proportional x axis would
- * squash every point into a corner. The end labels carry the actual dates.
+ * A failed check is never told apart by color alone. It is drawn as a
+ * diamond, the same silhouette "down" has everywhere else in the product,
+ * and the caption says so in words. A check that answered is a small round
+ * dot in the line's own color.
+ *
+ * The line is an SVG stretched to the panel's width, so its stroke is told
+ * not to scale. The marks and the axis labels are HTML placed over and
+ * around it: they keep their size and their shape on a phone, where text and
+ * marks scaled with the drawing would shrink past reading.
+ *
+ * Checks are spaced evenly by order, not by the clock: on a daily schedule
+ * the real gaps are enormous and a time axis would squash every point into a
+ * corner. The end labels carry the actual dates.
  */
 
-const WIDTH = 560
-const HEIGHT = 140
-const PAD_X = 8
-const PAD_TOP = 12
-const PAD_BOTTOM = 22
+/** Past this many points the round dots crowd into a rope, so only the line
+ * and the failed checks are drawn. */
+const DOTS_UP_TO = 24
+
+const PANEL = 'glass-panel px-[18px] py-4 max-[359px]:px-3'
+const AXIS = 'text-[12.5px] tabular-nums text-muted-foreground'
+
+function day(iso: string): string {
+  const d = new Date(iso)
+  const month = d.toLocaleString('en-US', { month: 'short', timeZone: 'UTC' })
+  return `${month} ${d.getUTCDate()}`
+}
+
+/** "1 check", "12 checks". */
+function countChecks(n: number): string {
+  return `${n} ${n === 1 ? 'check' : 'checks'}`
+}
 
 export function ResponseChart({ checks }: { checks: MonitorCheck[] }) {
   // Oldest first for left to right reading.
   const series = [...checks].reverse()
   const measured = series.filter((c) => c.response_time_ms !== null)
-  if (measured.length === 0) return null
+  const failed = series.filter((c) => c.status !== 'up').length
+  const unanswered = series.filter(
+    (c) => c.status !== 'up' && c.response_time_ms === null,
+  ).length
+
+  // A line needs two points. With fewer, say what there is instead of
+  // drawing an empty frame.
+  if (measured.length < 2) {
+    return (
+      <p className={`${PANEL} text-[14px] text-pretty text-secondary-foreground`}>
+        {series.length === 0
+          ? 'No checks yet. The line appears once this system has answered two checks.'
+          : measured.length === 0
+            ? `None of the last ${countChecks(series.length)} got an answer, so there is no response time to draw yet.`
+            : `One check has answered so far, in ${measured[0].response_time_ms} ms. The line appears after the next one.`}
+      </p>
+    )
+  }
 
   const maxMs = Math.max(...measured.map((c) => c.response_time_ms!), 1)
-  const floorY = HEIGHT - PAD_BOTTOM
-  const x = (index: number) =>
-    series.length === 1
-      ? WIDTH / 2
-      : PAD_X + (index * (WIDTH - 2 * PAD_X)) / (series.length - 1)
-  const y = (ms: number) =>
-    floorY - (ms / maxMs) * (floorY - PAD_TOP)
+  const latestMs = measured[measured.length - 1].response_time_ms!
+  // Both in percent of the plot, so the marks can be placed by CSS.
+  const x = (index: number) => (index * 100) / (series.length - 1)
+  const y = (ms: number) => 100 - (ms / maxMs) * 100
 
   const linePoints = series
     .map((c, i) =>
@@ -42,79 +76,90 @@ export function ResponseChart({ checks }: { checks: MonitorCheck[] }) {
 
   const first = series[0]
   const last = series[series.length - 1]
-  const day = (iso: string) => {
-    const d = new Date(iso)
-    const month = d.toLocaleString('en-US', { month: 'short', timeZone: 'UTC' })
-    return `${month} ${d.getUTCDate()}`
-  }
+  const showDots = series.length <= DOTS_UP_TO
+
+  const summary = [
+    `Response time across the last ${countChecks(series.length)}, ${day(first.checked_at)} to ${day(last.checked_at)}.`,
+    `Slowest ${maxMs} milliseconds, latest ${latestMs} milliseconds.`,
+    failed > 0 ? `${countChecks(failed)} failed.` : 'None failed.',
+  ].join(' ')
 
   return (
-    <figure className="rounded-button border border-border bg-card p-4">
-      <svg
-        viewBox={`0 0 ${WIDTH} ${HEIGHT}`}
-        className="block w-full"
-        role="img"
-        aria-label={`Response time across the last ${series.length} checks, up to ${maxMs} milliseconds`}
-      >
-        {/* Baseline and the max response gridline. */}
-        <line x1={PAD_X} y1={floorY} x2={WIDTH - PAD_X} y2={floorY} stroke="var(--border)" />
-        <line
-          x1={PAD_X}
-          y1={PAD_TOP}
-          x2={WIDTH - PAD_X}
-          y2={PAD_TOP}
-          stroke="var(--border)"
-          strokeDasharray="3 5"
-        />
-        <text x={WIDTH - PAD_X} y={PAD_TOP - 3} textAnchor="end" fontSize="10" fill="var(--quiet)">
-          {maxMs} ms
-        </text>
-
-        {measured.length > 1 ? (
+    <figure className={PANEL}>
+      {/* The axis labels repeat what the picture's own description says, so
+          a screen reader is given the sentence and not three loose numbers. */}
+      <p aria-hidden className={AXIS}>
+        {maxMs} ms
+      </p>
+      <div className="relative mt-1.5 mb-2 h-[132px]">
+        <svg
+          viewBox="0 0 100 100"
+          preserveAspectRatio="none"
+          className="absolute inset-0 size-full overflow-visible"
+          role="img"
+          aria-label={summary}
+        >
+          {/* The slowest response, and the floor. */}
+          <line
+            x1="0"
+            y1="0"
+            x2="100"
+            y2="0"
+            stroke="var(--border)"
+            strokeDasharray="3 5"
+            vectorEffect="non-scaling-stroke"
+          />
+          <line
+            x1="0"
+            y1="100"
+            x2="100"
+            y2="100"
+            stroke="var(--border)"
+            vectorEffect="non-scaling-stroke"
+          />
           <polyline
             points={linePoints}
             fill="none"
             stroke="var(--accent-text)"
-            strokeWidth="1.5"
+            strokeWidth="2"
             strokeLinejoin="round"
+            strokeLinecap="round"
+            vectorEffect="non-scaling-stroke"
           />
-        ) : null}
+        </svg>
 
-        {series.map((check, i) =>
-          check.response_time_ms !== null ? (
-            <circle
+        {series.map((check, i) => {
+          const up = check.status === 'up'
+          if (up && (!showDots || check.response_time_ms === null)) return null
+          // A failed check with no response at all (timed out, refused) has
+          // no time to plot, so its diamond sits on the floor.
+          const top = check.response_time_ms === null ? 100 : y(check.response_time_ms)
+          return (
+            <span
               key={check.id}
-              cx={x(i)}
-              cy={y(check.response_time_ms)}
-              r="3"
-              fill={check.status === 'up' ? 'var(--status-up)' : 'var(--status-down)'}
+              aria-hidden
+              style={{ left: `${x(i)}%`, top: `${top}%` }}
+              className={`absolute -translate-x-1/2 -translate-y-1/2 forced-colors:bg-[CanvasText] ${
+                up
+                  ? 'size-[5px] rounded-full bg-(--accent-text)'
+                  : 'size-2 rotate-45 rounded-[1px] bg-status-down'
+              }`}
             />
-          ) : (
-            // A check with no response at all (timeout, refused): a red
-            // mark on the baseline, since there is no time to plot.
-            <rect
-              key={check.id}
-              x={x(i) - 2.5}
-              y={floorY - 2.5}
-              width="5"
-              height="5"
-              transform={`rotate(45 ${x(i)} ${floorY})`}
-              fill="var(--status-down)"
-            />
-          ),
-        )}
-
-        <text x={PAD_X} y={HEIGHT - 6} fontSize="10" fill="var(--quiet)">
-          {day(first.checked_at)}
-        </text>
-        <text x={WIDTH - PAD_X} y={HEIGHT - 6} textAnchor="end" fontSize="10" fill="var(--quiet)">
-          {day(last.checked_at)}
-        </text>
-      </svg>
-      <figcaption className="mt-2 text-xs text-quiet">
-        Response time across the last {series.length}{' '}
-        {series.length === 1 ? 'check' : 'checks'}. Red diamonds are checks
-        that got no response.
+          )
+        })}
+      </div>
+      <p aria-hidden className={`${AXIS} flex justify-between gap-3`}>
+        <span>{day(first.checked_at)}</span>
+        <span>{day(last.checked_at)}</span>
+      </p>
+      <figcaption className="mt-2.5 text-[13px] text-pretty text-muted-foreground">
+        Response time across the last {countChecks(series.length)}, oldest on
+        the left. The latest took {latestMs} ms.{' '}
+        {failed > 0
+          ? `A diamond marks a failed check, ${failed} here.${
+              unanswered > 0 ? ' One on the bottom line got no answer at all.' : ''
+            }`
+          : 'No check failed.'}
       </figcaption>
     </figure>
   )

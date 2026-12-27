@@ -110,8 +110,25 @@ describe('skip link', () => {
 describe('main landmarks', () => {
   const withMain = TSX.filter((f) => codeOf(f).includes('<main'))
 
+  // A screen built from the dashboard kit takes its main landmark from the
+  // kit's frame (ScreenPage or GlassPage), which carries the id itself, so
+  // its own file has no <main> to scan for. It still has a landmark, and it
+  // still counts.
+  const withFrame = TSX.filter((f) => {
+    const src = codeOf(f)
+    return !src.includes('<main') && /<(ScreenPage|GlassPage)\b/.test(src)
+  })
+
   it('exist on the pages that render one', () => {
-    expect(withMain.length).toBeGreaterThan(30)
+    expect(withMain.length + withFrame.length).toBeGreaterThan(30)
+  })
+
+  it('the kit frames carry the skip link target themselves', () => {
+    for (const kit of ['src/app/dashboard/_shell/table.tsx', 'src/app/dashboard/_shell/glass.tsx']) {
+      const src = code(read(kit))
+      expect(src.split('<main').length - 1, kit).toBe(1)
+      expect(src.split('id="main-content"').length - 1, kit).toBe(1)
+    }
   })
 
   it('every one carries the skip link target', () => {
