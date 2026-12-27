@@ -953,6 +953,7 @@ export type Database = {
           email_on_resolve: boolean
           notification_email: string | null
           org_id: string
+          slack_webhook: string | null
           updated_at: string
         }
         Insert: {
@@ -966,6 +967,7 @@ export type Database = {
           email_on_resolve?: boolean
           notification_email?: string | null
           org_id: string
+          slack_webhook?: string | null
           updated_at?: string
         }
         Update: {
@@ -979,6 +981,7 @@ export type Database = {
           email_on_resolve?: boolean
           notification_email?: string | null
           org_id?: string
+          slack_webhook?: string | null
           updated_at?: string
         }
         Relationships: [
