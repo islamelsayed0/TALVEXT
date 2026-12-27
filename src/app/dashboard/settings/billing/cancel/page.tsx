@@ -41,15 +41,22 @@ export default async function CancelSubscriptionPage({
   const entitlements = await getEntitlements(orgId)
   // Every moot state goes back to the screen that explains it: no
   // subscription, or the schedule already where the link wanted it.
+  // paidPlan, not plan: this page is about a Stripe subscription, and a
+  // waived organization may have a plan and no subscription (migration 033).
   if (
-    entitlements.plan === 'free' ||
+    entitlements.paidPlan === 'free' ||
     !entitlements.stripeSubscriptionId ||
     entitlements.cancelAtPeriodEnd === canceling
   ) {
     redirect(PAGE)
   }
 
-  const plan = entitlements.plan as 'basic' | 'pro' | 'business'
+  const plan = entitlements.paidPlan
+  // What the organization lands on when the subscription is gone: the Free
+  // tier, or the plan a waiver in force holds for it.
+  const afterward = entitlements.waiver
+    ? `the waiver keeps this organization on the ${PLAN_NAMES[entitlements.waiver.plan]} plan`
+    : 'this organization moves to the Free tier'
   const monthlyCents =
     (PLAN_DOLLARS[plan] + (entitlements.aiAddon ? ADDON_DOLLARS : 0)) * 100
   const periodEnd = entitlements.currentPeriodEnd
@@ -66,7 +73,7 @@ export default async function CancelSubscriptionPage({
         </h1>
         <p className="text-sm leading-relaxed text-muted-foreground">
           {canceling
-            ? `Everything keeps working until the period you have already paid for ends${periodEnd ? ` on ${periodEnd}` : ''}. After that this organization moves to the Free tier and nothing more is charged. Nothing is deleted: monitors past the Free limit pause rather than vanish, your data stays, and incident alerts keep running on every tier, forever.`
+            ? `Everything keeps working until the period you have already paid for ends${periodEnd ? ` on ${periodEnd}` : ''}. After that ${afterward} and nothing more is charged. Nothing is deleted: monitors past the Free limit pause rather than vanish, your data stays, and incident alerts keep running on every tier, forever.`
             : 'Your subscription continues uninterrupted, exactly as it was before the cancellation was scheduled.'}
         </p>
 

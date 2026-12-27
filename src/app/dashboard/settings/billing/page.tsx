@@ -9,6 +9,7 @@ import {
   type Entitlements,
 } from '@/lib/billing/entitlements'
 import { stripeIsTestMode } from '@/lib/billing/stripe'
+import { waiverView } from '@/lib/billing/waiver-view'
 import { StatusText } from '@/components/status-mark'
 
 import { Card } from '../../_overview/ui'
@@ -32,7 +33,21 @@ export const metadata = { title: 'Billing — Talvext' }
  * cancellation), and any owner only distinction. Billing is admin gated for
  * v1; owner activation is recorded as deferred in docs/DECISIONS.md
  * 2026-08-07 (PR 2 note).
+ *
+ * A waived plan (migration 033, docs/DECISIONS.md 2026-12-27). The operator
+ * can give one organization a plan with the price waived. `plan` is then the
+ * plan in force and `paidPlan` is what Stripe alone gives, so everything on
+ * this screen about a SUBSCRIPTION (its price, its add on, its cancellation,
+ * the confirmation after checkout) reads paidPlan, and everything about what
+ * the organization HAS reads plan. The sentences come from waiverView. While
+ * the waiver is what gives the plan, the screen does not offer an upgrade:
+ * nothing here asks a waived organization to pay.
  */
+
+/** The one line of a plan's list that is about managed AI answers. A waiver
+ * leaves those out unless it says otherwise, and the list must not claim
+ * them, so the line has a name the screen can leave out by. */
+const MANAGED_AI_LINE = '300 managed AI answers a month'
 
 /** What each plan includes, the frozen pricing said out loud. */
 const PLAN_INCLUDES: Record<BillingPlan, string[]> = {
@@ -49,7 +64,7 @@ const PLAN_INCLUDES: Record<BillingPlan, string[]> = {
     '1 organization',
     'Unlimited monitors',
     'Documents with audience targeting, inventory, audit log',
-    '300 managed AI answers a month',
+    MANAGED_AI_LINE,
   ],
   business: [
     'Up to 10 organizations',
@@ -93,9 +108,14 @@ const TIER_CARDS: Array<{
   },
 ]
 
-function planStatus(entitlements: Entitlements) {
+function planStatus(entitlements: Entitlements, waived: boolean) {
   if (entitlements.status === 'past_due') {
     return <StatusText tone="down" label="Payment past due" />
+  }
+  // The plan is in force whatever became of a subscription, so a waiver
+  // outranks "Subscription ended" here. The note below still says it ended.
+  if (waived) {
+    return <StatusText tone="up" label="Waived" />
   }
   if (entitlements.status === 'canceled') {
     return <StatusText tone="paused" label="Subscription ended" />
@@ -124,7 +144,11 @@ export default async function BillingSettingsPage({
   const addon = typeof params.addon === 'string' ? params.addon : undefined
 
   const entitlements = await getEntitlements(orgId)
-  const onPaidPlan = entitlements.plan !== 'free'
+  // What Stripe alone gives. A waived organization with no subscription is
+  // not "on a paid plan" for anything below that edits or bills one.
+  const onPaidPlan = entitlements.paidPlan !== 'free'
+  const waiver = waiverView(entitlements)
+  const waived = waiver?.covers === true
   // Success redirect but the webhook has not written entitlements yet: the
   // redirect is not trusted, the database is. Show pending and poll briefly.
   const awaitingWebhook = checkout === 'success' && !onPaidPlan
@@ -176,7 +200,7 @@ export default async function BillingSettingsPage({
       {checkout === 'success' && onPaidPlan ? (
         <Card className="mb-[18px] px-[22px] py-4">
           <p className="text-sm text-foreground">
-            Your {PLAN_NAMES[entitlements.plan]} plan is active. Thank you.
+            Your {PLAN_NAMES[entitlements.paidPlan]} plan is active. Thank you.
           </p>
         </Card>
       ) : null}
@@ -200,26 +224,35 @@ export default async function BillingSettingsPage({
             <h2 className="mt-1.5 text-title text-foreground">
               {PLAN_NAMES[entitlements.plan]}
             </h2>
-            {onPaidPlan && entitlements.plan !== 'free' ? (
+            {/* The price is what the organization is charged: the
+                subscription it pays for, or nothing when the plan is waived
+                and there is no subscription. */}
+            {entitlements.paidPlan !== 'free' ? (
               <div className="mt-2">
                 <PriceMark
                   dollars={
-                    PLAN_DOLLARS[entitlements.plan as 'basic' | 'pro' | 'business'] +
+                    PLAN_DOLLARS[entitlements.paidPlan] +
                     (entitlements.aiAddon ? ADDON_DOLLARS : 0)
                   }
                   size="md"
                 />
               </div>
+            ) : waived ? (
+              <div className="mt-2">
+                <PriceMark dollars={0} size="md" />
+              </div>
             ) : null}
           </div>
-          {planStatus(entitlements)}
+          {planStatus(entitlements, waived)}
         </div>
         <ul className="mt-4 grid gap-x-8 gap-y-1.5 border-t border-divider pt-3.5 sm:grid-cols-2">
-          {PLAN_INCLUDES[entitlements.plan].map((line) => (
-            <li key={line} className="text-[13px] text-foreground">
-              {line}
-            </li>
-          ))}
+          {PLAN_INCLUDES[entitlements.plan]
+            .filter((line) => line !== MANAGED_AI_LINE || entitlements.aiAnswersIncluded > 0)
+            .map((line) => (
+              <li key={line} className="text-[13px] text-foreground">
+                {line}
+              </li>
+            ))}
           {entitlements.aiAddon ? (
             <li className="text-[13px] text-foreground">
               AI Chat add on: 300 managed AI answers a month
@@ -233,7 +266,31 @@ export default async function BillingSettingsPage({
               : `Renews ${formatUtc(entitlements.currentPeriodEnd)}.`}
           </p>
         ) : null}
+        {waiver && waived ? (
+          <p className="mt-3.5 border-t border-divider pt-3 text-[12.5px] text-quiet">
+            {waiver.term}
+          </p>
+        ) : null}
       </Card>
+
+      {waiver && waived && waiver.notes.length > 0 ? (
+        <Card className="mt-[18px] px-[22px] py-4">
+          {waiver.notes.map((note, index) => (
+            <p
+              key={note}
+              className={`text-sm text-foreground ${index > 0 ? 'mt-2' : ''}`}
+            >
+              {note}
+            </p>
+          ))}
+        </Card>
+      ) : null}
+
+      {waiver && !waived ? (
+        <Card className="mt-[18px] px-[22px] py-4">
+          <p className="text-sm text-foreground">{waiver.term}</p>
+        </Card>
+      ) : null}
 
       {entitlements.cancelAtPeriodEnd && onPaidPlan ? (
         <Card className="mt-[18px] px-[22px] py-4">
@@ -242,8 +299,11 @@ export default async function BillingSettingsPage({
             {entitlements.currentPeriodEnd
               ? ` on ${formatUtc(entitlements.currentPeriodEnd)}`
               : ''}
-            . Everything keeps working until then, and this organization then
-            moves to the Free tier. Changed your mind?{' '}
+            .{' '}
+            {waived
+              ? `Nothing more is charged after that, and the waiver keeps this organization on the ${PLAN_NAMES[entitlements.plan]} plan.`
+              : 'Everything keeps working until then, and this organization then moves to the Free tier.'}{' '}
+            Changed your mind?{' '}
             <Link
               href="/dashboard/settings/billing/cancel?op=resume"
               className="text-link underline hover:text-foreground"
@@ -268,9 +328,9 @@ export default async function BillingSettingsPage({
       {entitlements.status === 'canceled' ? (
         <Card className="mt-[18px] px-[22px] py-4">
           <p className="text-sm text-foreground">
-            Your subscription ended and this organization is on the Free tier.
-            Choosing a plan below picks up the same billing account, so your
-            invoice history stays in one place.
+            {waived
+              ? `Your paid subscription ended. Nothing changed for this organization: the ${PLAN_NAMES[entitlements.plan]} plan is waived.`
+              : 'Your subscription ended and this organization is on the Free tier. Choosing a plan below picks up the same billing account, so your invoice history stays in one place.'}
           </p>
         </Card>
       ) : null}
@@ -327,9 +387,13 @@ export default async function BillingSettingsPage({
         </Card>
       ) : null}
 
-      {entitlements.plan === 'basic' &&
+      {/* The add on belongs to a Basic SUBSCRIPTION. A waived organization is
+          not offered it; one that already pays for it keeps the card, because
+          the card is also how the add on is removed. */}
+      {entitlements.paidPlan === 'basic' &&
       entitlements.status === 'active' &&
-      !awaitingAddon ? (
+      !awaitingAddon &&
+      (!waived || entitlements.aiAddon) ? (
         <Card className="mt-[18px] px-[22px] py-5">
           <div className="flex items-baseline justify-between gap-3">
             <h2 className="text-base font-semibold text-foreground">AI Chat add on</h2>
@@ -351,7 +415,7 @@ export default async function BillingSettingsPage({
         </Card>
       ) : null}
 
-      {!onPaidPlan && !awaitingWebhook ? (
+      {!onPaidPlan && !awaitingWebhook && !waived ? (
         <Card className="mt-[18px] px-[22px] py-5">
           <h2 className="text-base font-semibold text-foreground">Upgrade</h2>
           <p className="mt-1 text-[12.5px] text-quiet">

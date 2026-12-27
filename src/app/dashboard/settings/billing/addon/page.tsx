@@ -112,8 +112,10 @@ export default async function AddonConfirmPage({
   // Anything that makes the question moot goes back to the billing screen,
   // which explains the actual state: wrong plan, wrong status, no
   // subscription, or the add on already where the link wanted it.
+  // paidPlan, not plan: the add on attaches to a Basic SUBSCRIPTION, whatever
+  // plan a waiver may have put the organization on (migration 033).
   if (
-    entitlements.plan !== 'basic' ||
+    entitlements.paidPlan !== 'basic' ||
     entitlements.status !== 'active' ||
     !entitlements.stripeSubscriptionId ||
     !entitlements.stripeCustomerId ||

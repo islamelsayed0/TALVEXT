@@ -67,8 +67,11 @@ export async function startCheckoutAction(formData: FormData): Promise<void> {
       termsAccepted: formData.get('accept_terms') === 'on',
     })
 
+    // paidPlan, not plan, here and in the two actions below: each of them
+    // is about a Stripe subscription, and a waived organization (migration
+    // 033) can be on a plan with no subscription behind it.
     const entitlements = await getEntitlements(clerkOrgId)
-    if (entitlements.plan !== 'free') {
+    if (entitlements.paidPlan !== 'free') {
       throw new CheckoutValidationError(
         'This organization already has a plan. Plan changes and cancellation live in Manage billing.',
       )
@@ -193,7 +196,7 @@ export async function setAiAddonAction(formData: FormData): Promise<void> {
   let failure: string | null = null
   try {
     const entitlements = await getEntitlements(clerkOrgId)
-    if (entitlements.plan !== 'basic' || !entitlements.stripeSubscriptionId) {
+    if (entitlements.paidPlan !== 'basic' || !entitlements.stripeSubscriptionId) {
       throw new CheckoutValidationError(
         'The AI Chat add on attaches to an active Basic plan. Pro and Business already include managed AI answers.',
       )
@@ -271,7 +274,7 @@ export async function setCancelAtPeriodEndAction(formData: FormData): Promise<vo
       throw new CheckoutValidationError('That is not a change this page can make.')
     }
     const entitlements = await getEntitlements(clerkOrgId)
-    if (entitlements.plan === 'free' || !entitlements.stripeSubscriptionId) {
+    if (entitlements.paidPlan === 'free' || !entitlements.stripeSubscriptionId) {
       throw new CheckoutValidationError(
         'There is no subscription on this organization to change.',
       )
