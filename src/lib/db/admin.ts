@@ -48,7 +48,9 @@ export class AdminConfigError extends Error {
  *     org's own admins, but plan limits bind every session, member sessions
  *     included, and the org allowance spans orgs a single session can never
  *     see together, so these read past RLS server side and hand gates plan
- *     facts, never Stripe identifiers)
+ *     facts, never Stripe identifiers. The same reads take in the org's open
+ *     plan grant through src/lib/db/plan-grants.ts, migration 033, for the
+ *     same reason; the sweep and the cost collection do too)
  *   - src/app/dashboard/settings/billing/actions.ts  (via src/lib/db/
  *     billing.ts: recording clickwrap acceptance on org_billing, where no
  *     user session holds a write verb by design, migration 022. The action
@@ -71,6 +73,12 @@ export class AdminConfigError extends Error {
  *     plaintext lives only in that request scope, ruling 2/3)
  *   - future cron route handlers and migration tooling, added to this list
  *     when they exist
+ *
+ * One service role client is NOT built here: scripts/grant-plan.ts, the
+ * operator's tool for waiving a plan (migration 033), builds its own from
+ * the same two variables. It runs under plain node from the operator's
+ * terminal, where the 'server-only' import above cannot load, and it is
+ * the only writer of org_plan_grants. Nothing in the app imports it.
  *
  * Never import this from a component, a page, or anything reachable from
  * one. Every use outside this list is a tenant isolation bug by definition.

@@ -1,3 +1,5 @@
+import { formatWaiverDate, planLabel } from '@/lib/billing/waiver-view'
+
 import { createOrgScopedClient } from './client'
 import type { AuditAction, AuditEntry } from './types'
 
@@ -47,6 +49,8 @@ export const AUDIT_ACTIONS: readonly AuditAction[] = [
   'aws_budget_changed',
   'ticket_taken',
   'ticket_handed_back',
+  'plan_waived',
+  'plan_waiver_revoked',
 ]
 
 const ACTION_LABELS: Record<AuditAction, string> = {
@@ -80,6 +84,10 @@ const ACTION_LABELS: Record<AuditAction, string> = {
   aws_budget_changed: 'AWS budget changed',
   ticket_taken: 'Ticket taken',
   ticket_handed_back: 'Ticket handed back',
+  // Written by the operator, never by anyone in the organization, so the
+  // label names who did it: the row's actor is empty and would read "System".
+  plan_waived: 'Plan waived by Talvext',
+  plan_waiver_revoked: 'Plan waiver ended by Talvext',
 }
 
 /** Human label for an action. Unknown values (a newer vocabulary than this
@@ -106,6 +114,22 @@ function detailStrings(detail: AuditEntry['detail'], key: string): string[] | nu
   const value = detail[key]
   if (!Array.isArray(value)) return null
   return value.every((v) => typeof v === 'string') ? (value as string[]) : null
+}
+
+/** A detail value when it is exactly true. Anything else, absent included,
+ * is false: the display never invents a yes. */
+function detailBoolean(detail: AuditEntry['detail'], key: string): boolean {
+  if (typeof detail !== 'object' || detail === null || Array.isArray(detail)) {
+    return false
+  }
+  return detail[key] === true
+}
+
+/** The plan a grant row named, spelled as the product spells it, or null
+ * for anything that is not one of the three a grant can hold. */
+function grantedPlanLabel(detail: AuditEntry['detail']): string | null {
+  const plan = detailString(detail, 'plan')
+  return plan === 'basic' || plan === 'pro' || plan === 'business' ? planLabel(plan) : null
 }
 
 /** The changed field names a settings row carries, as prose. Field names are
@@ -214,6 +238,22 @@ export function auditDetailSummary(entry: {
     case 'ticket_taken':
     case 'ticket_handed_back':
       return ''
+    // A waiver (migration 033): which plan, until when, and whether managed
+    // AI answers came with it. The operator's reason is not in the log; it
+    // is on the grant itself.
+    case 'plan_waived': {
+      const plan = grantedPlanLabel(entry.detail)
+      if (!plan) return ''
+      const endsAt = detailString(entry.detail, 'ends_at')
+      const until = endsAt ? formatWaiverDate(endsAt) : ''
+      const parts = [`${plan} plan`, until ? `until ${until}` : 'no end date']
+      if (detailBoolean(entry.detail, 'managed_ai')) parts.push('managed AI answers included')
+      return parts.join(', ')
+    }
+    case 'plan_waiver_revoked': {
+      const plan = grantedPlanLabel(entry.detail)
+      return plan ? `${plan} plan` : ''
+    }
     case 'member_tags_changed': {
       const tags = detailStrings(entry.detail, 'tags')
       if (!tags) return ''

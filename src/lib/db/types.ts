@@ -994,6 +994,56 @@ export type Database = {
           },
         ]
       }
+      org_plan_grants: {
+        Row: {
+          ends_at: string | null
+          granted_at: string
+          granted_by: string
+          id: string
+          include_managed_ai: boolean
+          org_id: string
+          plan: string
+          reason: string
+          revoke_reason: string | null
+          revoked_at: string | null
+          revoked_by: string | null
+        }
+        Insert: {
+          ends_at?: string | null
+          granted_at?: string
+          granted_by: string
+          id?: string
+          include_managed_ai?: boolean
+          org_id: string
+          plan: string
+          reason: string
+          revoke_reason?: string | null
+          revoked_at?: string | null
+          revoked_by?: string | null
+        }
+        Update: {
+          ends_at?: string | null
+          granted_at?: string
+          granted_by?: string
+          id?: string
+          include_managed_ai?: boolean
+          org_id?: string
+          plan?: string
+          reason?: string
+          revoke_reason?: string | null
+          revoked_at?: string | null
+          revoked_by?: string | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "org_plan_grants_org_id_fkey"
+            columns: ["org_id"]
+            isOneToOne: false
+            referencedRelation: "organizations"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       organizations: {
         Row: {
           clerk_org_id: string
@@ -1488,6 +1538,8 @@ export type AuditAction =
   | "aws_budget_changed"
   | "ticket_taken"
   | "ticket_handed_back"
+  | "plan_waived"
+  | "plan_waiver_revoked"
 // Knowledge base (F14).
 export type Article = Tables<"articles">
 export type ArticleStatus = "draft" | "published"
@@ -1504,3 +1556,8 @@ export type PlatformHeartbeatJob = "sweep" | "costs"
 // Billing (F13).
 export type OrgBilling = Tables<"org_billing">
 export type StripeWebhookEvent = Tables<"stripe_webhook_events">
+// Plan grants (migration 033): a price waived for one organization, written
+// only by the operator script on the service role.
+export type OrgPlanGrant = Tables<"org_plan_grants">
+/** A grant is always a paid plan: granting free would be granting nothing. */
+export type GrantablePlan = "basic" | "pro" | "business"
