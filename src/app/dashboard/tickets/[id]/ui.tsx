@@ -110,7 +110,7 @@ const PILL_SMALL =
 /** A menu of choices on glass. The arrow is the browser's own, so it still
  * reads as a menu. 16px on a phone, so focusing it does not zoom the page. */
 const SELECT =
-  'h-9 max-w-full rounded-full border border-input bg-field px-3.5 text-[16px] text-field-text transition-colors focus:border-(--ring) max-lg:h-11 lg:text-[13.5px]'
+  'h-9 max-w-full rounded-full border border-input bg-field px-3.5 text-[16px] text-field-text transition-colors focus:border-(--ring) max-lg:h-11 pointer-coarse:h-11 lg:text-[13.5px]'
 
 const AREA = `${FIELD_AREA} block resize-y`
 

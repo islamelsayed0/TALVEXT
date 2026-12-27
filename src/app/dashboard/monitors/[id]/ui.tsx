@@ -81,7 +81,7 @@ export type SystemScreenProps = {
 /** A menu of choices on glass. The arrow is the browser's own, so it still
  * reads as a menu. 16px on a phone, so focusing it does not zoom the page. */
 const SELECT =
-  'h-10 max-w-full rounded-full border border-input bg-field px-3.5 text-[16px] text-field-text transition-colors focus:border-(--ring) max-lg:h-11 lg:text-[14px]'
+  'h-10 max-w-full rounded-full border border-input bg-field px-3.5 text-[16px] text-field-text transition-colors focus:border-(--ring) max-lg:h-11 pointer-coarse:h-11 lg:text-[14px]'
 
 const TABLE = 'w-full border-collapse text-[14px]'
 const QUIET_CELL = 'text-secondary-foreground'

@@ -621,15 +621,19 @@ export const STRIP_HEIGHT = 16
 /**
  * One mark of the strip. Each kind is drawn as its own shape, so the strip
  * reads with the color taken away: up is a solid pill, down a hollow one of
- * the same height, paused a flat line, and a check with any other outcome a
- * hollow mark half as tall.
+ * the same height, and paused a flat line.
  */
-export type CheckMark = 'up' | 'down' | 'unknown' | 'paused'
+export type CheckMark = 'up' | 'down' | 'paused'
 
 /**
  * The marks for a system's recent checks, oldest first. A paused system is
  * not being checked, so every mark it has is drawn as paused: what it
  * answered before it was paused says nothing about now.
+ *
+ * A check either came back up or it did not. The database allows only up and
+ * down (migration 003), and a value that is neither is drawn as a failure,
+ * because that is what checksWords below calls it. The mark and the words
+ * must never give the same check two meanings.
  */
 export function checkMarks(
   checks: Array<{ status: string }>,
@@ -637,9 +641,7 @@ export function checkMarks(
 ): CheckMark[] {
   return checks.slice(-STRIP_SLOTS).map((c) => {
     if (paused) return 'paused'
-    if (c.status === 'up') return 'up'
-    if (c.status === 'down') return 'down'
-    return 'unknown'
+    return c.status === 'up' ? 'up' : 'down'
   })
 }
 

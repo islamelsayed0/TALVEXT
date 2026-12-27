@@ -38,11 +38,19 @@ export function Card({
 const STRIP_BOX = 'block w-[198px] max-[359px]:w-[168px]'
 const STRIP_DRAWING = 'block w-full'
 
+// A hollow mark is an outline 1.2px thick, and it keeps that thickness when
+// the drawing is squeezed into the narrow box. Half of the line lies outside
+// its rectangle, so the rectangle is set in from the sides of its place by a
+// little more than half a line: 0.72 of a unit is 0.61px in the 168px box and
+// 0.72px in the 198px one, and the outline stays inside the drawing in both.
+// Top and bottom need exactly half a line, because the height is never
+// squeezed.
+const HOLLOW_INSET = 0.72
+
 // One shape per kind of mark, so the strip reads with its color taken away.
 // Every mark stands in the same height, the way a status page draws it: a
-// check that answered is a solid pill, one that failed is a hollow pill, a
-// paused one is a flat line on the floor, and any other outcome is a hollow
-// mark half as tall.
+// check that answered is a solid pill, one that did not is a hollow pill, and
+// a paused one is a flat line on the floor.
 const MARK_SHAPE: Record<
   CheckMark,
   { y: number; height: number; rx: number; inset?: number; className: string }
@@ -52,17 +60,10 @@ const MARK_SHAPE: Record<
     y: 0.6,
     height: STRIP_HEIGHT - 1.2,
     rx: 1.15,
-    inset: 0.6,
+    inset: HOLLOW_INSET,
     className: 'fill-none stroke-status-down [stroke-width:1.2]',
   },
   paused: { y: STRIP_HEIGHT - 3, height: 3, rx: 1, className: 'fill-quiet' },
-  unknown: {
-    y: STRIP_HEIGHT / 2 + 0.6,
-    height: STRIP_HEIGHT / 2 - 1.2,
-    rx: 1.15,
-    inset: 0.6,
-    className: 'fill-none stroke-status-pending [stroke-width:1.2]',
-  },
 }
 
 /** The recent checks strip: one mark per check, the oldest against the left

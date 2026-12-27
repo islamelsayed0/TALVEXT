@@ -140,7 +140,7 @@ export function SearchForm({
           size={1}
           defaultValue={q}
           placeholder={placeholder}
-          className={`col-start-1 row-start-1 h-10 w-full min-w-0 rounded-full border-white/36 bg-white/6 text-field-text shadow-[inset_0_1px_0_rgba(255,255,255,0.08)] transition-colors placeholder:text-muted-foreground focus:border-(--ring) max-lg:h-11 ${SEARCH_BOX} ${SEARCH_TYPE}`}
+          className={`col-start-1 row-start-1 h-10 w-full min-w-0 rounded-full border-white/36 bg-white/6 text-field-text shadow-[inset_0_1px_0_rgba(255,255,255,0.08)] transition-colors placeholder:text-muted-foreground focus:border-(--ring) max-lg:h-11 pointer-coarse:h-11 ${SEARCH_BOX} ${SEARCH_TYPE}`}
         />
       </span>
       <button type="submit" className={PILL_PLAIN}>
@@ -248,7 +248,7 @@ export function FolderList({
                     className="pr-[18px] pl-[38px] max-[359px]:pr-3 max-[359px]:pl-8"
                   >
                     <div
-                      className={`grid items-center gap-x-4 gap-y-0.5 border-t border-white/8 py-2.5 ${rowColumns}`}
+                      className={`grid items-center gap-x-4 gap-y-0.5 border-t border-white/8 py-2.5 pointer-coarse:py-3 ${rowColumns}`}
                     >
                       <span className="min-w-0">
                         <Link

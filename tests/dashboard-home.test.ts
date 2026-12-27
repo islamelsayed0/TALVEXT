@@ -735,11 +735,21 @@ describe('the recent checks strip', () => {
   const run = (...statuses: string[]) => statuses.map((status) => ({ status }))
 
   it('gives each outcome its own kind of mark, so shape carries it', () => {
-    expect(checkMarks(run('up', 'down', 'timeout'), false)).toEqual([
-      'up',
-      'down',
-      'unknown',
-    ])
+    expect(checkMarks(run('up', 'down'), false)).toEqual(['up', 'down'])
+  })
+
+  it('draws and words a check that is neither up nor down the same way, as a failure', () => {
+    // The database allows only up and down. If anything else ever arrives,
+    // the mark and the hidden sentence must not give it two meanings: the
+    // same input goes through both, and both call it a failed check.
+    const odd = run('timeout')
+    expect(checkMarks(odd, false)).toEqual(checkMarks(run('down'), false))
+    expect(checksWords(odd, false)).toBe(checksWords(run('down'), false))
+    expect(checksWords(odd, false)).toBe('The one recent check failed.')
+
+    const mixed = run('up', 'timeout')
+    expect(checkMarks(mixed, false)).toEqual(['up', 'down'])
+    expect(checksWords(mixed, false)).toBe(checksWords(run('up', 'down'), false))
   })
 
   it('draws every mark of a paused system as paused', () => {

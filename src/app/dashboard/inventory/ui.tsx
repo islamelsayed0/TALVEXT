@@ -240,12 +240,13 @@ export function InventoryScreen({
                       className="transition-colors duration-150 hover:bg-(--tile-bg)"
                     >
                       {/* On a narrow screen the cell is padded to 44px and the
-                          name fills it, so a thumb has the whole height. */}
+                          name fills it, so a thumb has the whole height. TD
+                          carries the same padding for a wide touch screen. */}
                       <td className={`${TD} max-lg:py-3`}>
                         <span className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5">
                           <Link
                             href={`${INVENTORY}/${item.id}/edit`}
-                            className={`${ROW_NAME} max-lg:leading-5`}
+                            className={`${ROW_NAME} max-lg:leading-5 pointer-coarse:leading-5`}
                           >
                             {item.name}
                           </Link>

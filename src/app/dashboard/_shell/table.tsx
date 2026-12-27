@@ -17,7 +17,10 @@ export const TH = `${HEAD} text-left`
 export const TH_NUM = `${HEAD} text-right`
 const CELL =
   'border-b border-white/8 px-3 align-middle first:pl-[18px] last:pr-[18px] max-[359px]:px-2 max-[359px]:first:pl-3 max-[359px]:last:pr-3'
-export const TD = `${CELL} py-2.5`
+// On a touch screen a row's link reaches 45px (TOUCH_ROOM below). The cell
+// grows with it there, so the row is at least as tall as the reach and one
+// row's link never lies over the next row's.
+export const TD = `${CELL} py-2.5 pointer-coarse:py-3`
 export const TD_NUM = `${TD} text-right whitespace-nowrap tabular-nums`
 /** The one cell of a table with nothing to list. */
 export const TD_EMPTY = `${CELL} text-secondary-foreground`

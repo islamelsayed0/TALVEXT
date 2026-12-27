@@ -1,3 +1,6 @@
+import { readdirSync, readFileSync, statSync } from 'node:fs'
+import path from 'node:path'
+
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
 
@@ -13,7 +16,7 @@ import {
   type SystemCounts,
 } from '@/app/dashboard/_home/lib'
 import { DashboardHome } from '@/app/dashboard/_home/ui'
-import { ROW_NAME } from '@/app/dashboard/_shell/table'
+import { ROW_NAME, TD } from '@/app/dashboard/_shell/table'
 import {
   STATUS_LABEL,
   SystemsScreen,
@@ -124,6 +127,7 @@ const marksOf = (strip: string) =>
       /** The thickness of the outline, or 0 for a mark with none. */
       line,
       /** The rectangle itself, without its outline. */
+      x: num('x'),
       width: num('width'),
       className,
       rect,
@@ -133,6 +137,27 @@ const marksOf = (strip: string) =>
       bottom: px(num('y') + num('height') + line / 2),
     }
   })
+
+/**
+ * A mark as it lands on screen, in pixels, when its drawing fills a box
+ * `boxWidth` wide. The drawing is squeezed sideways to fit. An outline keeps
+ * its thickness whatever the squeeze (non scaling stroke), so the squeeze
+ * moves the rectangle and leaves the line alone, and half the line still
+ * lies outside the rectangle on each side.
+ */
+const onScreen = (m: ReturnType<typeof marksOf>[number], boxWidth: number) => {
+  const squeeze = boxWidth / STRIP_WIDTH
+  return {
+    left: px(m.x * squeeze - m.line / 2),
+    right: px((m.x + m.width) * squeeze + m.line / 2),
+    /** The open middle of a hollow mark: its rectangle less one line. */
+    gap: px(m.width * squeeze - m.line),
+  }
+}
+
+/** The two widths the strip's box takes: wide first, then the narrow phone. */
+const boxWidthsOf = (html: string) =>
+  [...boxOf(html).matchAll(/\bw-\[(\d+)px\]/g)].map((m) => Number(m[1]))
 
 /** Counts for the sentence. Anything not named is none. */
 const counts = (over: Partial<SystemCounts> = {}): SystemCounts => ({
@@ -330,6 +355,54 @@ describe('the Systems screen', () => {
     expect(ROW_NAME).toContain('pointer-coarse:-my-3')
   })
 
+  it('makes a row as tall as its link reaches on a touch screen, so two rows never share a spot', () => {
+    // The link reaches 12px above and below its line and takes that room
+    // back with a negative margin, so by itself it would lie 3px over the
+    // row below. On a touch screen the cell is padded by the same 12px, and
+    // the row is then at least as tall as the reach.
+    expect(ROW_NAME).toContain('pointer-coarse:py-3')
+    expect(TD.split(' ')).toContain('pointer-coarse:py-3')
+    expect(html).toMatch(/<td class="[^"]*\bpointer-coarse:py-3\b[^"]*">/)
+  })
+
+  it('gives every 44px rule for a narrow screen its twin for a wide touch screen', () => {
+    // A tablet held sideways is wider than the narrow breakpoint and is
+    // still touched. A control that is 44px tall only below that breakpoint
+    // is too small there, so each such rule needs the same height under
+    // pointer-coarse, in the same class string. This reads every screen and
+    // the kit, so a new control cannot ship with half the pair.
+    const root = path.resolve(__dirname, '..', 'src', 'app', 'dashboard')
+    const files: string[] = []
+    const walk = (dir: string) => {
+      for (const name of readdirSync(dir)) {
+        const full = path.join(dir, name)
+        if (statSync(full).isDirectory()) walk(full)
+        else if (/\.tsx?$/.test(name)) files.push(full)
+      }
+    }
+    walk(root)
+    expect(files.length).toBeGreaterThan(20)
+
+    const missing: string[] = []
+    let pairs = 0
+    for (const file of files) {
+      for (const [index, line] of readFileSync(file, 'utf8').split('\n').entries()) {
+        for (const height of ['min-h-11', 'h-11']) {
+          // A word boundary would let max-lg:h-11 match inside max-lg:min-h-11.
+          if (!new RegExp(`(^|[\\s"'\`])max-lg:${height}(?![\\w-])`).test(line)) continue
+          pairs++
+          if (!new RegExp(`(^|[\\s"'\`])pointer-coarse:${height}(?![\\w-])`).test(line)) {
+            missing.push(`${path.relative(root, file)}:${index + 1} has max-lg:${height} with no pointer-coarse:${height}`)
+          }
+        }
+      }
+    }
+    // The scan found the rules it is meant to hold, so it is not passing
+    // because a rename left it reading nothing.
+    expect(pairs).toBeGreaterThan(10)
+    expect(missing).toEqual([])
+  })
+
   it('carries the figures of a hidden column under the name, where that column is hidden', () => {
     // Response time and uptime have no column below 1024px, and how often it
     // is checked has none below 1280px. One quiet line holds them there.
@@ -491,16 +564,17 @@ describe('the recent checks strip on a row', () => {
     // A hollow mark only reads as hollow while there is a gap between the
     // two sides of its outline. The outline keeps its thickness when the
     // drawing is squeezed, so the gap is what narrows: it is the squeezed
-    // width of the rectangle less one thickness of the line.
-    const box = boxOf(portal)
-    const widths = [...box.matchAll(/\bw-\[(\d+)px\]/g)].map((m) => Number(m[1]))
+    // width of the rectangle less one thickness of the line. Half a pixel is
+    // the floor: under that a screen cannot show the gap and the mark reads
+    // as solid, which is the one thing a failed check must never do.
+    const widths = boxWidthsOf(portal)
     expect(widths).toEqual([198, 168])
     const down = marksOf(stripIn(portal)).filter((m) => m.hollow)
     expect(down).toHaveLength(2)
     for (const m of down) {
       expect(m.rect).toContain('vector-effect="non-scaling-stroke"')
       for (const width of widths) {
-        expect(m.width * (width / STRIP_WIDTH) - m.line, `${width}px`).toBeGreaterThan(0)
+        expect(onScreen(m, width).gap, `${width}px`).toBeGreaterThanOrEqual(0.5)
       }
     }
   })
@@ -509,11 +583,15 @@ describe('the recent checks strip on a row', () => {
     const marks = marksOf(stripIn(portal))
     const up = marks.find((m) => m.className.includes('status-up'))!
     const down = marks.find((m) => m.className.includes('status-down'))!
-    // Both stand from the top of the strip to its floor, and are as wide as
-    // each other, so the strip has one even edge whatever happened.
+    // Both stand from the top of the strip to its floor, so the strip has
+    // one even edge whatever happened. The hollow one is set in from the
+    // sides of its place by a hair, a quarter of a pixel at most in all,
+    // which is what keeps its outline inside the drawing when it is squeezed.
     expect([up.top, up.bottom]).toEqual([0, STRIP_HEIGHT])
     expect([down.top, down.bottom]).toEqual([up.top, up.bottom])
-    expect(down.right - down.left).toBe(up.right - up.left)
+    const narrower = px(up.right - up.left - (down.right - down.left))
+    expect(narrower).toBeGreaterThanOrEqual(0)
+    expect(narrower).toBeLessThanOrEqual(0.25)
     // What tells them apart is the fill: one has it and the other does not.
     expect(up.hollow).toBe(false)
     expect(down.hollow).toBe(true)
@@ -548,16 +626,52 @@ describe('the recent checks strip on a row', () => {
     expect(portal).toContain('38 of 40 recent checks answered.')
   })
 
+  it('keeps a hollow mark at either edge inside the box, measured in pixels on screen', () => {
+    // The sums above are in the drawing's own units, and a squeezed drawing
+    // does not squeeze its outline. So the edges are measured again the way
+    // a screen draws them, at both widths of the box, with a hollow mark in
+    // the first place and in the last, where there is no neighbour to hide
+    // a line that runs over.
+    const edges = render([
+      system({ recentChecks: checks('down', ...Array.from({ length: 38 }, () => 'up' as const), 'down') }),
+    ])
+    const marks = marksOf(stripIn(edges))
+    expect(marks).toHaveLength(STRIP_SLOTS)
+    expect(marks[0].hollow).toBe(true)
+    expect(marks.at(-1)!.hollow).toBe(true)
+    const widths = boxWidthsOf(edges)
+    expect(widths).toEqual([198, 168])
+    for (const width of widths) {
+      for (const m of marks) {
+        const seen = onScreen(m, width)
+        expect(seen.left, `${width}px, left`).toBeGreaterThanOrEqual(0)
+        expect(seen.right, `${width}px, right`).toBeLessThanOrEqual(width)
+      }
+    }
+    // Top and bottom are never squeezed, so the unit sums hold there.
+    for (const m of marks) {
+      expect(m.top).toBeGreaterThanOrEqual(0)
+      expect(m.bottom).toBeLessThanOrEqual(STRIP_HEIGHT)
+    }
+  })
+
   it('starts a short history at the left edge of its column, not hugging the right', () => {
     const short = render([system({ recentChecks: checks('up', 'down', 'up') })])
     const marks = marksOf(stripIn(short))
     // The three checks that happened are drawn first and stand in the first
     // three places, the oldest against the left edge.
     const real = marks.filter((m) => !m.empty)
-    expect(real.map((m) => m.left)).toEqual([0, STRIP_PITCH, STRIP_PITCH * 2])
     expect(marks.slice(0, 3)).toEqual(real)
-    // The same mark width as a full strip, solid or hollow.
-    for (const m of real) expect(px(m.right - m.left)).toBe(STRIP_MARK)
+    // Each stands in its own place, the same places a full strip uses. A
+    // solid mark fills its place; a hollow one is set in by a hair.
+    for (const [i, m] of real.entries()) {
+      expect(m.left).toBeGreaterThanOrEqual(i * STRIP_PITCH)
+      expect(m.right).toBeLessThanOrEqual(px(i * STRIP_PITCH + STRIP_MARK))
+      const spare = px(STRIP_MARK - (m.right - m.left))
+      if (m.hollow) expect(spare).toBeLessThanOrEqual(0.25)
+      else expect(spare).toBe(0)
+    }
+    expect(real.map((m) => m.hollow)).toEqual([false, true, false])
     // The box does not push its drawing to the right either.
     const box = boxOf(short)
     expect(box).not.toMatch(/justify-end|text-right|ml-auto/)
