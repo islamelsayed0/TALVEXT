@@ -26,6 +26,8 @@ function ticket(partial: Partial<Ticket> & { id: string }): Ticket {
     hidden_by_requester: false,
     incident_id: null,
     conversation_id: null,
+    owned_by: null,
+    taken_at: null,
     ...partial,
   }
 }

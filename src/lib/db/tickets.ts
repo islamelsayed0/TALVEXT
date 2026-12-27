@@ -1,9 +1,17 @@
 import { auth } from '@clerk/nextjs/server'
 
 import { getActiveOrgViewer, type OrgViewer } from '@/lib/auth/org-viewer'
+import { UNKNOWN_MEMBER, resolveUserNames } from '@/lib/auth/user-names'
 import { createOrgScopedClient } from './client'
 import { OrgNotSyncedError } from './monitors'
-import type { Ticket, TicketComment, TicketEvent, TicketStatus } from './types'
+import type {
+  HandBackTicketOutcome,
+  TakeTicketOutcome,
+  Ticket,
+  TicketComment,
+  TicketEvent,
+  TicketStatus,
+} from './types'
 
 /**
  * Typed data layer for tickets (CLAUDE.md code rule 7). Everything here runs
@@ -14,9 +22,10 @@ import type { Ticket, TicketComment, TicketEvent, TicketStatus } from './types'
  * authority and this layer just asks.
  *
  * Writes users can perform: create a ticket, comment on a visible ticket,
- * and (admins only, enforced by RLS) change status. The activity trail in
- * ticket_events is written by database triggers and the cron sweep only;
- * this module reads it and can never write it.
+ * (admins only, enforced by RLS) change status, and (admins only, enforced by
+ * take_ticket and hand_back_ticket, migration 031) take a ticket or hand it
+ * back. The activity trail in ticket_events is written by database triggers
+ * only; this module reads it and can never write it.
  */
 
 /** User input failed validation; message is safe to show as form feedback. */
@@ -212,6 +221,122 @@ export function isHiddenFromMemberList(
   return nowMs - terminalAtMs > MEMBER_LIST_TERMINAL_DAYS * 24 * 60 * 60 * 1000
 }
 
+// ---------------------------------------------------------------------------
+// Ownership (migration 031): who has a ticket.
+
+/**
+ * A ticket that still needs somebody: nobody has it and it is not settled.
+ *
+ * Settled tickets are left out on purpose. Every ticket that was resolved or
+ * canceled before anyone took it has no owner and never will, so counting
+ * them would bury the handful that need picking up under all of history, and
+ * the "Nobody yet" filter would be useless on the day it shipped.
+ */
+export function needsOwner(ticket: Pick<Ticket, 'status' | 'owned_by'>): boolean {
+  return ticket.owned_by === null && !isTerminalTicketStatus(ticket.status)
+}
+
+/**
+ * The admin queue's filter, as the URL carries it: everything, one status, or
+ * the tickets nobody has yet. One at a time, like the status chips always
+ * were; this is a queue with a few ways to look at it, not a query builder.
+ */
+export type TicketListFilter =
+  | { kind: 'all' }
+  | { kind: 'status'; status: TicketStatus }
+  | { kind: 'nobody' }
+
+/** The `who` query value that selects the tickets nobody has yet. */
+export const WHO_NOBODY = 'nobody'
+
+/**
+ * Read the filter off the query string. Anything unrecognised is "all", so a
+ * mistyped or stale link shows the whole queue rather than an empty one.
+ */
+export function parseTicketListFilter(params: {
+  status?: string
+  who?: string
+}): TicketListFilter {
+  if (params.who === WHO_NOBODY) return { kind: 'nobody' }
+  if (params.status && isTicketStatus(params.status)) {
+    return { kind: 'status', status: params.status }
+  }
+  return { kind: 'all' }
+}
+
+/** The query string for a filter, the inverse of parseTicketListFilter. */
+export function ticketListFilterQuery(filter: TicketListFilter): string {
+  if (filter.kind === 'nobody') return `?who=${WHO_NOBODY}`
+  if (filter.kind === 'status') return `?status=${filter.status}`
+  return ''
+}
+
+export function filterTickets<T extends Pick<Ticket, 'status' | 'owned_by'>>(
+  tickets: T[],
+  filter: TicketListFilter,
+): T[] {
+  if (filter.kind === 'nobody') return tickets.filter(needsOwner)
+  if (filter.kind === 'status') {
+    return tickets.filter((t) => t.status === filter.status)
+  }
+  return tickets
+}
+
+/** The owner's display name from an already resolved name map, or null when
+ * nobody has the ticket. An owner whose name could not be looked up is still
+ * somebody, so that reads as the fallback label and never as nobody. */
+export function ownerNameFrom(
+  ticket: Pick<Ticket, 'owned_by'>,
+  names: ReadonlyMap<string, string>,
+): string | null {
+  if (ticket.owned_by === null) return null
+  return names.get(ticket.owned_by) ?? UNKNOWN_MEMBER
+}
+
+/**
+ * Who has a ticket, from one viewer's side, and what that viewer may do
+ * about it. The screens render from this and nothing else.
+ *
+ * canTake and canHandBack restate the database's rules (take_ticket and
+ * hand_back_ticket, migration 031) so the screens can decide which buttons to
+ * draw. Like MEMBER_TRANSITIONS above they are not the authority: a button
+ * drawn in error is refused by the function, and a button missing in error
+ * costs a click, never an unauthorized write.
+ */
+export type TicketOwnership =
+  | { kind: 'nobody'; ownerName: null; canTake: boolean; canHandBack: false }
+  | { kind: 'mine'; ownerName: string; canTake: false; canHandBack: true }
+  | { kind: 'theirs'; ownerName: string; canTake: false; canHandBack: boolean }
+
+export function describeOwnership(
+  ticket: Pick<Ticket, 'status' | 'owned_by'>,
+  viewer: OrgViewer,
+  ownerName: string | null,
+): TicketOwnership {
+  if (ticket.owned_by === null) {
+    return {
+      kind: 'nobody',
+      ownerName: null,
+      // Only an admin, and only while there is still something to pick up.
+      // The database would let an admin take a settled ticket; the screens do
+      // not offer it, because "take it" on finished work is noise.
+      canTake: viewer.isAdmin && needsOwner(ticket),
+      canHandBack: false,
+    }
+  }
+  const name = ownerName ?? UNKNOWN_MEMBER
+  if (ticket.owned_by === viewer.userId) {
+    return { kind: 'mine', ownerName: name, canTake: false, canHandBack: true }
+  }
+  return {
+    kind: 'theirs',
+    ownerName: name,
+    canTake: false,
+    // Any admin may clear it: the way out when the owner is away.
+    canHandBack: viewer.isAdmin,
+  }
+}
+
 /**
  * Comments and system events, one chronological stream. Stored distinctly by
  * ruling; interleaved here for rendering. On a timestamp tie the system
@@ -254,6 +379,34 @@ export async function listTickets(status?: TicketStatus): Promise<Ticket[]> {
   const { data, error } = await query
   if (error) throw error
   return sortTicketsForQueue(data)
+}
+
+/** A ticket with the two people on it already named. */
+export type TicketWithPeople = Ticket & {
+  /** Display name of whoever asked. */
+  requesterName: string
+  /** Display name of whoever has it, or null when nobody does. */
+  ownerName: string | null
+}
+
+/**
+ * The queue with names attached: who asked, and who has it.
+ *
+ * Tickets store Clerk user ids (submitted_by, owned_by) and nothing else
+ * about a person, so the names come from one lookup covering both columns
+ * for the whole list, not one per row and not one per column. RLS has already
+ * decided which tickets are in the list before any name is asked for.
+ */
+export async function listTicketsWithPeople(): Promise<TicketWithPeople[]> {
+  const tickets = await listTickets()
+  const names = await resolveUserNames(
+    tickets.flatMap((t) => [t.submitted_by, t.owned_by]),
+  )
+  return tickets.map((t) => ({
+    ...t,
+    requesterName: names.get(t.submitted_by) ?? UNKNOWN_MEMBER,
+    ownerName: ownerNameFrom(t, names),
+  }))
 }
 
 /**
@@ -592,4 +745,82 @@ export async function memberHideTicket(ticketId: string): Promise<void> {
     )
   }
   throw error
+}
+
+const TAKE_OUTCOMES: readonly TakeTicketOutcome[] = [
+  'taken',
+  'already_yours',
+  'already_taken',
+]
+const HAND_BACK_OUTCOMES: readonly HandBackTicketOutcome[] = [
+  'handed_back',
+  'not_held',
+]
+
+/** take_ticket and hand_back_ticket refuse with these; anything else is a
+ * real fault and is rethrown. A malformed id (22P02) is the same answer as an
+ * unknown one: there is no such ticket. */
+function ownershipRefusal(error: { code?: string; message: string }): string | null {
+  if (error.message.includes('only an admin can take')) {
+    return 'Only an admin can take a ticket.'
+  }
+  if (error.message.includes('ticket not found') || error.code === '22P02') {
+    return 'That ticket is no longer available.'
+  }
+  return null
+}
+
+/**
+ * Take a ticket: the signed in admin becomes its owner.
+ *
+ * Goes through take_ticket (migration 031), which is the authority on all of
+ * it: the caller must be an admin by org_members.role, the ticket must be in
+ * their active org, and the one conditional update inside it succeeds only
+ * while nobody has the ticket. Nothing is passed but the ticket id, so there
+ * is no way to name another owner or another org from here.
+ *
+ * Losing a race is an outcome, not an error. When two admins take the same
+ * ticket at once the database lets exactly one through and this returns
+ * 'already_taken' to the other, for the screen to say so plainly.
+ */
+export async function takeTicket(ticketId: string): Promise<TakeTicketOutcome> {
+  const { client } = await createOrgScopedClient()
+  const { data, error } = await client.rpc('take_ticket', {
+    p_ticket_id: ticketId,
+  })
+  if (error) {
+    const refusal = ownershipRefusal(error)
+    if (refusal !== null) throw new TicketValidationError(refusal)
+    throw error
+  }
+  const outcome = TAKE_OUTCOMES.find((o) => o === data)
+  if (outcome === undefined) {
+    throw new Error('take_ticket returned an outcome this build does not know.')
+  }
+  return outcome
+}
+
+/**
+ * Hand a ticket back: it goes to nobody. Allowed for its owner and for any
+ * admin of the org, both decided by hand_back_ticket (migration 031).
+ * 'not_held' means somebody had already handed it back, which is the state
+ * the caller wanted anyway.
+ */
+export async function handBackTicket(
+  ticketId: string,
+): Promise<HandBackTicketOutcome> {
+  const { client } = await createOrgScopedClient()
+  const { data, error } = await client.rpc('hand_back_ticket', {
+    p_ticket_id: ticketId,
+  })
+  if (error) {
+    const refusal = ownershipRefusal(error)
+    if (refusal !== null) throw new TicketValidationError(refusal)
+    throw error
+  }
+  const outcome = HAND_BACK_OUTCOMES.find((o) => o === data)
+  if (outcome === undefined) {
+    throw new Error('hand_back_ticket returned an outcome this build does not know.')
+  }
+  return outcome
 }

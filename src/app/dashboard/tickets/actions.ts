@@ -7,9 +7,13 @@ import { OrgNotSyncedError } from '@/lib/db/monitors'
 import {
   addTicketComment,
   createTicket,
+  handBackTicket,
   isTicketStatus,
   memberHideTicket,
   memberSetTicketStatus,
+  parseTicketListFilter,
+  takeTicket,
+  ticketListFilterQuery,
   TicketValidationError,
   updateTicketStatus,
 } from '@/lib/db/tickets'
@@ -234,4 +238,86 @@ export async function updateTicketStatusAction(formData: FormData): Promise<void
   revalidatePath('/dashboard/tickets')
   revalidatePath(`/dashboard/tickets/${id}`)
   redirect(`/dashboard/tickets/${id}`)
+}
+
+/**
+ * Where an ownership action lands. Both buttons exist on the queue and on the
+ * ticket itself, and each should come back to the screen it was pressed on.
+ *
+ * The form says which screen with a fixed word, and for the queue which
+ * filter was showing, and the address is rebuilt here from those two parsed
+ * values. No path or URL from the form is ever followed.
+ */
+function ownershipReturnPath(formData: FormData, id: string, notice?: string): string {
+  if (formData.get('from') !== 'list') {
+    const query = notice ? `?${new URLSearchParams({ notice })}` : ''
+    return `/dashboard/tickets/${id}${query}`
+  }
+  const filter = parseTicketListFilter({
+    status: String(formData.get('status') ?? ''),
+    who: String(formData.get('who') ?? ''),
+  })
+  const query = new URLSearchParams(ticketListFilterQuery(filter))
+  if (notice) query.set('notice', notice)
+  const text = query.toString()
+  return `/dashboard/tickets${text ? `?${text}` : ''}`
+}
+
+/**
+ * Take a ticket. The database decides everything (take_ticket, migration
+ * 031): whether the caller is an admin, whether the ticket is in their org,
+ * and whether it is still free. This parses a form and reports what came
+ * back.
+ *
+ * Losing the race is not a failure. When somebody else took it a moment
+ * earlier the page comes back with a plain notice and the ticket showing
+ * their name, never an error screen.
+ */
+export async function takeTicketAction(formData: FormData): Promise<void> {
+  const id = String(formData.get('id') ?? '')
+
+  let failure: string | null = null
+  let lostRace = false
+  try {
+    lostRace = (await takeTicket(id)) === 'already_taken'
+  } catch (err) {
+    failure = friendlyMessage(err)
+    if (failure === null) throw err
+  }
+  if (failure !== null) {
+    // Refused outright: not an admin, or the ticket is gone. The ticket page
+    // is where the existing status errors land, so this one does too; if the
+    // ticket is not visible to this session that page is an honest 404.
+    const query = new URLSearchParams({ error: failure })
+    redirect(`/dashboard/tickets/${id}?${query}`)
+  }
+
+  revalidatePath('/dashboard/tickets')
+  revalidatePath(`/dashboard/tickets/${id}`)
+  redirect(ownershipReturnPath(formData, id, lostRace ? 'already_taken' : undefined))
+}
+
+/**
+ * Hand a ticket back to nobody. Allowed for its owner and for any admin,
+ * decided by hand_back_ticket. If somebody else handed it back first the
+ * ticket is already where this press wanted it, so that is a quiet success.
+ */
+export async function handBackTicketAction(formData: FormData): Promise<void> {
+  const id = String(formData.get('id') ?? '')
+
+  let failure: string | null = null
+  try {
+    await handBackTicket(id)
+  } catch (err) {
+    failure = friendlyMessage(err)
+    if (failure === null) throw err
+  }
+  if (failure !== null) {
+    const query = new URLSearchParams({ error: failure })
+    redirect(`/dashboard/tickets/${id}?${query}`)
+  }
+
+  revalidatePath('/dashboard/tickets')
+  revalidatePath(`/dashboard/tickets/${id}`)
+  redirect(ownershipReturnPath(formData, id))
 }

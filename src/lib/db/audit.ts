@@ -45,6 +45,8 @@ export const AUDIT_ACTIONS: readonly AuditAction[] = [
   'aws_connected',
   'aws_disconnected',
   'aws_budget_changed',
+  'ticket_taken',
+  'ticket_handed_back',
 ]
 
 const ACTION_LABELS: Record<AuditAction, string> = {
@@ -76,6 +78,8 @@ const ACTION_LABELS: Record<AuditAction, string> = {
   aws_connected: 'AWS account connected',
   aws_disconnected: 'AWS account disconnected',
   aws_budget_changed: 'AWS budget changed',
+  ticket_taken: 'Ticket taken',
+  ticket_handed_back: 'Ticket handed back',
 }
 
 /** Human label for an action. Unknown values (a newer vocabulary than this
@@ -203,6 +207,13 @@ export function auditDetailSummary(entry: {
       if (!account) return changed
       return changed ? `${account} (${changed})` : account
     }
+    // Ownership (migration 031) has no supporting line. The label says what
+    // happened and the row's actor says who did it; the one extra fact, whose
+    // ticket a hand back gave up, is a person and so is resolved to a name by
+    // the screen through auditTargetUserId rather than printed here as an id.
+    case 'ticket_taken':
+    case 'ticket_handed_back':
+      return ''
     case 'member_tags_changed': {
       const tags = detailStrings(entry.detail, 'tags')
       if (!tags) return ''
@@ -214,11 +225,17 @@ export function auditDetailSummary(entry: {
 }
 
 /** The Clerk user id of the person an action was done TO, when the action has
- * a target (today: role changes). The screen resolves it to a name. */
+ * a target: role and tag changes, and a ticket hand back, whose target is the
+ * person who had the ticket (an admin can hand back somebody else's, so the
+ * actor alone does not say whose it was). A take has no target: the taker and
+ * the new owner are always the same person. The screen resolves it to a name. */
 export function auditTargetUserId(entry: {
   action: string
   detail: AuditEntry['detail']
 }): string | null {
+  if (entry.action === 'ticket_handed_back') {
+    return detailString(entry.detail, 'owner')
+  }
   if (entry.action !== 'member_role_changed' && entry.action !== 'member_tags_changed') {
     return null
   }
