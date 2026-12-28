@@ -6,6 +6,7 @@ import { LogoMark } from '@/components/brand/logo-mark'
 
 import { NAV } from './copy'
 import { WIDE_HEADER_PX, WRAP } from './frame'
+import { isObscured, watchFocusLeaving } from './menu-focus'
 
 const NAV_LINK =
   'rounded-full px-3.5 py-2.5 text-[14.5px] font-medium whitespace-nowrap text-secondary-foreground transition-colors duration-150 hover:bg-white/[0.06] hover:text-foreground pointer-coarse:inline-flex pointer-coarse:min-h-11 pointer-coarse:items-center'
@@ -33,7 +34,9 @@ const SOLID_AFTER_PX = 8
  * aria-expanded and aria-controls, the list follows it in the reading order,
  * and nothing traps focus. Escape closes it and puts focus back on the
  * button. Choosing a link, tapping outside, or widening the window past
- * 900px closes it too.
+ * 900px closes it too. So does keyboard focus landing anywhere outside the
+ * header: Tab past the last link goes on into the page, and an open menu
+ * would cover the control that focus had just reached (see menu-focus.ts).
  *
  * The account pieces arrive as props so the signed in and signed out
  * branches stay with the page, which is where the rest of that logic lives:
@@ -76,10 +79,37 @@ export function LandingHeader({
     const onWide = () => {
       if (wide.matches) setOpen(false)
     }
+    // Focus has moved into the page: close, then make sure the control it
+    // moved to is in view. Closing takes the menu's height out of the page,
+    // so the control can end up under the pinned header or off the window.
+    // Checked on the next frame, when the menu is gone, and only moved if
+    // it needs to be.
+    const stopWatchingFocus = watchFocusLeaving(
+      document,
+      () => headerRef.current,
+      (focused) => {
+        setOpen(false)
+        requestAnimationFrame(() => {
+          const header = headerRef.current
+          if (!header || !(focused instanceof HTMLElement)) return
+          if (document.activeElement !== focused) return
+          if (
+            isObscured(
+              focused.getBoundingClientRect(),
+              header.getBoundingClientRect().bottom,
+              window.innerHeight,
+            )
+          ) {
+            focused.scrollIntoView({ block: 'center' })
+          }
+        })
+      },
+    )
     document.addEventListener('keydown', onKey)
     document.addEventListener('pointerdown', onPointer)
     wide.addEventListener('change', onWide)
     return () => {
+      stopWatchingFocus()
       document.removeEventListener('keydown', onKey)
       document.removeEventListener('pointerdown', onPointer)
       wide.removeEventListener('change', onWide)

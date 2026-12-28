@@ -10,6 +10,7 @@ import { alt as shareAlt } from '@/app/opengraph-image'
 import Home, { metadata } from '@/app/page'
 import { PLAN_LIMITS } from '@/lib/billing/entitlements'
 import { AI_PROVIDER_LABELS, AI_PROVIDERS } from '@/lib/chat/providers-meta'
+import { decide, type EngineState } from '@/lib/monitoring/incident-engine'
 
 // The page shows one thing to a visitor and another to someone signed in.
 // Nobody is signed in here, so the visitor's branch is what gets rendered.
@@ -190,11 +191,24 @@ describe('landing claims: each one maps to something the code has, or lacks', ()
       expect(notifications).toContain('email.ts')
       expect(notifications).toContain('discord.ts')
       expect(notifications).toContain('slack.ts')
-      // And the one place alerts fan out calls all three, for an outage, a
-      // certificate warning and a cost alert alike.
+      // And the one place alerts fan out sends on all three, for an outage,
+      // a certificate warning and a cost alert alike. One function holds the
+      // three sends, and each of the three kinds of alert goes through it.
       const dispatch = read('src/lib/notifications/dispatch.ts')
+      const deliver = dispatch.slice(
+        dispatch.indexOf('async function deliver('),
+        dispatch.indexOf('const INCIDENT_EVENTS'),
+      )
       for (const call of ['senders.sendEmail(', 'senders.postDiscord(', 'senders.postSlack(']) {
-        expect(dispatch.split(call).length - 1, call).toBe(3)
+        expect(deliver.split(call).length - 1, call).toBe(1)
+        expect(dispatch.split(call).length - 1, call).toBe(1)
+      }
+      for (const fanOut of ['notifyIncidentEvent', 'notifyCertExpiry', 'notifyCostAlert']) {
+        const body = dispatch.slice(dispatch.indexOf(`export async function ${fanOut}(`))
+        const end = body.indexOf('\n}\n')
+        expect(body.slice(0, end), fanOut).toMatch(
+          /await deliver\(senders, (INCIDENT|CERT|COST)_EVENTS, \{\s*email:[\s\S]*discord:[\s\S]*slack:/,
+        )
       }
       // "On every plan": no plan carries a switch for any of them.
       for (const limits of Object.values(PLAN_LIMITS)) {
@@ -223,9 +237,20 @@ describe('landing claims: each one maps to something the code has, or lacks', ()
 
   it.each(Object.entries(LIVE))('live: %s', (_what, check) => check())
 
-  it('holds every "not yet" row to the thing being absent', () => {
-    for (const check of Object.values(ABSENT)) check()
-  })
+  // One case for each "not yet" row, named for it, so a row's check runs and
+  // fails by itself. With no rows there is nothing to run, and a loop over
+  // nothing passes without having looked at anything. So the empty list gets
+  // a case of its own that looks at the page instead.
+  const absent = Object.entries(ABSENT)
+  if (absent.length > 0) {
+    it.each(absent)('not yet: %s', (_what, check) => check())
+  } else {
+    it('lists nothing as "not yet", and the page draws no such row', () => {
+      expect(copy.NOT_YET).toEqual([])
+      expect(html).not.toContain(`>${copy.ALSO.notYet}</span>`)
+      expect(copy.ALSO.says).not.toMatch(/not built yet/)
+    })
+  }
 
   it('counts the rows it then lists', () => {
     // The second sentence is there exactly when something is not built, so
@@ -264,6 +289,38 @@ describe('landing claims: each one maps to something the code has, or lacks', ()
     expect(copy.SCREENS.find((s) => s.id === 'costs')!.body).toContain('part of the Business plan')
   })
 
+  it('says how far cloud costs have met a real cloud, as the README and the write up do', () => {
+    const body = copy.SCREENS.find((s) => s.id === 'costs')!.body
+    const flat = (file: string) => read(file).replace(/\s+/g, ' ')
+
+    // The two documents, in their own words: one real call, and three things
+    // that have not had one.
+    for (const doc of [flat('README.md'), flat('docs/WRITEUP.md')]) {
+      expect(doc).toContain('The Azure cost API was called against a real subscription once')
+      expect(doc).toMatch(
+        /The federated connection, the daily job and everything on AWS have not( run against a real cloud)?\./,
+      )
+      expect(doc).toContain('Their tests use answers written by hand')
+    }
+    // The page, in plainer words, with the same line between the two.
+    expect(body).toContain('Reading costs from Azure was checked once against a real subscription.')
+    expect(body).toContain(
+      'Connecting without a password, the daily run and everything on AWS have not been run against a real cloud yet.',
+    )
+    expect(body).toContain('Their tests use answers written by hand.')
+    // It used to say no real account had ever been touched, which the
+    // README contradicts.
+    expect(body).not.toMatch(/not against a live account|recorded answers|never/i)
+
+    // And the tree agrees with both: a live check that runs only when a real
+    // subscription is configured, beside unit tests that say they imitate.
+    expect(read('tests/azure-live-verification.test.ts')).toContain(
+      "describe.skipIf(!configured)('live Azure pull against the real subscription'",
+    )
+    expect(read('tests/azure-costs.test.ts')).toContain('Everything here is FIXTURE tested')
+    expect(exists('tests/aws-live-verification.test.ts')).toBe(false)
+  })
+
   it('states the shortest check interval, which is the same on every plan', () => {
     // src/lib/db/monitors.ts refuses anything under 300 seconds, for every
     // plan alike, so "every five minutes on every plan" holds for free too.
@@ -275,8 +332,46 @@ describe('landing claims: each one maps to something the code has, or lacks', ()
   })
 
   it('states when an outage opens: on the second failed check in a row', () => {
-    expect(read('src/lib/monitoring/incident-engine.ts')).toContain('second consecutive failed check')
-    expect(copy.SCREENS.find((s) => s.id === 'outages')!.body).toContain('fails two checks in a row')
+    // Asked of the engine that decides, not of a comment in it. A system
+    // with nothing wrong fails a check, then fails the next one.
+    const healthy: EngineState = { failingSince: null, openIncidentId: null, lastResolved: null }
+    const first = decide(healthy, {
+      id: 'check-1',
+      status: 'down',
+      checkedAt: '2026-12-27T10:00:00.000Z',
+    })
+    // The first failure opens nothing. It is remembered and waited on.
+    expect(first).toEqual({ kind: 'await_confirmation', failingSince: '2026-12-27T10:00:00.000Z' })
+    const afterFirst: EngineState = { ...healthy, failingSince: '2026-12-27T10:00:00.000Z' }
+
+    const second = decide(afterFirst, {
+      id: 'check-2',
+      status: 'down',
+      checkedAt: '2026-12-27T10:05:00.000Z',
+    })
+    // The second in a row opens the outage, dated from the first.
+    expect(second.kind).toBe('open')
+    expect(second).toMatchObject({ openedAt: '2026-12-27T10:00:00.000Z' })
+
+    // "One missed check does not raise an alarm": a failure followed by a
+    // healthy check opens nothing at all.
+    const recovered = decide(afterFirst, {
+      id: 'check-2',
+      status: 'up',
+      checkedAt: '2026-12-27T10:05:00.000Z',
+    })
+    expect(recovered).toEqual({ kind: 'record_blip' })
+
+    // "It closes by itself when the system is back."
+    const back = decide(
+      { failingSince: null, openIncidentId: 'outage-1', lastResolved: null },
+      { id: 'check-3', status: 'up', checkedAt: '2026-12-27T10:10:00.000Z' },
+    )
+    expect(back.kind).toBe('resolve')
+
+    const body = copy.SCREENS.find((s) => s.id === 'outages')!.body
+    expect(body).toContain('fails two checks in a row, so one missed check does not raise an alarm')
+    expect(body).toContain('It closes by itself when the system is back.')
   })
 
   it('describes the assistant as the code builds it', () => {
@@ -306,6 +401,149 @@ describe('landing claims: each one maps to something the code has, or lacks', ()
     expect(read('supabase/migrations/20260729100000_013_audit_log.sql')).toContain('audit_log is append only')
     expect(exists('tests/isolation')).toBe(true)
     expect(exists('src/app/(legal)/accessibility/page.tsx')).toBe(true)
+  })
+
+  /** Every migration, comment lines taken out, so prose in a comment can
+   * neither satisfy a check nor trip one. */
+  const MIGRATIONS = readdirSync(path.join(ROOT, 'supabase/migrations'))
+    .filter((f) => f.endsWith('.sql'))
+    .sort()
+    .map((file) => ({
+      file,
+      sql: read(`supabase/migrations/${file}`)
+        .split('\n')
+        .filter((line) => !line.trimStart().startsWith('--'))
+        .join('\n'),
+    }))
+  const migration = (name: string) => MIGRATIONS.find((m) => m.file.includes(name))!.sql
+  const builtRow = (term: string) => copy.BUILT.rows.find((r) => r.term === term)!.body
+
+  it('says of the audit log what migration 013 enforces, and no more', () => {
+    const sql = migration('_013_audit_log')
+    const row = builtRow('Audit log')
+
+    // "A trigger refuses edits and deletions of its rows": a row trigger,
+    // before every update and every delete, that raises.
+    expect(sql).toMatch(
+      /create trigger audit_log_block_rewrite\s+before update or delete on public\.audit_log\s+for each row execute function public\.audit_log_block_rewrite\(\);/,
+    )
+    expect(sql).toContain("raise exception 'audit_log is append only: % is not allowed', tg_op;")
+
+    // "by any signed in user": a session can read the log and do nothing
+    // else to it, and a visitor cannot even read it.
+    expect(sql).toContain('revoke all on table public.audit_log from anon, authenticated;')
+    expect(sql).toContain('grant select on table public.audit_log to authenticated;')
+    expect(sql).not.toMatch(/create policy[^;]*on public\.audit_log\s+for (insert|update|delete|all)/)
+
+    // "and by Talvext's own server code": the server's role is the one that
+    // holds every privilege on the table, so for it the trigger is the only
+    // thing in the way, and the trigger makes no exception for it.
+    expect(sql).toContain('grant all on table public.audit_log to service_role;')
+    const guard = sql.slice(
+      sql.indexOf('create function public.audit_log_block_rewrite()'),
+      sql.indexOf('create trigger audit_log_block_rewrite'),
+    )
+    expect(guard).not.toMatch(/service_role|current_user|session_user|auth\.role|current_setting/)
+
+    // "The one exception is deleting an organization, which removes its log
+    // with it": the cascade, and the one branch of the trigger that lets a
+    // delete through, taken only when the organization is already gone.
+    expect(sql).toMatch(
+      /org_id\s+uuid not null references public\.organizations \(id\) on delete cascade/,
+    )
+    expect(guard.match(/return old;/g)).toHaveLength(1)
+    expect(guard).toMatch(
+      /if tg_op = 'DELETE'\s+and not exists \(select 1 from public\.organizations where id = old\.org_id\) then\s+return old;\s+end if;\s+raise exception/,
+    )
+
+    // No later migration loosens any of it: none touches the trigger, its
+    // function or the table's privileges, and none empties the table.
+    for (const m of MIGRATIONS.filter((x) => !x.file.includes('_013_audit_log'))) {
+      expect(m.sql, m.file).not.toMatch(/audit_log_block_rewrite/)
+      expect(m.sql, m.file).not.toMatch(/(grant|revoke)[^;]*on table public\.audit_log\b/i)
+      expect(m.sql, m.file).not.toMatch(/truncate[^;]*\baudit_log\b/i)
+      expect(m.sql, m.file).not.toMatch(/drop (table|trigger)[^;]*\baudit_log\b/i)
+    }
+
+    expect(row).toBe(
+      'Append only at the database. A trigger refuses edits and deletions of its rows by any signed in user and by Talvext’s own server code. The one exception is deleting an organization, which removes its log with it.',
+    )
+    // What it used to say, and cannot. "grant all" includes truncation, which
+    // fires no row trigger, and the owner of the database is above any
+    // trigger. The server has no way to ask for either, but a role does.
+    expect(row).not.toMatch(/every role|any role|including ours|no one can|nobody can/i)
+  })
+
+  it('says of the status page role what migration 011 grants, and no more', () => {
+    const sql = migration('_011_status_pages')
+    const row = builtRow('Status pages')
+
+    // "A fixed list of columns on four tables": the grants, read from the SQL.
+    const granted = Object.fromEntries(
+      [...sql.matchAll(/grant select \(([^)]+)\)\s+on table public\.(\w+) to anon;/g)].map((m) => [
+        m[2],
+        m[1].split(',').map((c) => c.trim()),
+      ]),
+    )
+    expect(granted).toEqual({
+      organizations: ['id', 'name', 'status_page_slug'],
+      monitors: ['id', 'org_id', 'name', 'last_status'],
+      monitor_daily_rollups: ['monitor_id', 'org_id', 'day', 'uptime_percent', 'check_count'],
+      incidents: ['id', 'org_id', 'monitor_id', 'status', 'opened_at', 'resolved_at'],
+    })
+    expect(row).toContain(
+      `granted read access to a fixed list of columns on ${WORD[Object.keys(granted).length]} tables`,
+    )
+
+    // "Read access", and "not to every column": in no migration is the
+    // anonymous role given a whole table, or any verb but select. Every
+    // grant it holds on a table names its columns.
+    const anonGrants = MIGRATIONS.flatMap((m) =>
+      [...m.sql.matchAll(/grant\s+([^;]*?)\s+on table public\.(\w+)\s+to\s+([^;]*);/gi)]
+        .filter((g) => /\banon\b/.test(g[3]))
+        .map((g) => ({ file: m.file, verbs: g[1].replace(/\s+/g, ' '), table: g[2] })),
+    )
+    expect(anonGrants.map((g) => g.table).sort()).toEqual(
+      [...Object.keys(granted), 'platform_heartbeat'].sort(),
+    )
+    for (const g of anonGrants) {
+      expect(g.verbs, `${g.file}: ${g.table}`).toMatch(/^select \([a-z_, ]+\)$/)
+    }
+    // And the columns left out are real ones: the address a system is
+    // checked at, and the identifier that ties an organization to its
+    // sign in. Neither is in the list.
+    expect(migration('_003_monitors')).toMatch(/create table public\.monitors \([^;]*\burl\b/)
+    expect(granted.monitors).not.toContain('url')
+    expect(granted.organizations).not.toContain('clerk_org_id')
+
+    // "Only for organizations that turned their page on": one policy for
+    // each of the four tables, each asking the same question.
+    const policies = [
+      ...sql.matchAll(
+        /on public\.(\w+)\s+for select\s+to anon\s+using \(public\.status_page_is_public\((?:id|org_id)\)\);/g,
+      ),
+    ].map((m) => m[1])
+    expect(policies.sort()).toEqual(Object.keys(granted).sort())
+    expect(row).toContain('and only for organizations that turned their page on')
+
+    // The page asks for nothing outside the list. Some of what it asks for
+    // it never prints (the identifiers, the daily check count), which is why
+    // the sentence says "a fixed list" and not "what the page shows".
+    const layer = read('src/lib/db/status-page.ts')
+    const asked = [...layer.matchAll(/anon\s*\.from\('(\w+)'\)\s*\.select\('([^']+)'\)/g)].map(
+      (m) => ({ table: m[1], columns: m[2].split(',').map((c) => c.trim()) }),
+    )
+    expect(asked.map((a) => a.table).sort()).toEqual(Object.keys(granted).sort())
+    for (const a of asked) {
+      for (const column of a.columns) expect(granted[a.table], `${a.table}.${column}`).toContain(column)
+    }
+    expect(read('src/lib/status/status-view.ts')).toContain('check_count')
+    expect(html).not.toContain('check_count')
+
+    expect(row).toBe(
+      'They read the database as an anonymous role. For status pages that role is granted read access to a fixed list of columns on four tables, not to every column, and only for organizations that turned their page on.',
+    )
+    expect(row).not.toMatch(/only the columns the page shows/)
   })
 
   it('does not link the pricing page, which stays unlinked until billing is live', () => {

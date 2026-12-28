@@ -1,6 +1,10 @@
 import 'server-only'
 
-import { isValidStatusSlug } from '@/lib/status/status-view'
+import {
+  isValidStatusSlug,
+  uptimeWindow,
+  type UptimeWindow,
+} from '@/lib/status/status-view'
 
 import { createAnonClient, createOrgScopedClient } from './client'
 import { OrgNotSyncedError } from './monitors'
@@ -34,7 +38,10 @@ export type PublicStatusIncident = {
 export type PublicStatusPage = {
   org: { id: string; name: string; slug: string }
   monitors: PublicStatusMonitor[]
+  /** Every rollup inside `window`, and none outside it. */
   rollups: PublicStatusRollup[]
+  /** The days the rollups were asked for. The page draws exactly these. */
+  window: UptimeWindow
   incidents: PublicStatusIncident[]
 }
 
@@ -45,10 +52,79 @@ export type PublicStatusPage = {
 export const HEATMAP_DAYS = 90
 export const INCIDENT_DAYS = 30
 
-function utcCutoffDate(daysAgo: number): string {
-  const d = new Date()
-  d.setUTCDate(d.getUTCDate() - daysAgo)
-  return d.toISOString().slice(0, 10)
+/**
+ * The uptime window: HEATMAP_DAYS UTC calendar days, ending today and
+ * counting today. Ninety days ending 27 December begin on 29 September.
+ *
+ * The lower bound used to be "today minus ninety days", which with today
+ * counted is ninety one days. The heatmap drew ninety of them and the
+ * headline figure was averaged over all ninety one. Exported for tests.
+ */
+export function rollupWindow(now: Date = new Date()): UptimeWindow {
+  return uptimeWindow(now.toISOString().slice(0, 10), HEATMAP_DAYS)
+}
+
+/**
+ * How many rollups one request asks for. The API hands back at most 1,000
+ * rows to a single read (max_rows in supabase/config.toml) and says nothing
+ * when it cuts one short, so the window is read a page at a time.
+ */
+export const ROLLUP_PAGE_SIZE = 1000
+
+/** A stop for a read that never ends. A million rows is past any real page. */
+const ROLLUP_MAX_PAGES = 1000
+
+type AnonClient = Pick<ReturnType<typeof createAnonClient>, 'from'>
+
+/**
+ * Every rollup of one organization inside the window, read in pages.
+ *
+ * One row is one monitor on one day, so fifteen monitors with a full window
+ * are 1,350 rows: more than a single read returns. The single read this
+ * replaces came back cut at 1,000 with no error, in no stated order, and the
+ * page printed uptime figures from whichever rows had survived.
+ *
+ * The order is day then monitor, which is the table's primary key in another
+ * order, so it is total: no two rows tie and a page boundary always falls in
+ * the same place. Rows are only ever added for today and yesterday, at the
+ * end of that order, so a sweep writing while this reads cannot shift an
+ * earlier page.
+ *
+ * It stops on an empty page and on nothing else. Stopping at the first short
+ * page would be one request cheaper and would be wrong on any project whose
+ * row cap is lower than the page size, which is the same silent cut again.
+ * The page is rebuilt at most once a minute, so the extra request is cheap.
+ *
+ * A failed read throws. Rendering what arrived before the failure would be
+ * the truncated figure this function exists to prevent. Exported for tests.
+ */
+export async function readRollupWindow(
+  anon: AnonClient,
+  orgId: string,
+  window: UptimeWindow,
+): Promise<PublicStatusRollup[]> {
+  const byKey = new Map<string, PublicStatusRollup>()
+  let from = 0
+  for (let page = 0; ; page++) {
+    if (page === ROLLUP_MAX_PAGES) {
+      throw new Error('The uptime window did not end after its last allowed page.')
+    }
+    const { data, error } = await anon
+      .from('monitor_daily_rollups')
+      .select('monitor_id, day, uptime_percent, check_count')
+      .eq('org_id', orgId)
+      .gte('day', window.firstDay)
+      .lte('day', window.lastDay)
+      .order('day', { ascending: true })
+      .order('monitor_id', { ascending: true })
+      .range(from, from + ROLLUP_PAGE_SIZE - 1)
+    if (error) throw error
+    if (!data || data.length === 0) break
+    // Keyed, so a row that a concurrent write pushed onto two pages counts once.
+    for (const row of data) byKey.set(`${row.day}/${row.monitor_id}`, row)
+    from += data.length
+  }
+  return [...byKey.values()]
 }
 function utcCutoffTimestamp(daysAgo: number): string {
   const d = new Date()
@@ -74,17 +150,14 @@ export async function getStatusPage(slug: string): Promise<PublicStatusPage | nu
   if (!org || !org.status_page_slug) return null
 
   const orgId = org.id
-  const [mon, roll, inc] = await Promise.all([
+  const window = rollupWindow()
+  const [mon, rollups, inc] = await Promise.all([
     anon
       .from('monitors')
       .select('id, name, last_status')
       .eq('org_id', orgId)
       .order('name', { ascending: true }),
-    anon
-      .from('monitor_daily_rollups')
-      .select('monitor_id, day, uptime_percent, check_count')
-      .eq('org_id', orgId)
-      .gte('day', utcCutoffDate(HEATMAP_DAYS)),
+    readRollupWindow(anon, orgId, window),
     anon
       .from('incidents')
       .select('id, monitor_id, status, opened_at, resolved_at')
@@ -102,7 +175,8 @@ export async function getStatusPage(slug: string): Promise<PublicStatusPage | nu
       name: m.name,
       last_status: m.last_status as 'up' | 'down' | null,
     })),
-    rollups: roll.data ?? [],
+    rollups,
+    window,
     incidents: inc.data ?? [],
   }
 }

@@ -11,7 +11,8 @@ import { chromium } from 'playwright'
  * What only a running browser can judge: the page renders with every picture
  * loaded at the right size for the screen, nothing scrolls sideways or jumps
  * while loading, the header takes a solid ground once the page moves, a phone
- * has a menu that opens, closes and reaches every section, the moving
+ * has a menu that opens, closes and reaches every section, and that gets out
+ * of the way when keyboard focus leaves it on a short screen, the moving
  * background plays without sound, stops on request and stays still for
  * someone who asked for reduced motion, and the sign up button reaches the
  * sign up widget.
@@ -203,6 +204,64 @@ try {
     header: document.querySelector('header').getBoundingClientRect().bottom,
   }))
   assert.ok(landed.heading >= landed.header, 'the heading it jumps to is clear of the pinned header')
+
+  // 8b. Keyboard focus that leaves the open menu closes it. The menu is a
+  //     disclosure, so Tab past its last link goes on into the page. On a
+  //     short screen (a phone on its side, a zoomed browser) the pinned
+  //     header and its open menu fill the window, and the control that took
+  //     focus used to sit behind them.
+  const short = await open({ viewport: { width: 740, height: 360 } })
+  const shortButton = short.getByRole('button', { name: 'Menu' })
+  const shortMenu = short.locator('#landing-menu')
+  await shortButton.click()
+  assert.equal(await shortMenu.isVisible(), true, 'the menu opens on a short screen')
+  const filled = await short.evaluate(
+    () => document.querySelector('header').getBoundingClientRect().bottom / window.innerHeight,
+  )
+  assert.ok(filled > 0.8, `the open menu fills most of a short screen (${filled})`)
+  // Tab from the button walks into the menu, and the menu stays open.
+  await shortButton.focus()
+  await short.keyboard.press('Tab')
+  assert.equal(
+    await short.evaluate(() => document.activeElement?.closest('#landing-menu') !== null),
+    true,
+    'Tab from the button reaches the first link in the menu',
+  )
+  assert.equal(await shortMenu.isVisible(), true, 'moving within the menu keeps it open')
+  // Tab from its last link leaves the header.
+  await shortMenu.locator('a').last().focus()
+  assert.equal(await shortMenu.isVisible(), true, 'the last link takes focus with the menu open')
+  await short.keyboard.press('Tab')
+  await short.waitForTimeout(400)
+  assert.equal(await shortMenu.isVisible(), false, 'Tab out of the menu closes it')
+  assert.equal(await shortButton.getAttribute('aria-expanded'), 'false')
+  const focused = await short.evaluate(() => {
+    const el = document.activeElement
+    const header = document.querySelector('header')
+    const r = el.getBoundingClientRect()
+    const atCenter = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)
+    return {
+      tag: el.tagName,
+      inHeader: header.contains(el),
+      top: r.top,
+      bottom: r.bottom,
+      headerBottom: header.getBoundingClientRect().bottom,
+      viewport: window.innerHeight,
+      onTop: atCenter !== null && (atCenter === el || el.contains(atCenter)),
+    }
+  })
+  assert.notEqual(focused.tag, 'BODY', 'focus went to a control, not to nothing')
+  assert.equal(focused.inHeader, false, 'focus is in the page now')
+  assert.ok(
+    focused.top >= focused.headerBottom - 0.5,
+    `the focused control is below the pinned header (${focused.top} against ${focused.headerBottom})`,
+  )
+  assert.ok(
+    focused.bottom <= focused.viewport + 0.5,
+    `the focused control is inside the window (${focused.bottom} of ${focused.viewport})`,
+  )
+  assert.equal(focused.onTop, true, 'nothing is drawn over the focused control')
+  await short.context().close()
   assert.equal(
     await wide.getByRole('button', { name: 'Menu' }).isVisible(),
     false,

@@ -70,6 +70,12 @@ export type LogEvent =
   | 'cron.timezones.list_failed'
   | 'cron.cert.evaluate_failed'
   | 'cron.suppression.catchup_failed'
+  // The sweep stopped waiting for alerts: its time for them ran out. Counts
+  // only. This line is the only record of an alert that was not sent.
+  | 'cron.alerts.budget_spent'
+  // Digests that were due and left for the next sweep, because this one had
+  // no time left for them. The ledger is not stamped, so they are still owed.
+  | 'cron.digest.deferred'
   | 'cron.digest.settings_failed'
   | 'cron.digest.entitlements_failed'
   | 'cron.digest.timezones_failed'
@@ -112,6 +118,9 @@ export type LogEvent =
   | 'notifications.email.not_configured'
   | 'notifications.email.send_failed'
   | 'notifications.dispatch.email_failed'
+  // One channel took longer than the fan out waits for one message
+  // (CHANNEL_TIMEOUT_MS in dispatch.ts). The channel's name only.
+  | 'notifications.dispatch.channel_timed_out'
   | 'notifications.dispatch.discord_failed'
   | 'notifications.dispatch.discord_rejected'
   | 'notifications.dispatch.slack_failed'

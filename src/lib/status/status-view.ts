@@ -111,7 +111,45 @@ export function lastDays(referenceDay: string, count: number): string[] {
   return days
 }
 
+/**
+ * The days the public page reports on: `count` UTC days ending at and
+ * including the reference day. The page's query is bounded by firstDay and
+ * lastDay, its heatmap draws one cell per entry of days, and its headline
+ * figure is worked out from the rows behind those same cells, so the three
+ * cannot describe different spans.
+ */
+export type UptimeWindow = { firstDay: string; lastDay: string; days: string[] }
+
+export function uptimeWindow(referenceDay: string, count: number): UptimeWindow {
+  const days = lastDays(referenceDay, count)
+  return { firstDay: days[0], lastDay: days[days.length - 1], days }
+}
+
 export type HeatmapCell = { day: string; uptime: number | null; tone: HeatmapTone }
+
+/**
+ * One monitor's card: the heatmap and the uptime figure printed above it,
+ * from the same rows.
+ *
+ * A rollup counts toward the figure only if it fills a cell. The two used to
+ * be worked out apart, the figure from every row the query returned and the
+ * heatmap from the days it drew, so a row outside the drawn days moved a
+ * number whose picture did not show it.
+ */
+export function monitorUptimeView(
+  rollups: ReadonlyArray<StatusRollup & { check_count: number }>,
+  window: UptimeWindow,
+): { uptime: number | null; cells: HeatmapCell[] } {
+  const byDay = new Map(rollups.map((r) => [r.day, r]))
+  const shown: (StatusRollup & { check_count: number })[] = []
+  const cells = window.days.map((day): HeatmapCell => {
+    const rollup = byDay.get(day)
+    if (!rollup) return { day, uptime: null, tone: 'none' }
+    shown.push(rollup)
+    return { day, uptime: rollup.uptime_percent, tone: heatmapTone(rollup.uptime_percent) }
+  })
+  return { uptime: aggregateUptime(shown), cells }
+}
 
 /** Builds the `count` day heatmap for one monitor from its rollups. */
 export function buildHeatmap(

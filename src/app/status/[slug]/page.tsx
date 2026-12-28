@@ -6,11 +6,10 @@ import { StatusMark, StatusText, statusTextClass } from '@/components/status-mar
 import { getStatusPage, type PublicStatusIncident } from '@/lib/db/status-page'
 import { pageMeta } from '@/lib/meta'
 import {
-  aggregateUptime,
-  buildHeatmap,
   deriveOverallState,
   formatUptime,
   isPublicStatusPage,
+  monitorUptimeView,
   type HeatmapCell,
   type HeatmapTone,
 } from '@/lib/status/status-view'
@@ -149,7 +148,6 @@ export default async function StatusPage({
 
   const now = new Date()
   const nowMs = now.getTime()
-  const today = now.toISOString().slice(0, 10)
   const overall = deriveOverallState(page.monitors)
 
   const monitorName = new Map(page.monitors.map((m) => [m.id, m.name]))
@@ -184,9 +182,12 @@ export default async function StatusPage({
       {/* Monitors */}
       <section className="mt-8 flex flex-col gap-4">
         {page.monitors.map((m) => {
-          const rollups = page.rollups.filter((r) => r.monitor_id === m.id)
-          const uptime = aggregateUptime(rollups)
-          const cells = buildHeatmap(rollups, today, 90)
+          // The figure and the heatmap come from one call and one set of
+          // rows, over the window the query itself was bounded by.
+          const { uptime, cells } = monitorUptimeView(
+            page.rollups.filter((r) => r.monitor_id === m.id),
+            page.window,
+          )
           const dot = monitorDotKind(m.last_status)
           return (
             <div
@@ -219,7 +220,7 @@ export default async function StatusPage({
               <Heatmap cells={cells} />
               <div className="mt-1.5 flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5 text-[11px] text-quiet">
                 <span>{formatDay(cells[0].day)}</span>
-                <span>90 days</span>
+                <span>{`${cells.length} days`}</span>
                 <span>Today</span>
               </div>
             </div>
