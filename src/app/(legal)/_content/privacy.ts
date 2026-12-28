@@ -242,7 +242,7 @@ Three more things help keep the Service running, and none of them is sent custom
 
 * **GitHub** holds our source code and runs our automated checks. It also holds a credential for the database, which it uses only to check which database changes have been applied. A scheduled job on GitHub confirms that our monitoring checks are still running.
 * **An outside scheduler** starts our monitoring checks every few minutes. It holds a shared secret that lets it start them. It receives back only totals for the whole Service.
-* **Our own error reports.** When a part of the Service itself fails, we send a report to a private Discord channel that only we read. This happens whatever your organization has set up. A report holds the name of the event and a short technical reason. If a paid plan cannot be canceled when its organization is deleted, the report also holds Stripe's identifier for that subscription, so that we can cancel it by hand.
+* **Our own error reports.** When a part of the Service itself fails, we send a report to a private Discord channel that only we read. This happens whatever your organization has set up. A report holds the name of the event and a short technical reason. A report about a paid plan that we had to cancel ourselves, or could not cancel, also holds Stripe's identifier for that subscription, so that we can check it by hand.
 
 **The addresses you monitor.** To check a system, we send requests to the address an admin entered for it. Those addresses are destinations your organization chose. They are not companies that work for us.
 
@@ -279,7 +279,7 @@ What the Service does today:
 * Admins can remove an AI provider key or a cloud connection at any time.
 * Tickets, ticket comments, and AI conversations cannot be deleted from inside the Service today. They are kept for the life of the workspace unless you ask us to delete them.
 * The audit log cannot be edited, and it cannot be deleted while the organization exists.
-* When an organization is deleted, its records in our database are deleted with it. That includes tickets, conversations, documents, inventory, cost figures, stored keys, and the audit log.
+* When an organization is deleted, its records in our database are deleted with it. That includes tickets, conversations, documents, inventory, cost figures, stored keys, and the audit log. Two identifiers are kept a little longer so that billing stops cleanly: the organization's account identifier, for 30 days, and Stripe's identifier for a paid plan we still have to cancel, until 30 days after it is canceled.
 * If you leave an organization, your membership record is removed. Content you submitted, such as tickets, stays with the organization.
 
 There is no export or download tool in the Service yet. To ask for a copy of your information, or to ask us to delete it, write to us at islamelsayed02@gmail.com. If the content belongs to an organization, we will work with that organization's admin, because the organization controls its workspace.
