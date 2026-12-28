@@ -6,6 +6,183 @@ future work; do not log routine implementation details.
 
 ---
 
+## 2026-12-27 — Review fixes outside billing: the sweep does not wait on a channel, and five smaller corrections
+
+An outside review read the release of this day, from the landing page to the
+tidy up. This entry covers its findings that are not about billing: numbers
+4, 12, 13, 14, 15, 16 and 18, and the landing part of 19. Each was checked
+against the code before anything changed. All eight were true. The billing
+findings are a separate piece of work with their own entry.
+
+**Decided: the sweep does not wait on a channel.** (Finding 12.)
+
+What was wrong. The sweep awaited every alert at the point where the outage
+was written, one system at a time, and inside one alert it awaited email,
+then Discord, then Slack. Slack gives up after five seconds. Discord and the
+email client have no time limit at all. So a dozen outages during a slow
+Slack used the route's whole sixty seconds, and one email that never answered
+held the sweep for good. Everything after it was lost: the remaining systems,
+the certificate ledger, the pruning, the rollups and the heartbeat stamp. The
+Slack entry below claimed the five second limit prevented this. It did not.
+
+What it does now:
+
+- **Alerts go through a queue.** `src/lib/notifications/delivery-queue.ts`.
+  The sweep hands an alert over and goes straight on to its next database
+  write. Alerts go out while the remaining checks run.
+- **Five alerts at a time.** One alert is one outage event or one certificate
+  warning.
+- **The three channels of one alert go out together, and each gets six
+  seconds at most.** That ceiling is in `dispatch.ts`, so it also covers the
+  cloud cost alerts. One alert now costs the slowest channel, not the sum.
+- **The sweep waits for the queue once, for twelve seconds at most.** The
+  wait comes after every check is recorded, every outage and certificate
+  ledger is written, and the pruning and the rollups are done.
+- **Nothing is sent past second 45.** Counted from the start of the sweep.
+  Past that mark the sweep waits for no alert and starts no digest. The last
+  fifteen seconds are for one digest already on its way and for the
+  heartbeat.
+- **A digest send gets the same six seconds.** Before, an email that never
+  answered held the heartbeat.
+
+What this gives up, said plainly:
+
+- **An alert that did not fit is dropped.** If it had not started when the
+  wait ended, nothing is sent for it. If it was still on its way, the sweep
+  stops waiting and does not know how it ended. Neither is sent again.
+- **Why not send it on the next sweep.** Nothing in the schema remembers an
+  alert that is owed, and a table for that needs a migration. This change
+  carries none. The outage itself is already correct at that point: its row,
+  its timeline and the dashboard. It is the message that is lost.
+- **The record is one log line.** `cron.alerts.budget_spent`, with the counts,
+  once per sweep, also posted to the operator channel.
+- **Two things do come back by themselves**, because a row already remembers
+  them. A maintenance window catch up is found again on the next sweep,
+  since its outage is still unstamped. A daily digest is still owed until
+  its ledger is stamped.
+- **A digest can arrive twice.** A send that passes six seconds counts as
+  failed and is tried again five minutes later. If the slow one landed after
+  all, the organization gets two. That is the better side to be wrong on.
+
+What it still does not do:
+
+- **It does not bound the checks.** A sweep whose checks alone pass sixty
+  seconds is still cut by the platform. The batch size and the ten second
+  check timeout are what guard that.
+- **The Discord sender still has no time limit of its own.** The fan out
+  stops waiting for it after six seconds, which is what the sweep needed.
+  The Send a test button calls the sender directly and is not covered.
+  Whether to give Discord its own limit stays the owner's open question from
+  the Slack entry.
+
+A second fault was fixed on the way. The catch up pass could have alerted
+twice for an outage whose first alert was still on its way, now that alerts
+are not awaited. The sweep keeps the list of outages it has already queued
+an alert for, and the catch up pass skips them.
+
+**Decided: the provider that drafts a ticket is read by itself.** (Finding 4.)
+The escalation read the whole conversation oldest first with no limit and
+took the last answer it was given. The API cuts a read at 1,000 rows without
+saying so. Past that length the "latest" answer was one from the middle, so
+a conversation that had changed provider could be sent to the earlier one.
+Now the newest answer that names a provider is one read of its own: newest
+first, one row. The transcript is a second read with a bound we chose: the
+first 500 messages, oldest first. 500 is under the API's cap, so the cut is
+always ours. It does not shorten what is sent in practice, because the draft
+takes the first 12,000 characters and 500 messages pass that unless they are
+a few words each. Section 3 of the privacy page was read against the new
+code and is still exactly true. It was not edited.
+
+**Decided: the status page reports exactly 90 days, read in pages.** (Finding
+13.) Three faults sat together. The lower bound was today minus 90 days,
+which with today counted is 91. The rollups came back in one read, so an
+organization with fifteen systems (1,350 rows) lost a quarter of them at the
+API's cap, in no stated order. And the uptime figure above each heatmap was
+averaged over every row returned, while the heatmap drew 90 days. Now the
+window is 90 calendar days ending today. The rows are read a page at a time
+in the order of the table's key, until a page comes back empty. The figure
+is worked out from the same rows that fill the heatmap's cells.
+
+- **It stops on an empty page, not a short one.** That is one more request
+  per build of the page. A short page would be wrong on any project whose row
+  cap is lower than the page size. The page is rebuilt at most once a minute.
+- **A failed read now fails the page.** Before, it drew "No uptime yet". A
+  figure from part of the rows is worse than an error page.
+
+**Decided: three sentences on the landing page claim less.** (Findings 14 and
+16.) Wording only.
+
+- **The audit log.** The page said a trigger refuses edits and deletions "for
+  every role, including ours". Migration 013's trigger is a row trigger. It
+  stops an update or a delete of a row whoever asks, the server included,
+  and lets the rows go with their organization. It does not fire on a table
+  truncation, which the service role's privileges include, and nothing stops
+  the owner of the database. The page now names who is refused (any signed
+  in user, and Talvext's own server code) and the one exception.
+- **Decided against: narrowing the service role on `audit_log`.** The review
+  proposed it, as migration 033 did for plan grants. It needs a migration,
+  and this change carries none. It stays open, and it is the owner's to
+  decide.
+- **The status page role.** The page said the anonymous role is granted
+  "only the columns the page shows". Migration 011 grants a fixed list on
+  four tables. The list includes identifiers and a daily check count that
+  the page reads and never prints. The page now says a fixed list of columns
+  on four tables, not every column, and only for organizations that turned
+  their page on.
+- **Cloud costs.** The page said they were never tested against a live
+  account. The README and the write up record one real call to the Azure
+  cost API, in September 2026. The page now draws the README's line: that
+  one call was real, and the federated connection, the daily job and
+  everything on AWS have not met a real cloud.
+
+**Decided: the phone menu closes when keyboard focus leaves the header.**
+(Finding 15.) The menu is a disclosure, so Tab past its last link goes on
+into the page. It stayed open, and on a short screen it covered the control
+that had just taken focus. It now closes when focus lands on anything
+outside the header. If the control that took focus is then under the pinned
+header or off the window, it is scrolled into view. It listens for focus
+arriving, not for focus leaving. A blur also fires when a tap lands on
+something that takes no focus, which in Safari includes the Menu button, and
+closing on that would let the same tap open the menu again.
+
+**Corrected: the Slack address rule in the entry below.** (Finding 18.) It
+said only letters, digits and slashes are accepted and that a port is
+refused. The code and the column constraint also accept underscores and
+dashes, and an address that spells out `:443` is accepted and saved without
+the port. No code changed. The entry and the comments in `slack.ts` now say
+what the code does, and a test reads the constraint from migration 034 and
+holds the two rules together.
+
+**Tests that now look.** (Finding 19, the landing part.) The check for "not
+yet" rows was a loop over an empty list and asserted nothing. It is one named
+case per row, and with no rows it checks that the page draws none. The
+outage threshold was checked by finding a comment in the engine. It is now
+asked of `decide` itself: a first failure, then a second. The stand ins for
+the database in the escalation test and the status page test now answer the
+way the API does, with a filter, an order, a limit and the 1,000 row cap. A
+stand in that hands back every row cannot tell a whole read from a cut one.
+
+**Not run here.** `tests/e2e/landing.spec.mjs` has a new case for the phone
+menu on a short screen. It needs a running app and a browser and was written
+without being run. The isolation suite needs the local database, which was
+in use, so CI is its first run against these changes. No file in
+`tests/isolation/` changed.
+
+**Affects.** `src/app/api/cron/check-monitors/route.ts`,
+`src/lib/notifications/delivery-queue.ts`, `src/lib/notifications/dispatch.ts`,
+`src/lib/notifications/slack.ts`, `src/lib/log.ts`,
+`src/lib/chat/escalation.ts`, `src/lib/db/status-page.ts`,
+`src/lib/status/status-view.ts`, `src/app/status/[slug]/page.tsx`,
+`src/app/_landing/copy.ts`, `src/app/_landing/landing-header.tsx`,
+`src/app/_landing/menu-focus.ts`, `tests/sweep-alert-budget.test.ts`,
+`tests/delivery-queue.test.ts`, `tests/status-page-window.test.ts`,
+`tests/notifications.test.ts`, `tests/chat-escalation.test.ts`,
+`tests/status-view.test.ts`, `tests/slack.test.ts`,
+`tests/landing-copy.test.ts`, `tests/landing-header.test.ts`,
+`tests/e2e/landing.spec.mjs`, `docs/WRITEUP.md`, `docs/RUNBOOK.md`.
+
+---
+
 ## 2026-12-27 — A nonprofit waiver is a plan grant: its own table, written only by an operator script
 
 **Decided: a waived plan is a row in a new table, `org_plan_grants`, and an
@@ -192,8 +369,8 @@ Discord column has only the first of the three. Slack does not copy that gap.
 The sender also refuses redirects and gives up on one post after five
 seconds. That limit is per post. It did not keep a run of slow posts from
 using up the sweep, which waited for each alert in turn. What does that now
-is the queue and the budget in the entry above, "The sweep does not wait on a
-channel".
+is the queue and the budget in the entry of the same day on the review fixes,
+under "the sweep does not wait on a channel".
 
 **Decided: the landing page lists Slack as live, inside the alerts row.** The
 "not yet" row for Slack is gone, and nothing replaced it, so that list is

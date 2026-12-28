@@ -136,8 +136,8 @@ The suite does not skip when the database is missing. It fails and prints the co
 **How it works.**
 
 1. An admin sets an email address, a Discord webhook address and a Slack webhook address in Settings, Notifications. They are stored in `org_notification_settings`, which only admins can read.
-2. After the sweep writes an outage change, it calls `notifyIncidentEvent` in `src/lib/notifications/dispatch.ts`. That is the one place alerts fan out.
-3. Email goes through Resend (`email.ts`). Discord gets a card (`discord.ts`). Slack gets the same words as a message made from that card (`slack.ts`), with the state said in words and no color. Each channel is tried on its own, so one that fails does not stop the others.
+2. After the sweep writes an outage change, it hands the alert to a queue (`src/lib/notifications/delivery-queue.ts`) and goes on with its database work. The queue sends five alerts at a time through `notifyIncidentEvent` in `src/lib/notifications/dispatch.ts`. That is the one place alerts fan out. The sweep waits for the queue once, after its own work is done, for twelve seconds at most.
+3. Email goes through Resend (`email.ts`). Discord gets a card (`discord.ts`). Slack gets the same words as a message made from that card (`slack.ts`), with the state said in words and no color. Each channel is tried on its own, so one that fails does not stop the others. The three go out together, and each is waited on for six seconds at most.
 4. A reopen inside the cooldown sends nothing, so a system that flaps does not flood the channel. The cooldown never holds an open or a close. Email for opens and for closes are two settings an admin can switch off.
 5. An admin can pause alerts for one system for up to 24 hours (migration 021). Checks still run and outages still open. Only the messages are held. The database enforces the 24 hour limit.
 6. The same sweep warns when a system's TLS certificate is 14 days from expiry, 3 days from expiry, and expired, once each (migration 020).
@@ -145,18 +145,19 @@ The suite does not skip when the database is missing. It fails and prints the co
 8. Talvext's own failures go to a separate operator channel through `src/lib/ops/report.ts`. A customer's channel never receives them.
 9. A Slack address is only ever `https://hooks.slack.com/services/` and what follows it. The form refuses anything else in words, the sender checks again before every post, and a database constraint holds the same rule (migration 034). The server makes the request, so this is also what stops the field being pointed at an internal address.
 
-**Why this way, and what it cost.** A failed send is logged and dropped. It never fails the sweep, because the outage record matters more than the message about it. The cost is that a lost alert is not retried. Outage alerts are on every plan, because a monitoring product that cannot tell someone their site is down is broken, not cheaper. Slack is included in that. The BRD made it a paid extra, and the 2026-12-27 decision removed the gate.
+**Why this way, and what it cost.** A failed send is logged and dropped. It never fails the sweep, because the outage record matters more than the message about it. The cost is that a lost alert is not retried. The same holds for time: no channel can hold the sweep, so an alert that had not gone out when the twelve seconds ended is dropped, and one log line, `cron.alerts.budget_spent`, counts them for the operator. Outage alerts are on every plan, because a monitoring product that cannot tell someone their site is down is broken, not cheaper. Slack is included in that. The BRD made it a paid extra, and the 2026-12-27 decision removed the gate.
 
 **Check it yourself.**
 
 | Command | What it proves |
 |---|---|
-| `npx vitest run tests/notifications.test.ts` | Which channel fires for which event, and the cooldown |
+| `npx vitest run tests/notifications.test.ts` | Which channel fires for which event, the cooldown, and that a channel that never answers is given up on after six seconds |
+| `npx vitest run tests/sweep-alert-budget.test.ts tests/delivery-queue.test.ts` | With every channel hanging, the sweep still writes every outage, prunes, rolls up and stamps its heartbeat inside its sixty seconds, and says how many alerts it dropped |
 | `npx vitest run tests/slack.test.ts tests/slack-settings.test.ts` | Which addresses the Slack field accepts and refuses, what the message says, and that one channel failing does not stop the others |
 | `npx vitest run tests/maintenance-windows.test.ts tests/cert-alerts.test.ts tests/digest.test.ts` | Paused alerts, certificate warnings and the digest |
 | Settings, Notifications, Send a test | A real message to every saved channel |
 
-**Not done.** Alert emails and the Discord and Slack messages still say "monitor" where the screens now say "system". A webhook address is shown in full to an admin on the settings screen and is stored as plain text, readable only by admins of that organization. The Discord post has no time limit. The Slack post has one, of five seconds. The Send a test button has no rate limit.
+**Not done.** Alert emails and the Discord and Slack messages still say "monitor" where the screens now say "system". A webhook address is shown in full to an admin on the settings screen and is stored as plain text, readable only by admins of that organization. The Discord post has no time limit of its own. The Slack post has one, of five seconds. In the sweep both are given up on after six seconds, but the Send a test button calls them directly. An alert the sweep ran out of time for is dropped, not sent on the next sweep, because no table remembers it. The Send a test button has no rate limit.
 
 ---
 

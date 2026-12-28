@@ -39,6 +39,8 @@ Read the last row twice. The GitHub workflow is the real watcher.
 
 All three read freshness, not success. A sweep that ran with failed steps still stamps the heartbeat. The failed steps go to the operator channel (section 3).
 
+**Alerts the sweep had no time for.** The sweep sends alerts through a queue and waits for it for twelve seconds at most, so a slow email, Discord or Slack cannot hold the heartbeat. A report of `cron.alerts.budget_spent` in the operator channel means a channel was slow enough that some alerts did not go out. The counts are on the log line of the same name in the Vercel logs: `dropped` never started, and `unfinished` were still on their way when the sweep stopped waiting. Nothing sends them again. The outages themselves are recorded and are on the dashboard. `cron.digest.deferred` in the logs needs no action: those digests go out on the next sweep.
+
 **When the workflow goes red, in order:**
 
 1. Open `https://talvex-chi.vercel.app/api/ops/heartbeat`. A 503 with a large `ageSeconds` means the sweep is the problem, not the workflow. A 503 also comes back when the heartbeat row cannot be read, so if the age looks wrong go to step 2.
