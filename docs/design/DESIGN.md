@@ -24,8 +24,9 @@ anxious around IT tools. Every screen answers to that.
 - **Calm over dense.** Flat surfaces, generous space, a single accent. Colour is
   used sparingly and always means something.
 - **Honest by default.** Screens show real data with honest empty states.
-  Nothing is faked to look fuller than it is; the landing page uses real product
-  screenshots, and only advertises what actually ships.
+  Nothing is faked to look fuller than it is; the landing page shows renders of
+  the real screens with sample data, says so, and only advertises what
+  actually ships.
 - **Dark only.** One palette, set statically. See §6 and the 2026-07-25 decision.
 
 ---
@@ -86,10 +87,9 @@ components`), so their values sit in one place.
 | `.dash-lit` | Signed in screens and the screens before the app | Three soft lights on the page color, under a fine grain that keeps them from showing stripes |
 | `.glass` / `.glass-accent` | Dashboard chrome | The one translucent treatment: nav pill, org pill, the accent `Ask Talvext` pill. Cards stay flat |
 | `.nav-item` | Nav pills | Neutral, lifting to an inset highlight when `aria-current="page"` |
-| `.liquid-glass` | Landing | The faintest glass, over the background video: nav pill and the secondary CTA |
-| `.landing-frame` | Landing | Browser-chrome product-shot panel, deep shadow |
-| `.landing-panel` | Landing | Softer card variant: the "rule" callout, the "who it's for" cards |
-| `.landing-hero-overlay` / `.landing-hero-video` | Landing | Fixed vignette + the pinned, muted, fading background video |
+| `.landing-backdrop` / `.landing-hero-video` / `.landing-hero-overlay` | Landing | The moving background behind the hero only: the muted video, and the fade that ends it partway down the first picture |
+| `.landing-shot` | Landing | The frame around each rendered screen |
+| `.landing-header` | Landing | Clear over the hero, solid once the page has scrolled under it or the phone menu is open |
 
 Shared UI primitives (Card, StatusDot, KpiCard, Sparkline, badges, etc.) live in
 [`src/app/dashboard/_overview/ui.tsx`](../../src/app/dashboard/_overview/ui.tsx)
@@ -122,36 +122,35 @@ are tracked as follow-up work, not yet part of the locked design.
 
 ## 5. Landing page (`/`)
 
-The public marketing page, recreated from the `Talvex Landing` design in the app
-stack ([`src/app/page.tsx`](../../src/app/page.tsx) + the client
-[`_landing/hero-background.tsx`](../../src/app/_landing/hero-background.tsx)).
+The public page ([`src/app/page.tsx`](../../src/app/page.tsx), a server
+component, with two small client parts in `src/app/_landing/`: the header and
+the hero background).
 
-- **Structure:** sticky header (wordmark, `.liquid-glass` nav pill, auth link) →
-  hero "One *calm* place" → product proof (overview shot, the grounded chat
-  split, status page + inventory pair) → the problem → what Talvext is + the rule
-  → features (hairline definition rows, one per shipped capability) → how it's
-  built → who it's for → start free → footer.
+- **The idea:** every signed in screen opens with one sentence that says how
+  things stand. The page is those sentences, each set large above the screen
+  that says it.
+- **Structure:** header, hero with the dashboard, then Systems, Outages, Get
+  support, Tickets, Documents, Cloud costs, Also live, Price, How it is built,
+  Your office, and the page's own footer.
 - **Copy lives in one module:** every prose string is in
   [`src/app/_landing/copy.ts`](../../src/app/_landing/copy.ts), guarded by
-  `tests/landing-copy.test.ts` (no hyphens, "documents" never "articles", no
-  claims the code cannot back — nothing automatic about tickets, no SMS, no
-  quiet hours, nothing implying HIPAA or certification).
-- **Background:** a muted, looping, self-hosted video (`public/landing/hero.mp4`)
-  under a fixed vignette. Muting is guaranteed three ways (attribute, reassert on
-  mount, volume pinned to 0) — there is no audio we ever want to hear.
-- **Product shots are real:** the four framed screenshots in `public/landing/`
-  (overview with the sidebar, a chat citing documents, the public status page,
-  the inventory list with a Low stock chip) are captured from the running app's
-  Northwind Dental demo org, not mockups. Retake them when the screens change;
-  a stale screenshot is treated as a false claim.
-- **Motion:** hero fades up on mount (`animate-fade-up`); sections use
-  `.scroll-reveal`, a CSS only `animation-timeline: view()` entrance that
-  degrades to static in unsupporting browsers and is off under reduced motion.
-- **Auth aware:** CTAs and the header link swap via Clerk `Show` — signed-out
-  sees *Start free* / *Sign in*, signed-in sees *Go to dashboard*.
-- **Verification:** `tests/e2e/landing.spec.mjs` runs against a live app — the
-  shots resolve, the sign up CTA reaches the Clerk widget, the rendered text
-  keeps the no hyphen rule, and a phone viewport never scrolls sideways.
+  `tests/landing-copy.test.ts`: no hyphens, no claim the code cannot back, and
+  every row under Also live mapped to a check against the code.
+- **Pictures are renders of the real screens** with sample data, and the page
+  says so. They are WebP in three cuts (phone, tablet, laptop) at two
+  densities, with sizes declared in
+  [`src/app/_landing/shots.ts`](../../src/app/_landing/shots.ts). That file
+  also records the sentence each screen showed when it was captured, and a test
+  compares it with the copy, so a stale picture fails the build.
+- **Background:** a muted, looping, self hosted video (`public/landing/hero.mp4`)
+  behind the hero only. It has a pause button, pauses while off screen, and is
+  not fetched under reduced motion or data saving.
+- **No sound:** the video file has no audio track. Tests read the file and fail
+  if it gains one, or if the page gains any audio element or audio code.
+- **Verification:** `tests/e2e/landing.spec.mjs` runs against a live app: the
+  sections in order, the pictures loaded with the right cut per width, no
+  sideways scroll and no layout shift at eight widths, the phone menu, and 44 px
+  touch targets.
 
 ---
 

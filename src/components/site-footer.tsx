@@ -3,9 +3,10 @@ import Link from 'next/link'
 /**
  * The public footer: wordmark, current year, and the three legal links.
  *
- * Mounted on the public surfaces only, meaning the landing page, the legal
- * pages, and tenant status pages. The authenticated dashboard shell does not
- * carry it; the dashboard gets its own compact link set in settings later.
+ * Mounted on the pricing page, the legal pages, and tenant status pages. The
+ * landing page draws its own wider footer and keeps the same three legal
+ * links, which tests/landing-copy.test.ts holds in step with this file. The
+ * authenticated dashboard shell does not carry it.
  *
  * The year is read at render time. Every public page here is statically
  * generated, so in practice it is stamped at build and refreshes on the next
