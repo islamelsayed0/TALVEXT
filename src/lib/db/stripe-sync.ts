@@ -9,6 +9,11 @@ import {
   type BillingStatus,
 } from '@/lib/billing/entitlements'
 import type { createAdminClient } from './admin'
+import {
+  cancelRecorded,
+  organizationWasDeleted,
+  type CancelDeps,
+} from './subscription-cancellations'
 
 /**
  * Applies verified Stripe webhook events to org_billing (BRD F13).
@@ -24,10 +29,28 @@ import type { createAdminClient } from './admin'
  *
  * Delivery semantics, ported from the HelpMe Hub predecessor and adapted to
  * PostgREST: the events ledger records "seen" and "done" as separate states
- * (recordEventSeen / markEventProcessed), and every handler is an idempotent
- * upsert, so processing is at least once and duplicates are harmless. The
+ * (recordEventSeen / markEventProcessed), and every handler is idempotent,
+ * so processing is at least once and duplicates are harmless. The
  * predecessor used a row lock to force at most once; PostgREST has no
  * select for update, and idempotent handlers make the lock unnecessary.
+ *
+ * ORDER (docs/DECISIONS.md 2026-12-28). Stripe does not promise to deliver
+ * events in the order things happened, and the ledger above only stops the
+ * same event being applied twice. So no handler writes what an event SAYS
+ * about a subscription. An event is a signal that something changed: the
+ * handler reads the subscription's state from Stripe as it is now, and
+ * writes that. A late event therefore writes the present, never the past.
+ * Two rules sit on top of it, in applyCurrentSubscription:
+ *
+ *   - An organization's billing row holds one subscription. An event about a
+ *     different one never replaces it while the held one is still alive.
+ *   - A subscription that has ended writes nothing, unless it is the one the
+ *     row holds, in which case the row goes to free.
+ *
+ * Two kinds of subscription have no row to write to and are canceled
+ * instead, through the recorded path in subscription-cancellations.ts: one
+ * paid for after its organization was deleted, and a second living one for
+ * an organization that already has a plan.
  */
 
 type Db = ReturnType<typeof createAdminClient>
@@ -61,6 +84,10 @@ export type SubscriptionFacts = {
   /** Scheduled to end when the period turns (migration 025): access
    * continues, nothing more is charged, and the screen must say so. */
   cancelAtPeriodEnd: boolean
+  /** Stripe will never bill this subscription again: canceled, or never
+   * paid and timed out. Narrower than status 'canceled', which also covers
+   * a subscription that is paused or still waiting for its first payment. */
+  ended: boolean
 }
 
 /**
@@ -123,6 +150,7 @@ export function subscriptionFacts(sub: Stripe.Subscription): SubscriptionFacts |
     monitorLimit: limits.monitorLimit,
     currentPeriodEnd: new Date(planItem.current_period_end * 1000).toISOString(),
     cancelAtPeriodEnd: sub.cancel_at_period_end === true,
+    ended: sub.status === 'canceled' || sub.status === 'incomplete_expired',
   }
 }
 
@@ -172,14 +200,21 @@ export async function markEventProcessed(db: Db, eventId: string): Promise<void>
 /** Result of handling one event; the route logs this, never the payload. */
 export type StripeSyncResult = { action: string; clerkOrgId?: string }
 
-export type StripeSyncDeps = {
+export type StripeSyncDeps = CancelDeps & {
   /**
-   * Fetches the full subscription behind a checkout session, because the
-   * checkout.session.completed payload carries only the subscription id.
-   * Injected so tests exercise the handlers without a Stripe network call;
-   * the route passes the real SDK retrieve.
+   * Fetches a subscription from Stripe as it is NOW. Every handler that
+   * writes a subscription's state reads it through this first, so an event
+   * delivered late cannot write a state that is no longer true. Injected so
+   * tests exercise the handlers without a Stripe network call; the route
+   * passes the real SDK retrieve.
    */
   retrieveSubscription: (subscriptionId: string) => Promise<Stripe.Subscription>
+  /** Told when a subscription nobody asked to cancel was canceled, because
+   * a charge may need refunding by hand. Never throws. */
+  reportCanceledSubscription: (
+    subscriptionId: string,
+    why: 'orphan_checkout' | 'extra_subscription',
+  ) => Promise<void>
 }
 
 /** The subscription facts written to org_billing, column shaped. */
@@ -209,7 +244,9 @@ async function orgIdByClerkOrgId(db: Db, clerkOrgId: string): Promise<string | n
 
 /** Upserts the org's billing row with the subscription's facts. The upsert
  * only touches the columns provided, so the clickwrap record (written by the
- * checkout action, never by the webhook) survives every sync. */
+ * checkout action, never by the webhook) survives every sync. A subscription
+ * has landed, so the open checkout session it may have come from is cleared
+ * (migration 036). */
 async function writeEntitlements(
   db: Db,
   orgId: string,
@@ -219,11 +256,40 @@ async function writeEntitlements(
     {
       org_id: orgId,
       stripe_customer_id: facts.customerId,
+      checkout_session_id: null,
       ...entitlementColumns(facts),
     },
     { onConflict: 'org_id' },
   )
   if (error) throw error
+}
+
+/**
+ * The subscription is gone: free limits, canceled status. The customer id
+ * and the clickwrap record survive so a returning subscriber reuses both.
+ * Matched on the unique subscription id, so it can only ever change the row
+ * that holds that subscription; an id no row holds matches nothing. Answers
+ * how many rows it changed.
+ */
+async function writeEnded(db: Db, subscriptionId: string): Promise<number> {
+  const free = PLAN_LIMITS.free
+  const { data, error } = await db
+    .from('org_billing')
+    .update({
+      plan: 'free',
+      status: 'canceled',
+      ai_addon: false,
+      ai_answers_included: free.aiAnswersIncluded,
+      org_limit: free.orgLimit,
+      monitor_limit: free.monitorLimit,
+      stripe_subscription_id: null,
+      current_period_end: null,
+      cancel_at_period_end: false,
+    })
+    .eq('stripe_subscription_id', subscriptionId)
+    .select('org_id')
+  if (error) throw error
+  return data.length
 }
 
 /** Resolves which org a subscription belongs to: the clerk_org_id metadata
@@ -254,6 +320,103 @@ async function orgIdForSubscription(db: Db, facts: SubscriptionFacts): Promise<s
   return byCustomer?.org_id ?? null
 }
 
+/** A subscription as Stripe has it now, or null when Stripe has none by
+ * that id. Every other failure throws, the route answers 500, and Stripe
+ * delivers the event again. */
+async function readSubscriptionNow(
+  deps: StripeSyncDeps,
+  subscriptionId: string,
+): Promise<Stripe.Subscription | null> {
+  try {
+    return await deps.retrieveSubscription(subscriptionId)
+  } catch (err) {
+    if ((err as { code?: unknown } | null)?.code === 'resource_missing') return null
+    throw err
+  }
+}
+
+/**
+ * Cancels a subscription that has no organization to belong to or already
+ * has a rival, through the recorded path, and tells the operator when a
+ * living subscription was in fact canceled. Answers a phrase for the log.
+ */
+async function cancelUnwanted(
+  db: Db,
+  subscriptionId: string,
+  why: 'orphan_checkout' | 'extra_subscription',
+  deps: StripeSyncDeps,
+): Promise<string> {
+  const outcome = await cancelRecorded(db, subscriptionId, why, deps)
+  if (outcome === 'canceled') {
+    await deps.reportCanceledSubscription(subscriptionId, why)
+    return 'canceled and reported'
+  }
+  if (outcome === 'failed') return 'cancel failed, recorded for retry and reported'
+  if (outcome === 'already_ended') return 'had already ended'
+  return 'cancel already recorded'
+}
+
+/**
+ * Writes a subscription's CURRENT state to its organization's billing row,
+ * or decides that it must not be written. `facts` must have been read from
+ * Stripe in this request, never taken from an event's payload.
+ *
+ * `held` is the subscription the row holds now.
+ *
+ *   - The row holds a different subscription. An ended one is old news and
+ *     is ignored. A living one is a second subscription for the same
+ *     organization: if the held one is still alive at Stripe, the newcomer
+ *     is the extra and is canceled; if the held one has ended and its own
+ *     event never arrived, the newcomer takes its place.
+ *   - The row holds this subscription. Whatever is true now is written; an
+ *     ended one takes the row to free.
+ *   - The row holds none. A living subscription lands. One that is not
+ *     alive (ended, or not yet paid for) gives nothing and writes nothing,
+ *     which is what keeps a late event from bringing back a subscription
+ *     that was already deleted.
+ */
+async function applyCurrentSubscription(
+  db: Db,
+  orgId: string,
+  facts: SubscriptionFacts,
+  deps: StripeSyncDeps,
+): Promise<string> {
+  const { data: row, error } = await db
+    .from('org_billing')
+    .select('stripe_subscription_id')
+    .eq('org_id', orgId)
+    .maybeSingle()
+  if (error) throw error
+  const held = row?.stripe_subscription_id ?? null
+  const alive = facts.status !== 'canceled'
+
+  if (held === facts.subscriptionId) {
+    if (facts.ended) {
+      await writeEnded(db, facts.subscriptionId)
+      return 'canceled'
+    }
+    await writeEntitlements(db, orgId, facts)
+    return 'applied'
+  }
+
+  if (!alive) {
+    return held === null ? 'ignored, not a living subscription' : 'ignored, not the current subscription'
+  }
+
+  if (held !== null) {
+    const holder = await readSubscriptionNow(deps, held)
+    const holderEnded =
+      holder === null || holder.status === 'canceled' || holder.status === 'incomplete_expired'
+    if (!holderEnded) {
+      const did = await cancelUnwanted(db, facts.subscriptionId, 'extra_subscription', deps)
+      return `not applied, a second subscription: ${did}`
+    }
+  }
+
+  await writeEntitlements(db, orgId, facts)
+  return 'applied'
+}
+
 export async function applyStripeEvent(
   db: Db,
   evt: Stripe.Event,
@@ -278,13 +441,25 @@ export async function applyStripeEvent(
       if (!facts) return { action: 'checkout ignored, no talvext price', clerkOrgId }
 
       const orgId = await orgIdByClerkOrgId(db, clerkOrgId)
-      // The org must exist: checkout is only reachable from a signed in admin
-      // whose org the Clerk webhook already synced. Throwing returns 500, and
-      // Stripe's retry covers the race where that sync is still in flight.
-      if (!orgId) throw new Error(`organization not synced for checkout: ${clerkOrgId}`)
+      if (!orgId) {
+        // Paid for after the organization was deleted: the checkout was
+        // opened while it existed. Nothing can be entitled, so the
+        // subscription is canceled rather than left charging nobody.
+        if (await organizationWasDeleted(db, clerkOrgId)) {
+          if (facts.ended) {
+            return { action: 'checkout ignored, organization deleted and subscription ended', clerkOrgId }
+          }
+          const did = await cancelUnwanted(db, subscriptionId, 'orphan_checkout', deps)
+          return { action: `checkout for a deleted organization: ${did}`, clerkOrgId }
+        }
+        // Never deleted here, so not here YET: checkout is only reachable
+        // from a signed in admin whose org the Clerk webhook already synced.
+        // Throwing returns 500, and Stripe's retry covers a sync in flight.
+        throw new Error(`organization not synced for checkout: ${clerkOrgId}`)
+      }
 
-      await writeEntitlements(db, orgId, facts)
-      return { action: 'checkout applied', clerkOrgId }
+      const did = await applyCurrentSubscription(db, orgId, facts, deps)
+      return { action: `checkout ${did}`, clerkOrgId }
     }
 
     // subscription.created is not in the F13 spec's four event list, but it
@@ -292,44 +467,45 @@ export async function applyStripeEvent(
     // where Stripe emits it before checkout.session.completed.
     case 'customer.subscription.created':
     case 'customer.subscription.updated': {
-      const facts = subscriptionFacts(evt.data.object)
-      if (!facts) return { action: 'subscription ignored, no talvext price' }
-      const orgId = await orgIdForSubscription(db, facts)
+      // The payload is read for WHOSE subscription this is, which does not
+      // change. What state it is in comes from Stripe, below.
+      const named = subscriptionFacts(evt.data.object)
+      if (!named) return { action: 'subscription ignored, no talvext price' }
+      const orgId = await orgIdForSubscription(db, named)
       if (!orgId) {
-        // Not attributable yet: no metadata and no row. The checkout handler
-        // owns landing the first row, so this is a benign ordering artifact.
+        if (
+          named.clerkOrgId &&
+          !named.ended &&
+          (await organizationWasDeleted(db, named.clerkOrgId))
+        ) {
+          const did = await cancelUnwanted(db, named.subscriptionId, 'orphan_checkout', deps)
+          return {
+            action: `subscription for a deleted organization: ${did}`,
+            clerkOrgId: named.clerkOrgId,
+          }
+        }
+        // Not attributable: no metadata and no row, or an organization this
+        // database never held (another environment on the same Stripe
+        // account). Left alone.
         return { action: 'subscription ignored, no owning org' }
       }
-      await writeEntitlements(db, orgId, facts)
-      return { action: 'subscription applied', clerkOrgId: facts.clerkOrgId ?? undefined }
+
+      const current = await readSubscriptionNow(deps, named.subscriptionId)
+      const facts = current ? subscriptionFacts(current) : null
+      if (!facts) return { action: 'subscription ignored, no longer a talvext subscription' }
+      const did = await applyCurrentSubscription(db, orgId, facts, deps)
+      return { action: `subscription ${did}`, clerkOrgId: facts.clerkOrgId ?? undefined }
     }
 
     case 'customer.subscription.deleted': {
       const sub = evt.data.object
-      // The subscription is gone: free limits, canceled status. The customer
-      // id and the clickwrap record survive so a returning subscriber reuses
-      // both. Matched on the unique subscription id; a delete for a
-      // subscription we never stored matches zero rows and that is the end
-      // of it.
-      const free = PLAN_LIMITS.free
-      const { data, error } = await db
-        .from('org_billing')
-        .update({
-          plan: 'free',
-          status: 'canceled',
-          ai_addon: false,
-          ai_answers_included: free.aiAnswersIncluded,
-          org_limit: free.orgLimit,
-          monitor_limit: free.monitorLimit,
-          stripe_subscription_id: null,
-          current_period_end: null,
-          cancel_at_period_end: false,
-        })
-        .eq('stripe_subscription_id', sub.id)
-        .select('org_id')
-      if (error) throw error
+      // Deletion is final at Stripe, so this is the one subscription event
+      // that needs no second read: whenever it arrives, it is true. A delete
+      // for a subscription the row does not hold (never stored, or an older
+      // one already replaced) matches zero rows and that is the end of it.
+      const changed = await writeEnded(db, sub.id)
       return {
-        action: data.length > 0 ? 'subscription canceled' : 'delete ignored, unknown subscription',
+        action: changed > 0 ? 'subscription canceled' : 'delete ignored, unknown subscription',
       }
     }
 
@@ -342,15 +518,28 @@ export async function applyStripeEvent(
       // and the billing screen names the situation. Entitlements drop when
       // Stripe gives up and sends subscription.deleted. A failure for a
       // customer we never stored matches zero rows.
-      const { data, error } = await db
+      const { data: row, error } = await db
         .from('org_billing')
-        .update({ status: 'past_due' })
+        .select('org_id, stripe_subscription_id')
         .eq('stripe_customer_id', customerId)
         .not('stripe_subscription_id', 'is', null)
-        .select('org_id')
+        .maybeSingle()
       if (error) throw error
+      if (!row || !row.stripe_subscription_id) {
+        return { action: 'payment failure ignored, unknown customer' }
+      }
+      // The same rule as every other handler: the event says a payment
+      // failed at some point, Stripe says what state the subscription is in
+      // now. A failure that arrives after the card was fixed writes active.
+      const current = await readSubscriptionNow(deps, row.stripe_subscription_id)
+      const facts = current ? subscriptionFacts(current) : null
+      if (!facts) return { action: 'payment failure ignored, no longer a talvext subscription' }
+      const did = await applyCurrentSubscription(db, row.org_id, facts, deps)
       return {
-        action: data.length > 0 ? 'payment failure recorded' : 'payment failure ignored, unknown customer',
+        action:
+          did === 'applied' && facts.status === 'past_due'
+            ? 'payment failure recorded'
+            : `payment failure read, subscription ${did}`,
       }
     }
 
