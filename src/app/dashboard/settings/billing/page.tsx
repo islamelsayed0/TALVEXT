@@ -9,7 +9,8 @@ import {
   type Entitlements,
 } from '@/lib/billing/entitlements'
 import { stripeIsTestMode } from '@/lib/billing/stripe'
-import { waiverView } from '@/lib/billing/waiver-view'
+import { projectPlan } from '@/lib/billing/plan-projection'
+import { formatWaiverDate, waiverView } from '@/lib/billing/waiver-view'
 import { StatusText } from '@/components/status-mark'
 
 import { Card } from '../../_overview/ui'
@@ -149,6 +150,10 @@ export default async function BillingSettingsPage({
   const onPaidPlan = entitlements.paidPlan !== 'free'
   const waiver = waiverView(entitlements)
   const waived = waiver?.covers === true
+  // Where a scheduled cancellation leaves the organization, from the same
+  // projection the cancel page uses: a waiver holds a plan only if it is
+  // still in force when the paid period ends.
+  const { afterSubscription } = projectPlan(entitlements)
   // Success redirect but the webhook has not written entitlements yet: the
   // redirect is not trusted, the database is. Show pending and poll briefly.
   const awaitingWebhook = checkout === 'success' && !onPaidPlan
@@ -300,9 +305,11 @@ export default async function BillingSettingsPage({
               ? ` on ${formatUtc(entitlements.currentPeriodEnd)}`
               : ''}
             .{' '}
-            {waived
-              ? `Nothing more is charged after that, and the waiver keeps this organization on the ${PLAN_NAMES[entitlements.plan]} plan.`
-              : 'Everything keeps working until then, and this organization then moves to the Free tier.'}{' '}
+            {afterSubscription.plan === 'free'
+              ? 'Everything keeps working until then, and this organization then moves to the Free tier.'
+              : afterSubscription.waivedUntil
+                ? `Nothing more is charged after that, and the waiver keeps this organization on the ${PLAN_NAMES[afterSubscription.plan]} plan until ${formatWaiverDate(afterSubscription.waivedUntil)}.`
+                : `Nothing more is charged after that, and the waiver keeps this organization on the ${PLAN_NAMES[afterSubscription.plan]} plan.`}{' '}
             Changed your mind?{' '}
             <Link
               href="/dashboard/settings/billing/cancel?op=resume"

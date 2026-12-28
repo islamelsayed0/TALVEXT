@@ -5,6 +5,8 @@ import { redirect } from 'next/navigation'
 import { requireAdmin } from '@/lib/auth/org-viewer'
 import { formatUsd } from '@/lib/billing/checkout-rules'
 import { getEntitlements } from '@/lib/billing/entitlements'
+import { projectPlan } from '@/lib/billing/plan-projection'
+import { formatWaiverDate } from '@/lib/billing/waiver-view'
 
 import { formatUtc, ghostButton, primaryButton } from '../../../monitors/ui'
 import { setCancelAtPeriodEndAction } from '../actions'
@@ -52,11 +54,16 @@ export default async function CancelSubscriptionPage({
   }
 
   const plan = entitlements.paidPlan
-  // What the organization lands on when the subscription is gone: the Free
-  // tier, or the plan a waiver in force holds for it.
-  const afterward = entitlements.waiver
-    ? `the waiver keeps this organization on the ${PLAN_NAMES[entitlements.waiver.plan]} plan`
-    : 'this organization moves to the Free tier'
+  // What the organization lands on when the subscription is gone, from the
+  // one projection both billing screens share: the Free tier, or the plan a
+  // waiver still in force at that moment holds for it, and until when.
+  const { afterSubscription } = projectPlan(entitlements)
+  const afterward =
+    afterSubscription.plan === 'free'
+      ? 'this organization moves to the Free tier'
+      : afterSubscription.waivedUntil
+        ? `the waiver keeps this organization on the ${PLAN_NAMES[afterSubscription.plan]} plan until ${formatWaiverDate(afterSubscription.waivedUntil)}`
+        : `the waiver keeps this organization on the ${PLAN_NAMES[afterSubscription.plan]} plan`
   const monthlyCents =
     (PLAN_DOLLARS[plan] + (entitlements.aiAddon ? ADDON_DOLLARS : 0)) * 100
   const periodEnd = entitlements.currentPeriodEnd
@@ -73,7 +80,7 @@ export default async function CancelSubscriptionPage({
         </h1>
         <p className="text-sm leading-relaxed text-muted-foreground">
           {canceling
-            ? `Everything keeps working until the period you have already paid for ends${periodEnd ? ` on ${periodEnd}` : ''}. After that ${afterward} and nothing more is charged. Nothing is deleted: monitors past the Free limit pause rather than vanish, your data stays, and incident alerts keep running on every tier, forever.`
+            ? `Everything keeps working until the period you have already paid for ends${periodEnd ? ` on ${periodEnd}` : ''}. After that ${afterward} and nothing more is charged. Nothing is deleted: the systems you already watch keep being checked, your data stays, and incident alerts keep running on every tier, forever.`
             : 'Your subscription continues uninterrupted, exactly as it was before the cancellation was scheduled.'}
         </p>
 
