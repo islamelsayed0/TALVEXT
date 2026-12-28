@@ -492,6 +492,21 @@ export type Database = {
           },
         ]
       }
+      deleted_organizations: {
+        Row: {
+          clerk_org_id: string
+          deleted_at: string
+        }
+        Insert: {
+          clerk_org_id: string
+          deleted_at?: string
+        }
+        Update: {
+          clerk_org_id?: string
+          deleted_at?: string
+        }
+        Relationships: []
+      }
       incident_events: {
         Row: {
           check_id: string | null
@@ -852,6 +867,7 @@ export type Database = {
           ai_addon: boolean
           ai_answers_included: number
           cancel_at_period_end: boolean
+          checkout_session_id: string | null
           clickwrap_accepted_at: string | null
           clickwrap_terms_version: string | null
           created_at: string
@@ -869,6 +885,7 @@ export type Database = {
           ai_addon?: boolean
           ai_answers_included?: number
           cancel_at_period_end?: boolean
+          checkout_session_id?: string | null
           clickwrap_accepted_at?: string | null
           clickwrap_terms_version?: string | null
           created_at?: string
@@ -886,6 +903,7 @@ export type Database = {
           ai_addon?: boolean
           ai_answers_included?: number
           cancel_at_period_end?: boolean
+          checkout_session_id?: string | null
           clickwrap_accepted_at?: string | null
           clickwrap_terms_version?: string | null
           created_at?: string
@@ -1125,6 +1143,36 @@ export type Database = {
         }
         Relationships: []
       }
+      subscription_cancellations: {
+        Row: {
+          attempts: number
+          done_at: string | null
+          last_attempt_at: string | null
+          last_error: string | null
+          reason: string
+          recorded_at: string
+          subscription_id: string
+        }
+        Insert: {
+          attempts?: number
+          done_at?: string | null
+          last_attempt_at?: string | null
+          last_error?: string | null
+          reason: string
+          recorded_at?: string
+          subscription_id: string
+        }
+        Update: {
+          attempts?: number
+          done_at?: string | null
+          last_attempt_at?: string | null
+          last_error?: string | null
+          reason?: string
+          recorded_at?: string
+          subscription_id?: string
+        }
+        Relationships: []
+      }
       ticket_comments: {
         Row: {
           author: string
@@ -1306,6 +1354,7 @@ export type Database = {
       hand_back_ticket: { Args: { p_ticket_id: string }; Returns: string }
       inventory_access_gate: { Args: never; Returns: boolean }
       is_org_admin: { Args: { p_org_id: string }; Returns: boolean }
+      is_org_member: { Args: { p_org_id: string }; Returns: boolean }
       member_audience_tags: { Args: never; Returns: string[] }
       member_hide_ticket: { Args: { p_ticket_id: string }; Returns: undefined }
       member_set_ticket_status: {
@@ -1561,3 +1610,12 @@ export type StripeWebhookEvent = Tables<"stripe_webhook_events">
 export type OrgPlanGrant = Tables<"org_plan_grants">
 /** A grant is always a paid plan: granting free would be granting nothing. */
 export type GrantablePlan = "basic" | "pro" | "business"
+// Billing recovery (migration 036): cancellations Talvext owes Stripe, kept
+// outside the organization cascade, and the ids of organizations it deleted.
+export type SubscriptionCancellation = Tables<"subscription_cancellations">
+/** Why a cancellation is owed, pinned by a check constraint. */
+export type SubscriptionCancellationReason =
+  | "org_deleted"
+  | "orphan_checkout"
+  | "extra_subscription"
+export type DeletedOrganization = Tables<"deleted_organizations">
