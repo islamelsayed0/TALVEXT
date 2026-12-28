@@ -190,11 +190,24 @@ describe('landing claims: each one maps to something the code has, or lacks', ()
       expect(notifications).toContain('email.ts')
       expect(notifications).toContain('discord.ts')
       expect(notifications).toContain('slack.ts')
-      // And the one place alerts fan out calls all three, for an outage, a
-      // certificate warning and a cost alert alike.
+      // And the one place alerts fan out sends on all three, for an outage,
+      // a certificate warning and a cost alert alike. One function holds the
+      // three sends, and each of the three kinds of alert goes through it.
       const dispatch = read('src/lib/notifications/dispatch.ts')
+      const deliver = dispatch.slice(
+        dispatch.indexOf('async function deliver('),
+        dispatch.indexOf('const INCIDENT_EVENTS'),
+      )
       for (const call of ['senders.sendEmail(', 'senders.postDiscord(', 'senders.postSlack(']) {
-        expect(dispatch.split(call).length - 1, call).toBe(3)
+        expect(deliver.split(call).length - 1, call).toBe(1)
+        expect(dispatch.split(call).length - 1, call).toBe(1)
+      }
+      for (const fanOut of ['notifyIncidentEvent', 'notifyCertExpiry', 'notifyCostAlert']) {
+        const body = dispatch.slice(dispatch.indexOf(`export async function ${fanOut}(`))
+        const end = body.indexOf('\n}\n')
+        expect(body.slice(0, end), fanOut).toMatch(
+          /await deliver\(senders, (INCIDENT|CERT|COST)_EVENTS, \{\s*email:[\s\S]*discord:[\s\S]*slack:/,
+        )
       }
       // "On every plan": no plan carries a switch for any of them.
       for (const limits of Object.values(PLAN_LIMITS)) {

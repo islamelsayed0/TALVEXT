@@ -14,6 +14,9 @@ import {
   sendAlertEmail,
 } from '@/lib/notifications/email'
 import {
+  CHANNEL_TIMEOUT_MS,
+  notifyCertExpiry,
+  notifyCostAlert,
   notifyIncidentEvent,
   reopenInsideCooldown,
   type NotifyChannelSettings,
@@ -241,6 +244,148 @@ describe('dispatch fans out by configuration', () => {
     expect(line.event).toBe('notifications.dispatch.discord_rejected')
     expect(line.detail.reason).toBe('Discord returned HTTP 429')
     errorSpy.mockRestore()
+  })
+})
+
+describe('no channel can hold the caller', () => {
+  const SLACK = 'https://hooks.slack.com/services/T000/B000/fake'
+  const all = settings({
+    notificationEmail: 'ops@example.com',
+    discordWebhook: WEBHOOK,
+    slackWebhook: SLACK,
+  })
+  const ctx = { occurredAtIso: '2026-07-27T10:00:00.000Z', lastNotifiedAtIso: null }
+  const never = <T,>() => new Promise<T>(() => {})
+  const after = <T,>(ms: number, value: T) =>
+    new Promise<T>((resolve) => setTimeout(() => resolve(value), ms))
+
+  beforeEach(() => {
+    vi.useFakeTimers()
+    vi.setSystemTime(0)
+  })
+  afterEach(() => {
+    vi.useRealTimers()
+    vi.restoreAllMocks()
+  })
+
+  /** Runs one fan out and reports the fake time at which it came back. */
+  async function timeOf(run: Promise<{ attempted: boolean }>): Promise<number> {
+    let doneAt = -1
+    void run.then(() => {
+      doneAt = Date.now()
+    })
+    await vi.advanceTimersByTimeAsync(120_000)
+    return doneAt
+  }
+
+  it('sends the channels at the same time: one message costs the slowest, not the sum', async () => {
+    const startedAt: Record<string, number> = {}
+    const senders: NotifySenders = {
+      sendEmail: async () => {
+        startedAt.email = Date.now()
+        await after(3_000, undefined)
+      },
+      postDiscord: async () => {
+        startedAt.discord = Date.now()
+        return after(4_000, { ok: true as const })
+      },
+      postSlack: async () => {
+        startedAt.slack = Date.now()
+        return after(2_000, { ok: true as const })
+      },
+    }
+
+    const doneAt = await timeOf(notifyIncidentEvent(all, MONITOR, 'open', ctx, senders))
+
+    expect(startedAt).toEqual({ email: 0, discord: 0, slack: 0 })
+    // One after another this was 9,000.
+    expect(doneAt).toBe(4_000)
+  })
+
+  it('comes back at the ceiling when every channel hangs for good, and says which', async () => {
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const senders: NotifySenders = {
+      sendEmail: () => never(),
+      postDiscord: () => never(),
+      postSlack: () => never(),
+    }
+
+    const run = notifyIncidentEvent(all, MONITOR, 'open', ctx, senders)
+    await expect(timeOf(run)).resolves.toBe(CHANNEL_TIMEOUT_MS)
+    await expect(run).resolves.toEqual({ attempted: true })
+
+    const lines = errorSpy.mock.calls.map((call) => JSON.parse(String(call[0])))
+    expect(lines.map((l) => [l.event, l.detail.channel]).sort()).toEqual([
+      ['notifications.dispatch.channel_timed_out', 'discord'],
+      ['notifications.dispatch.channel_timed_out', 'email'],
+      ['notifications.dispatch.channel_timed_out', 'slack'],
+    ])
+    // The line names a channel and nothing about the tenant.
+    const printed = errorSpy.mock.calls.map((call) => String(call[0])).join('\n')
+    for (const secret of ['ops@example.com', WEBHOOK, SLACK, MONITOR.url, MONITOR.name]) {
+      expect(printed).not.toContain(secret)
+    }
+  })
+
+  it('a channel that hangs does not delay or stop the ones that answer', async () => {
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const answered: string[] = []
+    const senders: NotifySenders = {
+      sendEmail: () => never(),
+      postDiscord: async () => {
+        answered.push(`discord @${Date.now()}`)
+        return { ok: true }
+      },
+      postSlack: async () => {
+        answered.push(`slack @${Date.now()}`)
+        return { ok: true }
+      },
+    }
+
+    await timeOf(notifyIncidentEvent(all, MONITOR, 'resolve', ctx, senders))
+
+    expect(answered).toEqual(['discord @0', 'slack @0'])
+    expect(errorSpy).toHaveBeenCalledTimes(1)
+  })
+
+  it('the certificate and cost fan outs are held to the same ceiling', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    const senders: NotifySenders = {
+      sendEmail: () => never(),
+      postDiscord: () => never(),
+      postSlack: () => never(),
+    }
+
+    await expect(
+      timeOf(
+        notifyCertExpiry(
+          all,
+          MONITOR,
+          { daysLeft: 7, expiresAtIso: '2026-08-03T10:00:00.000Z', expired: false },
+          senders,
+        ),
+      ),
+    ).resolves.toBe(CHANNEL_TIMEOUT_MS)
+
+    vi.setSystemTime(0)
+    await expect(
+      timeOf(
+        notifyCostAlert(
+          all,
+          {
+            email: { subject: 'Budget', text: 'Budget passed.' },
+            embed: buildDownEmbed({
+              monitorName: 'x',
+              monitorUrl: 'https://example.com',
+              occurredAtIso: '2026-07-27T10:00:00.000Z',
+              reopened: false,
+            }),
+          },
+          'always',
+          senders,
+        ),
+      ),
+    ).resolves.toBe(CHANNEL_TIMEOUT_MS)
   })
 })
 

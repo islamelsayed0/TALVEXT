@@ -35,6 +35,11 @@ import {
   type DigestTrailItem,
 } from '@/lib/notifications/digest'
 import {
+  createDeliveryQueue,
+  type DeliveryQueue,
+} from '@/lib/notifications/delivery-queue'
+import {
+  CHANNEL_TIMEOUT_MS,
   needsCatchUp,
   notifyCertExpiry,
   notifyIncidentEvent,
@@ -69,6 +74,14 @@ import { sendAlertEmailResult } from '@/lib/notifications/email'
  * before.
  * Settings are fetched once per sweep per org. A notification failure is
  * logged and swallowed; it never fails the sweep or the incident write.
+ *
+ * No alert is awaited where it is raised. Each one is handed to a queue
+ * (src/lib/notifications/delivery-queue.ts) that sends a few at a time while
+ * the sweep goes on with its database work, and the sweep waits for that
+ * queue in exactly one place, for a bounded time, after the checks, the
+ * incident writes, the certificate ledger, the pruning and the rollups are
+ * done. See ALERT_BUDGET_MS below for what happens to an alert that does not
+ * fit, and for what this does and does not promise.
  *
  * The daily digest: the same sweep also sends each org's one email a day, at
  * the time that org chose, in that org's own timezone. It runs after all the
@@ -106,6 +119,55 @@ export const maxDuration = 60
 
 const BATCH_SIZE = 10
 
+/**
+ * How notifications are kept from using up the sweep. Three numbers.
+ *
+ * ALERT_CONCURRENCY: how many alerts are in flight at once. One alert is one
+ * incident event or one certificate warning, sent on up to three channels
+ * together, so five alerts is at most fifteen requests.
+ *
+ * ALERT_BUDGET_MS: the longest the sweep waits for alerts, once, after its
+ * own database work. With every channel answering in well under a second the
+ * wait is nothing: the alerts went out while the checks ran. With every
+ * channel hanging, each alert takes CHANNEL_TIMEOUT_MS, so the budget covers
+ * two full rounds of five.
+ *
+ * NOTIFY_STOP_AFTER_MS: measured from the start of the sweep. Past it the
+ * sweep waits for no alert and starts no digest, whatever the budget says.
+ * That leaves the last fifteen seconds of maxDuration for one digest already
+ * in flight (its send has the same ceiling as a channel) and for the
+ * heartbeat stamp.
+ *
+ * What is given up. An alert that had not started when the wait ended is
+ * dropped, and one still in flight is left behind. Neither is sent again:
+ * nothing in the schema remembers an alert that is owed, and adding that
+ * would take a migration. The incident row, its timeline and the dashboard
+ * are already correct at that point; it is the message that is lost, and
+ * cron.alerts.budget_spent with its counts is the record, reported to the
+ * operator channel. Two things do come back by themselves, because a row
+ * already remembers them: a maintenance window catch up (the incident's
+ * last_notified_at is still unset, so the next sweep finds it again) and a
+ * daily digest (its ledger is not stamped until it is sent).
+ *
+ * What this does not bound: the checks themselves. A sweep whose monitor
+ * checks alone pass sixty seconds is still cut by the platform. The batch
+ * size and the per check timeout are what keep that from happening.
+ */
+const ALERT_CONCURRENCY = 5
+const ALERT_BUDGET_MS = 12_000
+const NOTIFY_STOP_AFTER_MS = 45_000
+
+/**
+ * The alerts of one sweep: the queue they go out through, and which
+ * incidents already have one in it. The catch up pass reads the second so it
+ * does not send for an incident whose alert was queued a moment earlier and
+ * has not stamped its row yet.
+ */
+type SweepAlerts = {
+  queue: DeliveryQueue
+  incidentIds: Set<string>
+}
+
 function utcDay(date: Date): string {
   return date.toISOString().slice(0, 10)
 }
@@ -128,52 +190,59 @@ type SweptMonitor = {
 
 /**
  * Notification dispatch (F10), strictly AFTER the incident write succeeded:
- * the row stands whatever happens here. notifyIncidentEvent never throws and
- * owns the reopen cooldown; when a channel actually fired, the incident is
- * stamped so the next reopen can measure its cooldown from it. A failed
- * stamp is logged and swallowed for the same reason a failed send is: a
- * notification problem must never fail the sweep.
+ * the row stands whatever happens here. The alert is queued, not awaited, so
+ * this returns at once and the sweep goes on to its next write.
+ * notifyIncidentEvent never throws and owns the reopen cooldown; when a
+ * channel actually fired, the incident is stamped so the next reopen can
+ * measure its cooldown from it. A failed stamp is logged and swallowed for
+ * the same reason a failed send is: a notification problem must never fail
+ * the sweep.
  */
-async function notifyAndStamp(
+function queueIncidentAlert(
   db: Db,
+  alerts: SweepAlerts,
   settings: NotifyChannelSettings | undefined,
   monitor: SweptMonitor,
   event: IncidentNotifyEvent,
   incidentId: string,
   occurredAtIso: string,
   lastNotifiedAtIso: string | null,
-): Promise<void> {
+): void {
   if (!settings) return
   // Maintenance window (migration 021): a suppressed send is SKIPPED, not
   // queued, and last_notified_at is not stamped, which is exactly what lets
   // the catch up pass recognize an open incident the window outlived. The
   // incident write already happened above this call; only the noise is held.
   if (suppressedAt(monitor.suppress_until, Date.now())) return
-  const { attempted } = await notifyIncidentEvent(
-    settings,
-    { name: monitor.name, url: monitor.url },
-    event,
-    { occurredAtIso, lastNotifiedAtIso },
-  )
-  if (!attempted) return
-  const { error } = await db
-    .from('incidents')
-    .update({ last_notified_at: new Date().toISOString() })
-    .eq('id', incidentId)
-  if (error) {
-    logError('cron.incidents.stamp_failed', 'failed', { error: error.message })
-  }
+  alerts.incidentIds.add(incidentId)
+  alerts.queue.add(async () => {
+    const { attempted } = await notifyIncidentEvent(
+      settings,
+      { name: monitor.name, url: monitor.url },
+      event,
+      { occurredAtIso, lastNotifiedAtIso },
+    )
+    if (!attempted) return
+    const { error } = await db
+      .from('incidents')
+      .update({ last_notified_at: new Date().toISOString() })
+      .eq('id', incidentId)
+    if (error) {
+      logError('cron.incidents.stamp_failed', 'failed', { error: error.message })
+    }
+  })
 }
 
 /**
  * Performs the writes one engine action describes. Returns the value
  * monitors.failing_since must take (undefined when it stays untouched) so
  * the caller can fold it into the monitor's status update, plus which
- * incident counter to bump. Open, reopen, and resolve dispatch notifications
- * here and nowhere else, always after their write succeeded.
+ * incident counter to bump. Open, reopen, and resolve queue their
+ * notifications here and nowhere else, always after their write succeeded.
  */
 async function applyIncidentAction(
   db: Db,
+  alerts: SweepAlerts,
   monitor: SweptMonitor,
   action: EngineAction,
   settings: NotifyChannelSettings | undefined,
@@ -198,7 +267,7 @@ async function applyIncidentAction(
         .single()
       if (error) throw new Error(`opening incident: ${error.message}`)
       await appendEvents(db, monitor.org_id, incident.id, action.events)
-      await notifyAndStamp(db, settings, monitor, 'open', incident.id, action.openedAt, null)
+      queueIncidentAlert(db, alerts, settings, monitor, 'open', incident.id, action.openedAt, null)
       return { failingSince: null, counted: 'opened' }
     }
     case 'reopen': {
@@ -217,8 +286,9 @@ async function applyIncidentAction(
         .single()
       if (error) throw new Error(`reopening incident: ${error.message}`)
       await appendEvents(db, monitor.org_id, action.incidentId, action.events)
-      await notifyAndStamp(
+      queueIncidentAlert(
         db,
+        alerts,
         settings,
         monitor,
         'reopen',
@@ -235,8 +305,9 @@ async function applyIncidentAction(
         .eq('id', action.incidentId)
       if (error) throw new Error(`resolving incident: ${error.message}`)
       await appendEvents(db, monitor.org_id, action.incidentId, action.events)
-      await notifyAndStamp(
+      queueIncidentAlert(
         db,
+        alerts,
         settings,
         monitor,
         'resolve',
@@ -252,22 +323,25 @@ async function applyIncidentAction(
 /**
  * Certificate expiry evaluation (migration 020): a warning, not an incident.
  * Runs after the incident work for a monitor, asks the pure module whether a
- * threshold was crossed, dispatches through the cert fan out, and returns the
- * ledger columns to fold into the monitor's status update. Never throws; a
- * failure here costs one sweep of cert warnings and nothing else.
+ * threshold was crossed, queues the warning for the cert fan out, and returns
+ * the ledger columns to fold into the monitor's status update. Never throws;
+ * a failure here costs one sweep of cert warnings and nothing else. It waits
+ * on no channel, so the ledger is written whatever the channels do.
  *
  * The ledger is stamped from the decision alone, whether or not a channel was
- * configured or a provider accepted the message: one notification per
- * threshold crossing is the binding guarantee, a deeper threshold still fires
- * after a missed send, and the dashboard chip shows the state regardless.
+ * configured, a provider accepted the message, or the sweep had time left to
+ * send it: at most one notification per threshold crossing is the binding
+ * guarantee, a deeper threshold still fires after a missed send, and the
+ * dashboard chip shows the state regardless.
  */
-async function evaluateCertExpiry(
+function evaluateCertExpiry(
+  alerts: SweepAlerts,
   monitor: SweptMonitor,
   captured: string | null,
   nowMs: number,
   timeZone: string,
   settings: NotifyChannelSettings | undefined,
-): Promise<{ cert_expires_at?: string | null; cert_alerted_threshold?: string | null }> {
+): { cert_expires_at?: string | null; cert_alerted_threshold?: string | null } {
   try {
     if (!monitor.url.startsWith('https:')) {
       // http monitors store null and show nothing (spec ruling 2).
@@ -291,15 +365,14 @@ async function evaluateCertExpiry(
     })
 
     if (decision.notify !== null && effective !== null && settings) {
-      await notifyCertExpiry(
-        settings,
-        { name: monitor.name, url: monitor.url },
-        {
-          daysLeft: certDaysLeft(effective, nowMs, timeZone),
-          expiresAtIso: effective,
-          expired: decision.notify === 'expired',
-        },
-      )
+      const info = {
+        daysLeft: certDaysLeft(effective, nowMs, timeZone),
+        expiresAtIso: effective,
+        expired: decision.notify === 'expired',
+      }
+      alerts.queue.add(async () => {
+        await notifyCertExpiry(settings, { name: monitor.name, url: monitor.url }, info)
+      })
     }
 
     const columns: { cert_expires_at?: string; cert_alerted_threshold?: string | null } = {}
@@ -340,10 +413,16 @@ async function appendEvents(
 // never swallowed. This pass runs over EVERY expired window, not just due
 // monitors: a monitor on a long interval must not stay silent because its
 // next check is an hour away.
+//
+// The alerts go through the sweep's queue like every other. The counts are
+// filled in as each one finishes, so they are read after the queue is
+// drained. A catch up the sweep had no time for is not lost: its incident is
+// still unstamped, so the next sweep finds it here again.
 
 async function runSuppressionCatchUp(
   db: Db,
   nowMs: number,
+  alerts: SweepAlerts,
 ): Promise<{ caughtUp: number; failed: number }> {
   const counts = { caughtUp: 0, failed: 0 }
   try {
@@ -365,6 +444,10 @@ async function runSuppressionCatchUp(
 
     const monitorById = new Map(expired.map((m) => [m.id, m]))
     const due = openIncidents.filter((incident) => {
+      // An incident this sweep has already queued an alert for. Its row is
+      // stamped when that alert finishes, which may be after this read, and
+      // without this line it would be sent twice.
+      if (alerts.incidentIds.has(incident.id)) return false
       const monitor = monitorById.get(incident.monitor_id)!
       return needsCatchUp({
         suppressUntilIso: monitor.suppress_until,
@@ -401,32 +484,34 @@ async function runSuppressionCatchUp(
       const monitor = monitorById.get(incident.monitor_id)!
       const settings = settingsByOrg.get(monitor.org_id)
       if (!settings) continue
-      try {
-        const { attempted } = await notifyIncidentEvent(
-          settings,
-          { name: monitor.name, url: monitor.url },
-          'open',
-          { occurredAtIso: incident.opened_at, lastNotifiedAtIso: null },
-        )
-        if (!attempted) continue
-        counts.caughtUp++
-        // Stamping is what stops the same incident catching up again on the
-        // next sweep: last_notified_at is now inside no window.
-        const { error: stampError } = await db
-          .from('incidents')
-          .update({ last_notified_at: new Date().toISOString() })
-          .eq('id', incident.id)
-        if (stampError) {
-          logError('cron.incidents.stamp_failed', 'failed', {
-            error: stampError.message,
+      alerts.queue.add(async () => {
+        try {
+          const { attempted } = await notifyIncidentEvent(
+            settings,
+            { name: monitor.name, url: monitor.url },
+            'open',
+            { occurredAtIso: incident.opened_at, lastNotifiedAtIso: null },
+          )
+          if (!attempted) return
+          counts.caughtUp++
+          // Stamping is what stops the same incident catching up again on
+          // the next sweep: last_notified_at is now inside no window.
+          const { error: stampError } = await db
+            .from('incidents')
+            .update({ last_notified_at: new Date().toISOString() })
+            .eq('id', incident.id)
+          if (stampError) {
+            logError('cron.incidents.stamp_failed', 'failed', {
+              error: stampError.message,
+            })
+          }
+        } catch (err) {
+          counts.failed++
+          logError('cron.suppression.catchup_failed', 'failed', {
+            error: errorName(err),
           })
         }
-      } catch (err) {
-        counts.failed++
-        logError('cron.suppression.catchup_failed', 'failed', {
-          error: errorName(err),
-        })
-      }
+      })
     }
   } catch (err) {
     counts.failed++
@@ -645,8 +730,9 @@ async function runDailyDigests(
   db: Db,
   nowMs: number,
   baseUrl: string,
-): Promise<{ due: number; sent: number; quiet: number; failed: number }> {
-  const counts = { due: 0, sent: 0, quiet: 0, failed: 0 }
+  stopAtMs: number,
+): Promise<{ due: number; sent: number; quiet: number; failed: number; deferred: number }> {
+  const counts = { due: 0, sent: 0, quiet: 0, failed: 0, deferred: 0 }
 
   const { data: rows, error } = await db
     .from('org_notification_settings')
@@ -732,6 +818,14 @@ async function runDailyDigests(
     if (!due) continue
     counts.due++
 
+    // Out of time for this sweep (NOTIFY_STOP_AFTER_MS). Nothing is stamped,
+    // so this digest is still owed and the next sweep, five minutes on,
+    // sends it. Counted, and logged once below.
+    if (Date.now() >= stopAtMs) {
+      counts.deferred++
+      continue
+    }
+
     try {
       const data = await gatherDigestData(
         db,
@@ -758,11 +852,16 @@ async function runDailyDigests(
       // swallows provider failures, which would let a failed send stamp the
       // ledger and lose the day's digest silently. Reporting the outcome is
       // what makes "a failed send is retried on the next sweep" true.
-      const result = await sendAlertEmailResult({
-        to,
-        subject: email.subject,
-        text: email.text,
-      })
+      //
+      // The send is waited on for as long as an alert channel is and no
+      // longer: the email client has no timeout of its own, and this runs
+      // ahead of the heartbeat stamp. A send that passes the ceiling counts
+      // as failed, so it is retried on the next sweep. If that slow send did
+      // land after all, the org gets the day's digest twice; that is the
+      // price, and it is the better side to be wrong on.
+      const result = await sendWithinCeiling(
+        sendAlertEmailResult({ to, subject: email.subject, text: email.text }),
+      )
       if (!result.ok) {
         counts.failed++
         logError('cron.digest.send_failed', 'rejected', { reason: result.reason })
@@ -778,7 +877,29 @@ async function runDailyDigests(
     }
   }
 
+  if (counts.deferred > 0) {
+    logError('cron.digest.deferred', 'skipped', { digests: counts.deferred })
+  }
+
   return counts
+}
+
+/** One digest send, or a failure once it has taken as long as a channel may. */
+async function sendWithinCeiling(
+  send: ReturnType<typeof sendAlertEmailResult>,
+): ReturnType<typeof sendAlertEmailResult> {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const ceiling = new Promise<{ ok: false; reason: string }>((resolve) => {
+    timer = setTimeout(
+      () => resolve({ ok: false, reason: 'The send took too long.' }),
+      CHANNEL_TIMEOUT_MS,
+    )
+  })
+  try {
+    return await Promise.race([send, ceiling])
+  } finally {
+    clearTimeout(timer)
+  }
 }
 
 /** The dedup ledger write. Service role only; no user session can touch it. */
@@ -972,6 +1093,11 @@ async function runSweep(request: Request) {
   let down = 0
   const incidentCounts = { opened: 0, reopened: 0, resolved: 0 }
   const failures: string[] = []
+  const alerts: SweepAlerts = {
+    queue: createDeliveryQueue({ concurrency: ALERT_CONCURRENCY }),
+    incidentIds: new Set(),
+  }
+  const notifyStopAtMs = now + NOTIFY_STOP_AFTER_MS
 
   for (let i = 0; i < due.length; i += BATCH_SIZE) {
     const batch = due.slice(i, i + BATCH_SIZE)
@@ -1052,6 +1178,7 @@ async function runSweep(request: Request) {
       try {
         const applied = await applyIncidentAction(
           db,
+          alerts,
           monitor,
           action,
           settingsByOrg.get(monitor.org_id),
@@ -1067,7 +1194,8 @@ async function runSweep(request: Request) {
 
       // Certificate expiry, after the incident work: warnings ride the same
       // sweep and fold their ledger into the same status update below.
-      const certColumns = await evaluateCertExpiry(
+      const certColumns = evaluateCertExpiry(
+        alerts,
         monitor,
         outcome.certExpiresAt,
         now,
@@ -1119,18 +1247,42 @@ async function runSweep(request: Request) {
 
   // Maintenance window catch up, before the digest so a caught up incident
   // is already stamped when the digest reads the day. Never fails the sweep.
-  const catchUp = await runSuppressionCatchUp(db, now)
+  const catchUp = await runSuppressionCatchUp(db, now, alerts)
+
+  // The one place the sweep waits for alerts, and only now: every check is
+  // recorded, every incident and certificate ledger is written, the pruning
+  // and the rollups are done. The wait is the smaller of the alert budget and
+  // what is left before the stop mark, so a sweep whose checks ran long
+  // waits less, and one past the mark does not wait at all.
+  const alertBudgetMs = Math.max(0, Math.min(ALERT_BUDGET_MS, notifyStopAtMs - Date.now()))
+  const delivery = await alerts.queue.drain(alertBudgetMs)
+  if (delivery.dropped > 0 || delivery.unfinished > 0) {
+    // Reported: these alerts are not sent again, so this line is the only
+    // record that somebody was not told. One line per sweep, counts only.
+    logError(
+      'cron.alerts.budget_spent',
+      'skipped',
+      {
+        dropped: delivery.dropped,
+        unfinished: delivery.unfinished,
+        finished: delivery.finished,
+        waited_ms: alertBudgetMs,
+      },
+      { report: true },
+    )
+  }
 
   // The daily digest, last: it reads what the work above has just settled, and
   // it can never fail the sweep. Its own errors are counted and logged inside.
-  const digests = await runDailyDigests(db, now, requestBaseUrl(request))
+  const digests = await runDailyDigests(db, now, requestBaseUrl(request), notifyStopAtMs)
 
   // No cloud cost step here any more. The Azure and AWS pulls used to run at
   // this point, between the digest and the heartbeat, and a slow cloud could
   // hold the sweep until the platform stopped it with the heartbeat still
   // unwritten. They are their own scheduled job now, with their own
   // heartbeat (/api/cron/collect-costs, decision log 2026-12-26). Nothing
-  // between here and the stamp below leaves the platform.
+  // between here and the stamp below leaves the platform, and the alerts and
+  // digests above stopped at their own limits.
 
   if (failures.length > 0) {
     // Reported to the operator channel: this is the platform failing, not one
@@ -1158,10 +1310,14 @@ async function runSweep(request: Request) {
     incidents_resolved: incidentCounts.resolved,
     suppression_caught_up: catchUp.caughtUp,
     suppression_failed: catchUp.failed,
+    alerts_started: delivery.started,
+    alerts_dropped: delivery.dropped,
+    alerts_unfinished: delivery.unfinished,
     digests_due: digests.due,
     digests_sent: digests.sent,
     digests_quiet: digests.quiet,
     digests_failed: digests.failed,
+    digests_deferred: digests.deferred,
   })
 
   return NextResponse.json({
@@ -1170,6 +1326,7 @@ async function runSweep(request: Request) {
     up,
     down,
     incidents: incidentCounts,
+    alerts: delivery,
     digests,
     failures: failures.length,
   })
