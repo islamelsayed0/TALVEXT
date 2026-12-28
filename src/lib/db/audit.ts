@@ -247,7 +247,12 @@ export function auditDetailSummary(entry: {
       const endsAt = detailString(entry.detail, 'ends_at')
       const until = endsAt ? formatWaiverDate(endsAt) : ''
       const parts = [`${plan} plan`, until ? `until ${until}` : 'no end date']
-      if (detailBoolean(entry.detail, 'managed_ai')) parts.push('managed AI answers included')
+      // Basic includes no managed AI answers, so a row that carries the flag
+      // for Basic (written before migration 036 refused the pair) is not
+      // shown claiming them.
+      if (detailBoolean(entry.detail, 'managed_ai') && detailString(entry.detail, 'plan') !== 'basic') {
+        parts.push('managed AI answers included')
+      }
       return parts.join(', ')
     }
     case 'plan_waiver_revoked': {

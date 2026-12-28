@@ -58,6 +58,18 @@ describe('auditDetailSummary', () => {
     ).toBe('Pro plan')
   })
 
+  it('never says managed AI came with a Basic waiver, which includes none', () => {
+    // A row written before migration 036 refused the pair can still carry
+    // the flag, and the audit log cannot be edited. Basic gives no managed
+    // AI answers on any footing, so the line must not claim them.
+    expect(
+      auditDetailSummary({
+        action: 'plan_waived',
+        detail: { grant_id: 'g1', plan: 'basic', ends_at: null, managed_ai: true },
+      }),
+    ).toBe('Basic plan, no end date')
+  })
+
   it('a waiver row with a plan it does not know says nothing rather than guess', () => {
     for (const detail of [{}, { plan: 'enterprise' }, { plan: 7 }, null, []]) {
       expect(auditDetailSummary({ action: 'plan_waived', detail })).toBe('')

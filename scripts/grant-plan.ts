@@ -3,9 +3,10 @@
  * 2026-12-27). Schools, charities and other nonprofits may use Talvext with
  * the price waived, each one approved by hand; this script is the hand.
  *
- *   npm run grant-plan -- grant  --org <slug or id> --plan pro --reason "..." --confirm
- *   npm run grant-plan -- revoke --org <slug or id> --reason "..." --confirm
+ *   npm run grant-plan -- grant  --org <slug or id> --plan pro --reason "..."
+ *   npm run grant-plan -- revoke --org <slug or id> --reason "..."
  *   npm run grant-plan -- list   [--org <slug or id>]
+ *   then the command each rehearsal prints, which ends in --confirm
  *
  * Options for grant:
  *   --plan <basic|pro|business>   the plan to give
@@ -13,12 +14,14 @@
  *                                 for no end date
  *   --managed-ai                  include the plan's managed AI answers, which
  *                                 run on the platform key at the operator's
- *                                 cost. Off unless this flag is given
+ *                                 cost. Off unless this flag is given. Refused
+ *                                 with --plan basic, which includes none
  * Options for grant and revoke:
  *   --reason "<text>"             required. The organization's members can
  *                                 read a grant's reason, so write it for them
  *   --by "<name>"                 who approved it. Defaults to "Talvext operator"
- *   --confirm                     required to change anything
+ *   --confirm                     required to change anything, and then --org
+ *                                 must be an id, not a slug
  *
  * --org takes any of the three handles an organization has: its status page
  * slug, its Clerk organization id (org_...), or its internal uuid.
@@ -26,6 +29,14 @@
  * WITHOUT --confirm NOTHING IS WRITTEN. The script looks the organization
  * up, prints exactly what it would do, and stops with a non zero exit. That
  * is the default on purpose: the first run of any command is a rehearsal.
+ *
+ * WITH --confirm THE ORGANIZATION MUST BE NAMED BY AN ID, never by its slug
+ * (docs/DECISIONS.md 2026-12-28). A slug belongs to whoever holds it today:
+ * an admin can change it, and another organization can then take it. So a
+ * rehearsal by slug and a confirmed run by the same slug could reach two
+ * different organizations. The rehearsal therefore ends by printing the
+ * exact command to run, with the organization's internal uuid in it, and a
+ * confirmed run by slug is refused and prints the same.
  *
  * Reads NEXT_PUBLIC_SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY from
  * .env.local (via node --env-file-if-exists) or the shell, and prints which
@@ -56,6 +67,7 @@ import {
   type GrantWithOrg,
   type NewGrant,
   type OrgForGrant,
+  type OrgMatch,
 } from '../src/lib/db/plan-grants'
 import type { Database, GrantablePlan, OrgPlanGrant } from '../src/lib/db/types'
 
@@ -214,6 +226,15 @@ export function parseArgs(argv: string[], now: Date = new Date()): Command {
         : '--plan is required: basic, pro or business.',
     )
   }
+  // Basic includes no managed AI answers on any footing, paid or waived, so
+  // the flag would give nothing while the grant and the organization's audit
+  // log went on saying it did. Refused here, and by a check on the table
+  // (migration 036).
+  if (plan === 'basic' && bare.has('--managed-ai')) {
+    throw new UsageError(
+      '--managed-ai does not apply to --plan basic. Basic includes no managed AI answers, so the flag would give nothing. Leave it out, or grant pro or business.',
+    )
+  }
   const until = values.get('--until')
   return {
     kind,
@@ -232,7 +253,7 @@ export function parseArgs(argv: string[], now: Date = new Date()): Command {
 // `store`, so a test hands in a fake and proves what was and was not written.
 
 export type GrantStore = {
-  findOrganization: (ref: string) => Promise<OrgForGrant | null>
+  findOrganization: (ref: string) => Promise<OrgMatch>
   readOpenGrant: (orgId: string) => Promise<OrgPlanGrant | null>
   listGrants: (scope: { orgId: string } | { openOnly: true }) => Promise<GrantWithOrg[]>
   insertGrant: (grant: NewGrant) => Promise<OrgPlanGrant>
@@ -279,15 +300,87 @@ function describeGrant(grant: OrgPlanGrant, now: Date): string {
   )
 }
 
-const NOT_CONFIRMED = 'Nothing was changed. Run the same command with --confirm to do it.'
+/** One argument, quoted so a shell hands it back unchanged whatever is in
+ * it. Single quotes stop every expansion; the one thing they cannot hold is
+ * a single quote, which is closed, escaped and reopened. */
+export function shellQuote(value: string): string {
+  return `'${value.replaceAll("'", `'\\''`)}'`
+}
+
+/**
+ * The exact command that does what was just described, naming the
+ * organization by its internal uuid. Built from the parsed command, not from
+ * what was typed, so it says the same thing the rehearsal printed.
+ */
+export function confirmCommand(command: GrantCommand | RevokeCommand, orgId: string): string {
+  const parts = ['npm run grant-plan --', command.kind, '--org', orgId]
+  if (command.kind === 'grant') {
+    parts.push('--plan', command.plan)
+    // endsAt is the last instant of the day --until named, in UTC.
+    if (command.endsAt) parts.push('--until', command.endsAt.slice(0, 10))
+    if (command.managedAi) parts.push('--managed-ai')
+  }
+  parts.push('--reason', shellQuote(command.reason))
+  if (command.by !== DEFAULT_OPERATOR) parts.push('--by', shellQuote(command.by))
+  parts.push('--confirm')
+  return parts.join(' ')
+}
+
+/**
+ * Finds the organization a command names and says what was found. Answers
+ * the organization and the handle it was found by, or the exit code to stop
+ * with when there is nothing safe to act on.
+ */
+async function locate(
+  ref: string,
+  deps: RunDeps,
+  changes: boolean,
+): Promise<{ org: OrgForGrant; bySlug: boolean } | number> {
+  const { store, print } = deps
+  const match = await store.findOrganization(ref)
+  const unchanged = changes ? ' Nothing was changed.' : ''
+  if (match.kind === 'none') {
+    print(`No organization matches "${ref}".${unchanged}`)
+    return EXIT.failed
+  }
+  if (match.kind === 'ambiguous') {
+    print(`"${ref}" names two organizations.`)
+    print(`It is the id of: ${describeOrg(match.byId)}`)
+    print(`It is the status page slug of: ${describeOrg(match.bySlug)}`)
+    print(`Name the one you mean by its Clerk id (org_...).${unchanged}`)
+    return EXIT.failed
+  }
+  return { org: match.org, bySlug: match.matchedBy === 'status_page_slug' }
+}
+
+/**
+ * The end of a grant or revoke that must not write: a rehearsal, or a
+ * confirmed run that named the organization by its slug. Both end the same
+ * way, with the one command that is safe to run.
+ */
+function refuse(
+  command: GrantCommand | RevokeCommand,
+  org: OrgForGrant,
+  bySlug: boolean,
+  print: RunDeps['print'],
+): number {
+  if (command.confirm && bySlug) {
+    print(
+      'Nothing was changed. A change must name the organization by its id, not its status page slug: a slug can be changed, and then taken by another organization.',
+    )
+    print('To do it, run exactly this:')
+  } else {
+    print('Nothing was changed. To do it, run exactly this, which names the organization by its id:')
+  }
+  print(`  ${confirmCommand(command, org.id)}`)
+  return EXIT.refused
+}
 
 async function runGrant(command: GrantCommand, deps: RunDeps): Promise<number> {
   const { store, print, now } = deps
-  const org = await store.findOrganization(command.org)
-  if (!org) {
-    print(`No organization matches "${command.org}". Nothing was changed.`)
-    return EXIT.failed
-  }
+  const found = await locate(command.org, deps, true)
+  if (typeof found === 'number') return found
+  const { org, bySlug } = found
   const open = await store.readOpenGrant(org.id)
   if (open && !hasEnded(open, now)) {
     print(`Organization: ${describeOrg(org)}`)
@@ -310,10 +403,7 @@ async function runGrant(command: GrantCommand, deps: RunDeps): Promise<number> {
   print(`Reason, readable by the organization: ${command.reason}`)
   print(`Granted by: ${command.by}`)
 
-  if (!command.confirm) {
-    print(NOT_CONFIRMED)
-    return EXIT.refused
-  }
+  if (!command.confirm || bySlug) return refuse(command, org, bySlug, print)
 
   if (open) {
     await store.revokeGrant(open.id, {
@@ -336,11 +426,9 @@ async function runGrant(command: GrantCommand, deps: RunDeps): Promise<number> {
 
 async function runRevoke(command: RevokeCommand, deps: RunDeps): Promise<number> {
   const { store, print, now } = deps
-  const org = await store.findOrganization(command.org)
-  if (!org) {
-    print(`No organization matches "${command.org}". Nothing was changed.`)
-    return EXIT.failed
-  }
+  const found = await locate(command.org, deps, true)
+  if (typeof found === 'number') return found
+  const { org, bySlug } = found
   const open = await store.readOpenGrant(org.id)
   print(`Organization: ${describeOrg(org)}`)
   if (!open) {
@@ -352,10 +440,7 @@ async function runRevoke(command: RevokeCommand, deps: RunDeps): Promise<number>
   print(`Revoked by: ${command.by}`)
   print('From that moment the organization is on whatever plan it pays for, or the Free tier.')
 
-  if (!command.confirm) {
-    print(NOT_CONFIRMED)
-    return EXIT.refused
-  }
+  if (!command.confirm || bySlug) return refuse(command, org, bySlug, print)
 
   const revoked = await store.revokeGrant(open.id, {
     revokedBy: command.by,
@@ -380,11 +465,10 @@ async function runList(command: ListCommand, deps: RunDeps): Promise<number> {
     }
     return EXIT.ok
   }
-  const org = await store.findOrganization(command.org)
-  if (!org) {
-    print(`No organization matches "${command.org}".`)
-    return EXIT.failed
-  }
+  // A read, so a slug is as good a handle as any.
+  const found = await locate(command.org, deps, false)
+  if (typeof found === 'number') return found
+  const { org } = found
   const grants = await store.listGrants({ orgId: org.id })
   print(`Organization: ${describeOrg(org)}`)
   print(grants.length === 0 ? 'It has never had a grant.' : `Grants, newest first: ${grants.length}`)
@@ -404,10 +488,11 @@ export async function run(command: Command, deps: RunDeps): Promise<number> {
 
 const USAGE = [
   'Usage:',
-  '  npm run grant-plan -- grant  --org <slug or id> --plan <basic|pro|business> --reason "..." [--until YYYY-MM-DD] [--managed-ai] [--by "name"] --confirm',
-  '  npm run grant-plan -- revoke --org <slug or id> --reason "..." [--by "name"] --confirm',
+  '  npm run grant-plan -- grant  --org <slug or id> --plan <basic|pro|business> --reason "..." [--until YYYY-MM-DD] [--managed-ai] [--by "name"]',
+  '  npm run grant-plan -- revoke --org <slug or id> --reason "..." [--by "name"]',
   '  npm run grant-plan -- list   [--org <slug or id>]',
-  'Without --confirm, grant and revoke print what they would do and change nothing.',
+  'Without --confirm, grant and revoke print what they would do, change nothing, and print the exact command that does it.',
+  'With --confirm, --org must be an id (the uuid or org_...), never a slug.',
 ].join('\n')
 
 /** The host of the database, for the operator to read before anything is
