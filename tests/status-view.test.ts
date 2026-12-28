@@ -9,6 +9,8 @@ import {
   isPublicStatusPage,
   isValidStatusSlug,
   lastDays,
+  monitorUptimeView,
+  uptimeWindow,
 } from '../src/lib/status/status-view'
 
 describe('isValidStatusSlug (mirrors the migration 011 check constraint)', () => {
@@ -110,6 +112,81 @@ describe('lastDays and buildHeatmap', () => {
     // 99.5% is partial, not up: the up bucket is 99.99% and above.
     expect(cells.map((c) => c.tone)).toEqual(['none', 'partial', 'none'])
     expect(cells[1].uptime).toBe(99.5)
+  })
+})
+
+describe('uptimeWindow', () => {
+  it('is exactly count days, ending at and counting the reference day', () => {
+    const w = uptimeWindow('2026-12-27', 90)
+    expect(w.days).toHaveLength(90)
+    expect(w.firstDay).toBe('2026-09-29')
+    expect(w.lastDay).toBe('2026-12-27')
+    expect(w.days[0]).toBe(w.firstDay)
+    expect(w.days.at(-1)).toBe(w.lastDay)
+    // Ninety days back from the reference day is day ninety one, and is out.
+    expect(w.days).not.toContain('2026-09-28')
+  })
+
+  it('crosses a year end and a leap day without losing or adding a day', () => {
+    expect(uptimeWindow('2027-01-01', 3).days).toEqual(['2026-12-30', '2026-12-31', '2027-01-01'])
+    const leap = uptimeWindow('2028-03-01', 90)
+    expect(leap.days).toHaveLength(90)
+    expect(leap.days).toContain('2028-02-29')
+    expect(new Set(leap.days).size).toBe(90)
+  })
+})
+
+describe('monitorUptimeView (the figure and the heatmap are one set of rows)', () => {
+  const window = uptimeWindow('2026-12-27', 90)
+  const row = (day: string, uptime_percent: number, check_count: number) => ({
+    day,
+    uptime_percent,
+    check_count,
+  })
+
+  it('works the figure out from exactly the rows that fill a cell', () => {
+    const rollups = [
+      row('2026-12-27', 100, 288),
+      row('2026-12-26', 50, 288),
+      row('2026-11-01', 90, 100),
+      // Day ninety one. The old lower bound let this row in, and the figure
+      // counted it while the heatmap had no cell for it.
+      row('2026-09-28', 0, 288),
+      // Nor a day that has not happened.
+      row('2026-12-28', 0, 288),
+    ]
+
+    const { uptime, cells } = monitorUptimeView(rollups, window)
+
+    expect(cells).toHaveLength(90)
+    expect(cells.map((c) => c.day)).toEqual(window.days)
+    const filled = cells.filter((c) => c.uptime !== null)
+    expect(filled.map((c) => c.day)).toEqual(['2026-11-01', '2026-12-26', '2026-12-27'])
+
+    // The headline is the weighted mean of the filled cells and nothing else.
+    const fromCells = aggregateUptime(
+      filled.map((c) => ({
+        uptime_percent: c.uptime!,
+        check_count: rollups.find((r) => r.day === c.day)!.check_count,
+      })),
+    )
+    expect(uptime).toBe(fromCells)
+    expect(uptime).toBeCloseTo((100 * 288 + 50 * 288 + 90 * 100) / (288 + 288 + 100), 10)
+    // With the two rows outside the window counted it would have been far lower.
+    expect(uptime).not.toBeCloseTo(aggregateUptime(rollups)!, 5)
+  })
+
+  it('has no figure when no cell is filled, even if rows exist outside the window', () => {
+    const { uptime, cells } = monitorUptimeView([row('2026-09-28', 100, 288)], window)
+    expect(uptime).toBeNull()
+    expect(cells.every((c) => c.tone === 'none')).toBe(true)
+  })
+
+  it('gives each cell the same tone buildHeatmap gives it', () => {
+    const rollups = [row('2026-12-27', 100, 10), row('2026-12-20', 97, 10), row('2026-12-01', 10, 10)]
+    expect(monitorUptimeView(rollups, window).cells).toEqual(
+      buildHeatmap(rollups, '2026-12-27', 90),
+    )
   })
 })
 
