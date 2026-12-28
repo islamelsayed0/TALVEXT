@@ -15,8 +15,14 @@ import {
 import { getEntitlements } from '@/lib/billing/entitlements'
 import { ensurePortalConfiguration } from '@/lib/billing/portal-config'
 import { createStripeClient } from '@/lib/billing/stripe'
+import { coveredByWaiver } from '@/lib/billing/waiver-view'
 import { createAdminClient } from '@/lib/db/admin'
-import { billingOrgUuid, recordClickwrapAcceptance } from '@/lib/db/billing'
+import {
+  billingOrgUuid,
+  claimCheckoutSession,
+  readCheckoutSessionId,
+  recordClickwrapAcceptance,
+} from '@/lib/db/billing'
 import { getActiveOrgViewer } from '@/lib/auth/org-viewer'
 import { errorName, logError } from '@/lib/log'
 
@@ -34,6 +40,18 @@ import { errorName, logError } from '@/lib/log'
  * Failures reach the screen through the query string (the settings actions
  * pattern); Stripe error text never does, because it can quote request
  * details. The generic copy is honest about what did not happen.
+ *
+ * Two rules added with migration 036 (docs/DECISIONS.md 2026-12-28), both
+ * decided HERE and not on the page, because a page can be hours old by the
+ * time its form is submitted:
+ *
+ *   - A waiver that gives the plan leaves nothing to buy. Checkout and
+ *     adding the add on are refused; removing an add on already paid for is
+ *     not.
+ *   - An organization has one open checkout. The session is recorded on its
+ *     billing row, a second admin is handed the same session, and a session
+ *     that was paid a moment ago stops a second one being opened while the
+ *     webhook is still on its way.
  */
 
 const PAGE = '/dashboard/settings/billing'
@@ -51,6 +69,55 @@ async function returnBase(): Promise<string> {
 
 const GENERIC_CHECKOUT_FAILURE =
   'Checkout could not be started and nothing was charged. Try again in a moment; if it keeps failing, tell us on the Get Help page.'
+
+const WAIVED_NOTHING_TO_BUY =
+  'The plan for this organization is waived, so there is nothing to pay for. Nothing was charged.'
+
+const WAIVED_ADDON_NOT_ADDED =
+  'The plan for this organization is waived, so the add on was not added and nothing was charged.'
+
+type HeldSession =
+  | { state: 'open'; url: string; choice: string | null }
+  | { state: 'paid' }
+  | { state: 'closed' }
+
+/**
+ * What became of the checkout session the billing row holds.
+ *
+ *   open    it can still be paid, and this is its address.
+ *   paid    it was completed and its subscription is alive, so the webhook
+ *           is about to land the plan. Nothing new may be opened.
+ *   closed  it expired, or was completed for a subscription that has since
+ *           ended, or Stripe no longer has it. The slot is free to reuse.
+ *
+ * The subscription is read with the session because "completed" alone would
+ * lock an organization out for good if that subscription never came alive.
+ */
+async function readHeldSession(
+  stripe: ReturnType<typeof createStripeClient>,
+  sessionId: string,
+): Promise<HeldSession> {
+  let session
+  try {
+    session = await stripe.checkout.sessions.retrieve(sessionId, { expand: ['subscription'] })
+  } catch (err) {
+    if ((err as { code?: unknown } | null)?.code === 'resource_missing') return { state: 'closed' }
+    throw err
+  }
+  if (session.status === 'open' && session.url) {
+    return { state: 'open', url: session.url, choice: session.metadata?.choice ?? null }
+  }
+  if (session.status === 'complete') {
+    const sub = session.subscription
+    const ended =
+      !sub ||
+      typeof sub === 'string' ||
+      sub.status === 'canceled' ||
+      sub.status === 'incomplete_expired'
+    return ended ? { state: 'closed' } : { state: 'paid' }
+  }
+  return { state: 'closed' }
+}
 
 export async function startCheckoutAction(formData: FormData): Promise<void> {
   const viewer = await getActiveOrgViewer()
@@ -76,6 +143,11 @@ export async function startCheckoutAction(formData: FormData): Promise<void> {
         'This organization already has a plan. Plan changes and cancellation live in Manage billing.',
       )
     }
+    // The billing screen offers no plan while a waiver gives one. A form
+    // that was already open when the waiver was granted still posts here.
+    if (coveredByWaiver(entitlements)) {
+      throw new CheckoutValidationError(WAIVED_NOTHING_TO_BUY)
+    }
 
     const db = createAdminClient()
     const orgUuid = await billingOrgUuid(db, clerkOrgId)
@@ -92,33 +164,80 @@ export async function startCheckoutAction(formData: FormData): Promise<void> {
 
     const stripe = createStripeClient()
     const keys = lookupKeysForSelection(selection)
-    const { data: prices } = await stripe.prices.list({ lookup_keys: keys, limit: 10 })
-    const priceByKey = new Map(prices.map((p) => [p.lookup_key, p.id]))
-    const lineItems = keys.map((key) => {
-      const priceId = priceByKey.get(key)
-      if (!priceId) throw new Error(`price missing for lookup key ${key}`)
-      return { price: priceId, quantity: 1 }
-    })
+    // What was chosen, as one word, stamped on the session so a later
+    // attempt can tell whether the open session is for the same thing.
+    const choice = keys.join('+')
 
-    const base = await returnBase()
-    const session = await stripe.checkout.sessions.create({
-      mode: 'subscription',
-      line_items: lineItems,
-      // The org id rides on the session AND the subscription so the webhook
-      // can attribute either event shape (stripe-sync.ts).
-      client_reference_id: clerkOrgId,
-      metadata: { clerk_org_id: clerkOrgId },
-      subscription_data: { metadata: { clerk_org_id: clerkOrgId } },
-      // Reuse the org's customer if one exists (a canceled subscriber coming
-      // back), so their invoice history stays in one place.
-      ...(entitlements.stripeCustomerId
-        ? { customer: entitlements.stripeCustomerId }
-        : {}),
-      success_url: `${base}${PAGE}?checkout=success`,
-      cancel_url: `${base}${PAGE}?checkout=canceled`,
-    })
-    if (!session.url) throw new Error('checkout session has no url')
-    checkoutUrl = session.url
+    // One open checkout per organization. Whatever session the billing row
+    // holds is looked at first.
+    const heldId = await readCheckoutSessionId(db, orgUuid)
+    const held = heldId ? await readHeldSession(stripe, heldId) : null
+    if (held?.state === 'paid') {
+      throw new CheckoutValidationError(
+        'A checkout for this organization was paid a moment ago. The plan appears here as soon as Stripe confirms it.',
+      )
+    }
+    if (held?.state === 'open' && held.choice === choice) {
+      // Another admin, or this one in another tab, already started the same
+      // checkout. Both finish the one session.
+      checkoutUrl = held.url
+    } else {
+      if (held?.state === 'open' && heldId) {
+        // Open, but for a different choice. It is closed first, so the old
+        // tab cannot be paid beside the new one. If Stripe will not close it
+        // (it was paid in this very moment), nothing new is opened.
+        try {
+          await stripe.checkout.sessions.expire(heldId)
+        } catch {
+          throw new CheckoutValidationError(
+            'Another checkout for this organization is still open. Finish or close it, then try again.',
+          )
+        }
+      }
+
+      const { data: prices } = await stripe.prices.list({ lookup_keys: keys, limit: 10 })
+      const priceByKey = new Map(prices.map((p) => [p.lookup_key, p.id]))
+      const lineItems = keys.map((key) => {
+        const priceId = priceByKey.get(key)
+        if (!priceId) throw new Error(`price missing for lookup key ${key}`)
+        return { price: priceId, quantity: 1 }
+      })
+
+      const base = await returnBase()
+      const session = await stripe.checkout.sessions.create({
+        mode: 'subscription',
+        line_items: lineItems,
+        // The org id rides on the session AND the subscription so the webhook
+        // can attribute either event shape (stripe-sync.ts).
+        client_reference_id: clerkOrgId,
+        metadata: { clerk_org_id: clerkOrgId, choice },
+        subscription_data: { metadata: { clerk_org_id: clerkOrgId } },
+        // Reuse the org's customer if one exists (a canceled subscriber coming
+        // back), so their invoice history stays in one place.
+        ...(entitlements.stripeCustomerId
+          ? { customer: entitlements.stripeCustomerId }
+          : {}),
+        success_url: `${base}${PAGE}?checkout=success`,
+        cancel_url: `${base}${PAGE}?checkout=canceled`,
+      })
+      if (!session.url) throw new Error('checkout session has no url')
+
+      // The claim. If another admin claimed the slot between the read above
+      // and here, this session loses: it is expired, and its address is
+      // never sent to a browser, so it can never be paid.
+      const won = await claimCheckoutSession(db, orgUuid, heldId, session.id)
+      if (!won) {
+        try {
+          await stripe.checkout.sessions.expire(session.id)
+        } catch {
+          // Nobody holds its address, and Stripe expires it within a day.
+        }
+        throw new CheckoutValidationError(
+          'Another admin started checkout for this organization a moment ago. Try again to continue with it.',
+        )
+      }
+      checkoutUrl = session.url
+    }
   } catch (err) {
     if (err instanceof CheckoutValidationError) {
       failure = err.message
@@ -205,6 +324,13 @@ export async function setAiAddonAction(formData: FormData): Promise<void> {
       throw new CheckoutValidationError(
         'Sort the payment state out under Manage billing first, then change the add on.',
       )
+    }
+    // Adding is a purchase, and a waiver that gives the plan leaves nothing
+    // to buy. The confirm page may have been opened before the waiver was
+    // granted, so the rule is held here. Removing is never refused: it is
+    // how an organization stops paying for what it no longer needs.
+    if (enable && coveredByWaiver(entitlements)) {
+      throw new CheckoutValidationError(WAIVED_ADDON_NOT_ADDED)
     }
 
     const stripe = createStripeClient()

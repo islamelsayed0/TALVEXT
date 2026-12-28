@@ -10,6 +10,7 @@ import {
 } from '@/lib/billing/checkout-rules'
 import { getEntitlements } from '@/lib/billing/entitlements'
 import { createStripeClient } from '@/lib/billing/stripe'
+import { coveredByWaiver } from '@/lib/billing/waiver-view'
 
 import { formatUtc, ghostButton, primaryButton } from '../../../monitors/ui'
 import { setAiAddonAction } from '../actions'
@@ -119,7 +120,12 @@ export default async function AddonConfirmPage({
     entitlements.status !== 'active' ||
     !entitlements.stripeSubscriptionId ||
     !entitlements.stripeCustomerId ||
-    entitlements.aiAddon === enable
+    entitlements.aiAddon === enable ||
+    // A waiver that gives the plan leaves nothing to buy. The billing screen
+    // stops offering the add on then, and this page, which may have been
+    // opened before the waiver was granted, checks again. Removing an add on
+    // already paid for stays open.
+    (enable && coveredByWaiver(entitlements))
   ) {
     redirect(PAGE)
   }
