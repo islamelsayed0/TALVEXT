@@ -26,6 +26,7 @@ import {
   preflight,
   type TestClient,
 } from './local-stack'
+import { STRIPE_UNTOUCHED, stripeStandIn } from './stripe-stand-in'
 
 // Isolation proof for plan grants (migration 033, docs/DECISIONS.md
 // 2026-12-27): a plan the operator gives one organization with the price
@@ -37,6 +38,9 @@ import {
 //     admins of the organization read it, in either Clerk claim shape;
 //     another organization reads nothing, even asking by id; a session with
 //     no organization reads nothing; anon holds no verb at all.
+//   - AND ONLY BY ITS CURRENT MEMBERS (migration 036): the token naming the
+//     organization is not enough. A person whose membership row is gone
+//     reads nothing, while their token still says they are in it.
 //   - NO USER SESSION CAN WRITE ONE: insert, update and delete are refused at
 //     the verb (42501) for the organization's own admin, for a member, and
 //     for anon. An organization cannot grant itself a plan, extend the one it
@@ -56,7 +60,10 @@ import {
 //   - AN ORGANIZATION THAT HOLDS A GRANT CAN STILL BE DELETED, through the
 //     real deletion path (clerk-sync.ts). The guard that refuses every other
 //     delete lets the cascade through, and a waived organization that also
-//     pays still has its subscription canceled before the row goes.
+//     pays still has its subscription canceled before the row goes, once,
+//     however many times the event is delivered.
+//   - BASIC WITH MANAGED AI ANSWERS CANNOT BE WRITTEN (migration 036): Basic
+//     includes none, so the pair would say something false.
 
 const runId = randomUUID()
 const slug = `grant-${runId.slice(0, 8)}`
@@ -71,6 +78,8 @@ const seed = {
   memberA: `user_grant_member_a_${runId}`,
   adminB: `user_grant_admin_b_${runId}`,
   multi: `user_grant_multi_${runId}`,
+  // Joins A and is removed again inside one test (migration 036).
+  formerA: `user_grant_former_a_${runId}`,
 }
 
 let service: TestClient
@@ -132,11 +141,8 @@ function event(type: string, object: unknown): Stripe.Event {
   } as unknown as Stripe.Event
 }
 
-const noRetrieve = {
-  retrieveSubscription: () => {
-    throw new Error('this test path must not call Stripe')
-  },
-}
+// What Stripe holds, as apart from what an event says (migration 036).
+const stripe = stripeStandIn()
 
 beforeAll(async () => {
   await preflight()
@@ -237,6 +243,65 @@ describe.each(CLAIM_SHAPES)('org_plan_grants reads (%s claim shape)', (shape) =>
     const byOrg = await b.from('org_plan_grants').select('id').eq('org_id', orgId.A)
     expect(byOrg.error).toBeNull()
     expect(byOrg.data).toEqual([])
+  })
+
+  it('a removed member reads nothing, while their token still names the organization', async () => {
+    // The finding migration 036 closes. Clerk mints a session token for a
+    // minute at a time, and the membership row is deleted by a webhook, so
+    // there is a window in which a person who was removed still carries a
+    // token naming the organization. The policy used to trust that claim
+    // alone.
+    const { error: joinErr } = await service
+      .from('org_members')
+      .insert({ org_id: orgId.A, clerk_user_id: seed.formerA, role: 'member' })
+    expect(joinErr).toBeNull()
+
+    // The same token before and after: nothing about the session changes.
+    const session = asUser(seed.formerA, seed.orgA.clerk_org_id, shape)
+    const asMember = await session.from('org_plan_grants').select('id')
+    expect(asMember.error).toBeNull()
+    expect(asMember.data).toEqual([{ id: grantAId }])
+
+    const { error: leaveErr } = await service
+      .from('org_members')
+      .delete()
+      .eq('org_id', orgId.A)
+      .eq('clerk_user_id', seed.formerA)
+    expect(leaveErr).toBeNull()
+
+    const afterRemoval = await session.from('org_plan_grants').select('id, plan, reason')
+    expect(afterRemoval.error).toBeNull()
+    expect(afterRemoval.data).toEqual([])
+    // Asking for it by id, or by the organization, finds nothing either.
+    expect((await session.from('org_plan_grants').select('id').eq('id', grantAId)).data).toEqual([])
+    expect((await session.from('org_plan_grants').select('id').eq('org_id', orgId.A)).data).toEqual([])
+
+    // The grant is still there, and people who are members still read it.
+    const still = await asUser(seed.memberA, seed.orgA.clerk_org_id, shape)
+      .from('org_plan_grants')
+      .select('id')
+    expect(still.data).toEqual([{ id: grantAId }])
+  })
+
+  it('a person who was never a member reads nothing, whatever role their token claims', async () => {
+    const stranger = `user_grant_stranger_${runId}`
+    for (const claimRole of ['member', 'admin'] as const) {
+      const { data, error } = await asUser(stranger, seed.orgA.clerk_org_id, shape, claimRole)
+        .from('org_plan_grants')
+        .select('id')
+      expect(error).toBeNull()
+      expect(data).toEqual([])
+    }
+  })
+
+  it('a member of another organization pointing their token at A reads nothing of A', async () => {
+    // B's admin is a real member, of B. A token that names A does not make
+    // them one of A's.
+    const { data, error } = await asUser(seed.adminB, seed.orgA.clerk_org_id, shape, 'admin')
+      .from('org_plan_grants')
+      .select('id')
+    expect(error).toBeNull()
+    expect(data).toEqual([])
   })
 
   it('a member of A carrying B as the active organization sees nothing of A', async () => {
@@ -464,6 +529,42 @@ describe('the table keeps its own history, even from the service role', () => {
     expect(data!.revoked_at).toBeNull()
     expect(data!.revoked_by).toBeNull()
     expect(data!.revoke_reason).toBeNull()
+  })
+
+  it('Basic with managed AI answers cannot be written, by the data layer or by hand', async () => {
+    // Basic includes no managed answers, so the pair would give nothing and
+    // the audit entry would say it gave something (migration 036). Org B has
+    // no grant, so only the constraint can be what refuses these.
+    await expect(
+      insertGrant(service, {
+        orgId: orgId.B,
+        plan: 'basic',
+        reason: 'Basic, with a flag that gives nothing',
+        grantedBy: OPERATOR,
+        includeManagedAi: true,
+        endsAt: null,
+      }),
+    ).rejects.toThrow()
+
+    const { error } = await service.from('org_plan_grants').insert({
+      org_id: orgId.B,
+      plan: 'basic',
+      reason: 'Basic, with a flag that gives nothing',
+      granted_by: OPERATOR,
+      include_managed_ai: true,
+    })
+    expect(error).not.toBeNull()
+    expect(error!.code).toBe('23514')
+    expect(error!.message).toContain('org_plan_grants_basic_has_no_managed_ai')
+
+    expect(await listGrants(service, { orgId: orgId.B })).toEqual([])
+    // And no audit entry claims a grant that was never made.
+    const { data: audit } = await service
+      .from('audit_log')
+      .select('id')
+      .eq('org_id', orgId.B)
+      .eq('action', 'plan_waived')
+    expect(audit).toEqual([])
   })
 
   it('a grant cannot be edited: not its plan, its term, its reason, or its managed AI flag', async () => {
@@ -697,18 +798,17 @@ describe('Stripe cannot erase a grant', () => {
   })
 
   it('a subscription below the grant does not lower it', async () => {
+    const paidBasic = subscription({
+      id: subId,
+      customer: custId,
+      clerkOrgId: seed.orgC.clerk_org_id,
+      lookupKey: 'talvext_basic_monthly',
+    })
+    stripe.holds(paidBasic)
     const result = await applyStripeEvent(
       service,
-      event(
-        'customer.subscription.created',
-        subscription({
-          id: subId,
-          customer: custId,
-          clerkOrgId: seed.orgC.clerk_org_id,
-          lookupKey: 'talvext_basic_monthly',
-        }),
-      ),
-      noRetrieve,
+      event('customer.subscription.created', paidBasic),
+      stripe.deps,
     )
     expect(result.action).toBe('subscription applied')
 
@@ -720,10 +820,19 @@ describe('Stripe cannot erase a grant', () => {
   })
 
   it('a failed payment and then a canceled subscription leave the granted plan in force', async () => {
+    stripe.holds({
+      ...subscription({
+        id: subId,
+        customer: custId,
+        clerkOrgId: seed.orgC.clerk_org_id,
+        lookupKey: 'talvext_basic_monthly',
+      }),
+      status: 'past_due',
+    })
     const failed = await applyStripeEvent(
       service,
       event('invoice.payment_failed', { id: `in_${runId}`, object: 'invoice', customer: custId }),
-      noRetrieve,
+      stripe.deps,
     )
     expect(failed.action).toBe('payment failure recorded')
     expect((await getEntitlements(seed.orgC.clerk_org_id, service)).plan).toBe('pro')
@@ -731,7 +840,8 @@ describe('Stripe cannot erase a grant', () => {
     const deleted = await applyStripeEvent(
       service,
       event('customer.subscription.deleted', { id: subId, object: 'subscription' }),
-      noRetrieve,
+      // A delete is final at Stripe: nothing is read back.
+      STRIPE_UNTOUCHED,
     )
     expect(deleted.action).toBe('subscription canceled')
 
@@ -819,20 +929,67 @@ describe('Stripe cannot erase a grant', () => {
 })
 
 describe('the operator script reads only what it asks for', () => {
-  it('finds an organization by each of its three handles, and by nothing else', async () => {
-    const expected = {
+  it('finds an organization by each of its three handles, says which one, and by nothing else', async () => {
+    const org = {
       id: orgId.A,
       name: seed.orgA.name,
       clerk_org_id: seed.orgA.clerk_org_id,
       status_page_slug: slug,
     }
-    expect(await findOrganization(service, orgId.A)).toEqual(expected)
-    expect(await findOrganization(service, seed.orgA.clerk_org_id)).toEqual(expected)
-    expect(await findOrganization(service, slug)).toEqual(expected)
+    // Which handle matched is part of the answer (migration 036): the two
+    // ids never move, and a slug can. The script refuses to write by slug.
+    expect(await findOrganization(service, orgId.A)).toEqual({ kind: 'one', org, matchedBy: 'id' })
+    expect(await findOrganization(service, seed.orgA.clerk_org_id)).toEqual({
+      kind: 'one',
+      org,
+      matchedBy: 'clerk_org_id',
+    })
+    expect(await findOrganization(service, slug)).toEqual({
+      kind: 'one',
+      org,
+      matchedBy: 'status_page_slug',
+    })
     // A name is not a handle: names are not unique.
-    expect(await findOrganization(service, seed.orgA.name)).toBeNull()
-    expect(await findOrganization(service, 'org_grant_nobody')).toBeNull()
-    expect(await findOrganization(service, randomUUID())).toBeNull()
+    expect(await findOrganization(service, seed.orgA.name)).toEqual({ kind: 'none' })
+    expect(await findOrganization(service, 'org_grant_nobody')).toEqual({ kind: 'none' })
+    expect(await findOrganization(service, randomUUID())).toEqual({ kind: 'none' })
+  })
+
+  it('a slug spelled like another organization\'s id is not silently read as either', async () => {
+    // The database allows it: a slug is lowercase letters, digits and
+    // dashes, and a uuid is exactly that. Organization B takes A's id as its
+    // status page slug.
+    const { error: takeErr } = await service
+      .from('organizations')
+      .update({ status_page_slug: orgId.A })
+      .eq('id', orgId.B)
+    expect(takeErr).toBeNull()
+    try {
+      const match = await findOrganization(service, orgId.A)
+      expect(match.kind).toBe('ambiguous')
+      if (match.kind !== 'ambiguous') return
+      expect(match.byId.id).toBe(orgId.A)
+      expect(match.bySlug.id).toBe(orgId.B)
+      // In capitals it is still the same uuid, and still both.
+      expect((await findOrganization(service, orgId.A.toUpperCase())).kind).toBe('ambiguous')
+      // The Clerk id names exactly one, always.
+      expect(await findOrganization(service, seed.orgB.clerk_org_id)).toMatchObject({
+        kind: 'one',
+        matchedBy: 'clerk_org_id',
+        org: { id: orgId.B },
+      })
+
+      // A uuid shaped slug that is nobody's id is found, as a slug.
+      const lonely = randomUUID()
+      await service.from('organizations').update({ status_page_slug: lonely }).eq('id', orgId.B)
+      expect(await findOrganization(service, lonely)).toMatchObject({
+        kind: 'one',
+        matchedBy: 'status_page_slug',
+        org: { id: orgId.B },
+      })
+    } finally {
+      await service.from('organizations').update({ status_page_slug: null }).eq('id', orgId.B)
+    }
   })
 
   it('open grants are read for exactly the organizations named', async () => {
@@ -868,7 +1025,22 @@ describe('deleting an organization that holds a grant', () => {
   const deps = (cancel: ClerkSyncDeps['cancelSubscription']) => ({
     cancelSubscription: vi.fn(cancel),
     reportCancelFailure: vi.fn<ClerkSyncDeps['reportCancelFailure']>(async () => {}),
+    expireCheckoutSession: vi.fn<ClerkSyncDeps['expireCheckoutSession']>(async () => {}),
   })
+
+  const subFor = (key: 'waivedAndPaying' | 'cancelFails') => `sub_grant_del_${key}_${runId}`
+
+  /** The cancellation written down for a subscription (migration 036). It
+   * belongs to no organization, so it is read on its own. */
+  const cancellation = async (subscriptionId: string) => {
+    const { data, error } = await service
+      .from('subscription_cancellations')
+      .select('reason, attempts, last_error, done_at')
+      .eq('subscription_id', subscriptionId)
+      .maybeSingle()
+    expect(error).toBeNull()
+    return data
+  }
 
   /** Everything this suite could have left behind for one organization. */
   const remains = async (orgIdValue: string) => {
@@ -923,18 +1095,17 @@ describe('deleting an organization that holds a grant', () => {
 
     // Two of them also pay for a plan below the grant.
     for (const key of ['waivedAndPaying', 'cancelFails'] as const) {
+      const paid = subscription({
+        id: subFor(key),
+        customer: `cus_grant_del_${key}_${runId}`,
+        clerkOrgId: gone[key],
+        lookupKey: 'talvext_basic_monthly',
+      })
+      stripe.holds(paid)
       const result = await applyStripeEvent(
         service,
-        event(
-          'customer.subscription.created',
-          subscription({
-            id: `sub_grant_del_${key}_${runId}`,
-            customer: `cus_grant_del_${key}_${runId}`,
-            clerkOrgId: gone[key],
-            lookupKey: 'talvext_basic_monthly',
-          }),
-        ),
-        noRetrieve,
+        event('customer.subscription.created', paid),
+        stripe.deps,
       )
       if (result.action !== 'subscription applied') throw new Error(result.action)
     }
@@ -943,6 +1114,13 @@ describe('deleting an organization that holds a grant', () => {
   afterAll(async () => {
     // Only matters when a test above failed before its delete.
     await service.from('organizations').delete().in('clerk_org_id', Object.values(gone))
+    // The two recovery tables follow no organization, so they are cleared
+    // by hand.
+    await service
+      .from('subscription_cancellations')
+      .delete()
+      .in('subscription_id', [subFor('waivedAndPaying'), subFor('cancelFails')])
+    await service.from('deleted_organizations').delete().in('clerk_org_id', Object.values(gone))
   })
 
   it('a waived organization that pays nothing is deleted, and its grants go with it', async () => {
@@ -968,7 +1146,7 @@ describe('deleting an organization that holds a grant', () => {
     })
   })
 
-  it('a waived organization that also pays has its subscription canceled, then is deleted', async () => {
+  it('a waived organization that also pays: two deliveries, one cancellation, and it is deleted', async () => {
     // On the granted plan, and still a paying customer underneath it.
     const before = await getEntitlements(gone.waivedAndPaying, service)
     expect(before.plan).toBe('pro')
@@ -980,11 +1158,16 @@ describe('deleting an organization that holds a grant', () => {
       stillThereAtCancel.push((await remains(ids.waivedAndPaying)).organizations)
       return 'canceled'
     })
-    const result = await deleteOrganization(service, gone.waivedAndPaying, d)
 
-    expect(result.action).toBe('org deleted, subscription canceled')
-    expect(d.cancelSubscription).toHaveBeenCalledTimes(1)
-    expect(d.cancelSubscription).toHaveBeenCalledWith(`sub_grant_del_waivedAndPaying_${runId}`)
+    // Clerk delivers organization.deleted, and then delivers it again. Both
+    // deliveries are in this one test and share one set of spies, so "once"
+    // is counted across the two and depends on no other test.
+    const first = await deleteOrganization(service, gone.waivedAndPaying, d)
+    const second = await deleteOrganization(service, gone.waivedAndPaying, d)
+
+    expect(first.action).toBe('org deleted, subscription canceled')
+    expect(second.action).toBe('org delete ignored, org unknown')
+    expect(d.cancelSubscription).toHaveBeenCalledExactlyOnceWith(subFor('waivedAndPaying'))
     expect(stillThereAtCancel).toEqual([1])
     expect(d.reportCancelFailure).not.toHaveBeenCalled()
     expect(await remains(ids.waivedAndPaying)).toEqual({
@@ -993,30 +1176,44 @@ describe('deleting an organization that holds a grant', () => {
       billing: 0,
       audit: 0,
     })
+    // Written down, settled, and exactly one row for the two deliveries.
+    const { data: rows } = await service
+      .from('subscription_cancellations')
+      .select('reason, attempts, last_error')
+      .eq('subscription_id', subFor('waivedAndPaying'))
+    expect(rows).toEqual([{ reason: 'org_deleted', attempts: 1, last_error: null }])
+    expect((await cancellation(subFor('waivedAndPaying')))!.done_at).not.toBeNull()
   })
 
-  it('when Stripe refuses the cancel it is reported, and the grant does not hold the delete up', async () => {
+  it('when Stripe refuses the cancel: reported once, kept on record, and the grant does not hold the delete up', async () => {
     const d = deps(async () => {
       throw new Error('stripe is down')
     })
-    const result = await deleteOrganization(service, gone.cancelFails, d)
+    const first = await deleteOrganization(service, gone.cancelFails, d)
+    const second = await deleteOrganization(service, gone.cancelFails, d)
 
-    expect(result.action).toBe('org deleted, subscription cancel failed and reported')
+    expect(first.action).toBe(
+      'org deleted, subscription cancel failed, recorded for retry and reported',
+    )
+    expect(second.action).toBe('org delete ignored, org unknown')
+    expect(d.cancelSubscription).toHaveBeenCalledTimes(1)
     expect(d.reportCancelFailure).toHaveBeenCalledTimes(1)
-    expect(d.reportCancelFailure.mock.calls[0][0]).toBe(`sub_grant_del_cancelFails_${runId}`)
+    expect(d.reportCancelFailure.mock.calls[0][0]).toBe(subFor('cancelFails'))
+    expect(d.reportCancelFailure.mock.calls[0][2]).toBe('org_deleted')
     expect(await remains(ids.cancelFails)).toEqual({
       organizations: 0,
       grants: 0,
       billing: 0,
       audit: 0,
     })
-  })
-
-  it('a repeat delivery finds nothing left and changes nothing', async () => {
-    const d = deps(async () => 'canceled')
-    const result = await deleteOrganization(service, gone.waivedOnly, d)
-    expect(result.action).toBe('org delete ignored, org unknown')
-    expect(d.cancelSubscription).not.toHaveBeenCalled()
+    // The organization, its grant and its billing row are gone. The debt to
+    // Stripe is not: it is what the daily retry reads.
+    expect(await cancellation(subFor('cancelFails'))).toEqual({
+      reason: 'org_deleted',
+      attempts: 1,
+      last_error: 'Error',
+      done_at: null,
+    })
   })
 
   it('the grants of every other organization are untouched', async () => {
