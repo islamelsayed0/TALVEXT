@@ -509,91 +509,6 @@
   }
 
   /* ------------------------------------------------------------------
-   * Landing page chrome (src/app/page.tsx).
-   *
-   * The public landing sits over a background video, so its glass reads
-   * lighter than the dashboard's .glass. These are the three translucent
-   * treatments the design uses, kept here so no rgba/hex lives in the page.
-   * All white translucency (no reserved green/amber/red hue), so the tokens
-   * test is satisfied.
-   * ---------------------------------------------------------------- */
-
-  /* Nav pill and secondary "See the product" button: the faintest glass. */
-  .liquid-glass {
-    position: relative;
-    background: rgba(255, 255, 255, 0.01);
-    background-blend-mode: luminosity;
-    -webkit-backdrop-filter: blur(4px);
-    backdrop-filter: blur(4px);
-    box-shadow: inset 0 1px 1px rgba(255, 255, 255, 0.1);
-    overflow: hidden;
-  }
-  .liquid-glass::before {
-    content: "";
-    position: absolute;
-    inset: 0;
-    border-radius: inherit;
-    padding: 1.4px;
-    background: linear-gradient(
-      180deg,
-      rgba(255, 255, 255, 0.45) 0%,
-      rgba(255, 255, 255, 0.15) 20%,
-      rgba(255, 255, 255, 0) 40%,
-      rgba(255, 255, 255, 0) 60%,
-      rgba(255, 255, 255, 0.15) 80%,
-      rgba(255, 255, 255, 0.45) 100%
-    );
-    -webkit-mask:
-      linear-gradient(#fff 0 0) content-box,
-      linear-gradient(#fff 0 0);
-    -webkit-mask-composite: xor;
-    mask-composite: exclude;
-    pointer-events: none;
-  }
-
-  /* The two browser chrome product shots: deeper fill, heavy drop shadow. */
-  .landing-frame,
-  .landing-panel {
-    position: relative;
-    overflow: hidden;
-    background: rgba(255, 255, 255, 0.035);
-    -webkit-backdrop-filter: blur(14px);
-    backdrop-filter: blur(14px);
-  }
-  .landing-frame {
-    box-shadow:
-      inset 0 1px 1px rgba(255, 255, 255, 0.1),
-      0 32px 80px -32px rgba(0, 0, 0, 0.75);
-  }
-  /* The softer card variant: the "rule" callout and the "who it's for" cards. */
-  .landing-panel {
-    box-shadow:
-      inset 0 1px 1px rgba(255, 255, 255, 0.1),
-      0 14px 34px -20px rgba(0, 0, 0, 0.5);
-  }
-  .landing-frame::before,
-  .landing-panel::before {
-    content: "";
-    position: absolute;
-    inset: 0;
-    border-radius: inherit;
-    padding: 1.3px;
-    background: linear-gradient(
-      180deg,
-      rgba(255, 255, 255, 0.3) 0%,
-      rgba(255, 255, 255, 0.06) 40%,
-      rgba(255, 255, 255, 0) 60%,
-      rgba(255, 255, 255, 0.16) 100%
-    );
-    -webkit-mask:
-      linear-gradient(#fff 0 0) content-box,
-      linear-gradient(#fff 0 0);
-    -webkit-mask-composite: xor;
-    mask-composite: exclude;
-    pointer-events: none;
-  }
-
-  /* ------------------------------------------------------------------
    * The panes of the staff home and the cloud costs screens (the glass
    * kit, src/app/dashboard/_shell/glass.tsx). The landing page's glass,
    * scaled up for panes that hold content rather than a nav pill. They were
@@ -845,14 +760,6 @@
     mask-image: linear-gradient(to bottom, #000 calc(100% - 96px), transparent);
   }
 
-  /* Everything below the hero sits on the solid page background so body copy
-   * never competes with the video: the wrapper fades from transparent (video
-   * still glows through behind the first product frame) to opaque within its
-   * first ~340px, and stays solid to the footer. */
-  .landing-body {
-    background: linear-gradient(180deg, transparent, var(--background) 340px);
-  }
-
   /* The landing header. Clear over the hero so the video shows through, then
    * solid once the page has moved under it or the phone menu is open
    * (data-solid, set in landing-header.tsx), so section text never runs
@@ -867,24 +774,6 @@
   .landing-header[data-solid] {
     background-color: var(--background);
     border-bottom-color: var(--border);
-  }
-
-  /* Scroll entrance for landing sections: the same fadeUp the app uses on
-   * mount, driven by the element entering the viewport. Pure CSS progressive
-   * enhancement: browsers without animation-timeline render everything static.
-   * The global reduced motion rule zeroes durations, which scroll driven
-   * animations ignore, so they are switched off here explicitly. */
-  @supports (animation-timeline: view()) {
-    .scroll-reveal {
-      animation: fadeUp linear both;
-      animation-timeline: view();
-      animation-range: entry 5% entry 35%;
-    }
-    @media (prefers-reduced-motion: reduce) {
-      .scroll-reveal {
-        animation: none;
-      }
-    }
   }
 
   /* ------------------------------------------------------------------

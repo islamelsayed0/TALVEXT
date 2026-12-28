@@ -1879,7 +1879,7 @@ screen renders from.
 
 ---
 
-## 2026-08-07 — F13 billing: the pricing is frozen, Stripe runs under the agency account in test mode, and attorney review is retired as a launch gate
+## 2026-08-07 — F13 billing: the pricing is frozen, Stripe runs in test mode, and attorney review is retired as a launch gate
 
 **Decided: the pricing.** Five tiers and one add on, frozen here; a change to
 any number below is a pricing decision that supersedes this entry, never a

@@ -147,11 +147,16 @@ describe('main landmarks', () => {
 })
 
 describe('reduced motion', () => {
-  it('is respected globally and by the scroll driven animations', () => {
-    // Scroll driven animations ignore a zeroed duration, so they need their own
-    // switch; that is why there are two blocks rather than one.
+  it('is respected globally, and by every scroll driven animation', () => {
+    // The global rule zeroes durations. A scroll driven animation ignores a
+    // zeroed duration, so each one needs a switch of its own on top of the
+    // global block. The landing page's scroll entrance was removed with the
+    // old page, so today there are none; the count keeps the rule in force
+    // for the next one.
     const blocks = css.match(/@media \(prefers-reduced-motion: reduce\)/g) ?? []
-    expect(blocks.length).toBeGreaterThanOrEqual(2)
+    const scrollDriven = css.match(/@supports \(animation-timeline:/g) ?? []
+    expect(blocks.length).toBeGreaterThanOrEqual(1)
+    expect(blocks.length).toBeGreaterThanOrEqual(1 + scrollDriven.length)
   })
 })
 

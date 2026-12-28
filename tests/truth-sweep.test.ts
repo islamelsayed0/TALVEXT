@@ -55,7 +55,6 @@ const ALLOWLIST: ReadonlyArray<{ path: string; reason: string }> = [
   { path: 'docs/DEPLOY_LOG.md', reason: 'a dated record of the Phase 0 production deploy' },
   { path: 'docs/PHASE_0_PLAN.md', reason: 'the Phase 0 plan, a historical document finished before the rename' },
   { path: 'docs/RUNBOOK.md', reason: 'names the real Clerk application object, which is still called Talvex in that dashboard, and cites the rename decision' },
-  { path: 'docs/design/DESIGN.md', reason: 'references the on disk Talvex Landing design artifact by its real name' },
   { path: 'docs/design/README.md', reason: 'references on disk design artifact filenames (Talvex *.dc.html) that keep their names' },
   { path: 'docs/design/handoff/README.md', reason: 'references on disk design artifact filenames (Talvex *.dc.html) that keep their names' },
   { path: 'docs/design/sign-in-explorations.html', reason: 'a dated design exploration artifact from before the rename' },

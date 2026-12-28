@@ -16,7 +16,7 @@ This document defines the requirements for a new SaaS product that merges two ex
 
 The product is an all in one IT operations hub for small organizations: AI powered support chat, ticketing, uptime monitoring, incident management, client status pages, asset tracking, and usage metering, under one roof. A core differentiator is BYOK (bring your own key): organizations may plug in their own AI provider API key (Anthropic, OpenAI, or Google) instead of paying platform AI markup.
 
-The product will launch under its own independent brand, not under any existing agency name. It serves three purposes in priority order:
+The product will launch under its own independent brand. It serves three purposes in priority order:
 
 1. **Portfolio flagship.** A production grade, multitenant SaaS that demonstrates cloud, security, billing, and AI integration skills for infrastructure, platform, and AI operations roles.
 2. **Internal tooling.** A working hub the author can operate for real client work.
@@ -36,7 +36,7 @@ Existing MSP platforms (Atera, Syncro, HaloPSA) solve this but start around $129
 
 ## 3. Product Naming and Brand
 
-The product ships under a standalone name and domain, fully separate from the author's agency brand. **Chosen name: Talvex.**
+The product ships under a standalone name and domain. **Chosen name: Talvex.**
 
 ### Clearance summary
 
@@ -134,7 +134,7 @@ Roughly twenty candidates were screened before landing on Talvex, across four na
 - Remote monitoring and management agents installed on endpoints (full RMM). This is a multi year effort and a different security posture. The platform monitors services over the network only.
 - Native mobile apps (PWA covers the need).
 - On premise self hosted distribution at launch (revisit if demand appears).
-- Any integration with the author's separate internal agency systems. Not part of this product's scope or roadmap.
+- Any integration with systems outside this product. Not part of this product's scope or roadmap.
 
 ---
 
