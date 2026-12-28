@@ -29,11 +29,33 @@ const DRAFT_SYSTEM = `You are drafting a help desk ticket from a chat transcript
 const TITLE_MAX = 200
 const TRANSCRIPT_MAX_CHARS = 12000
 
+/**
+ * How many messages the transcript read asks for, oldest first.
+ *
+ * The bound is ours on purpose. A plain read is cut at 1,000 rows by the API
+ * (max_rows in supabase/config.toml) without saying so, and a limit nobody
+ * chose is how the provider choice went wrong on a long conversation. 500 is
+ * under that cap, so the cut is always this one. It does not shorten what a
+ * provider is sent in practice: the draft takes the first 12,000 characters,
+ * and 500 messages with their speaker labels pass 12,000 characters unless
+ * they average under about 13 characters each.
+ *
+ * Oldest first is the order the draft needs. The privacy policy promises "at
+ * most the first 12,000 characters", and the draft that uses no provider
+ * quotes the first thing the person asked.
+ */
+export const TRANSCRIPT_MAX_MESSAGES = 500
+
+type ScopedClient = Pick<
+  Awaited<ReturnType<typeof createOrgScopedClient>>['client'],
+  'from'
+>
+
 export type EscalationDraft = { title: string; description: string }
 
 function fallbackDraft(
   conversationTitle: string,
-  messages: ChatMessage[],
+  messages: ReadonlyArray<Pick<ChatMessage, 'role' | 'content'>>,
 ): EscalationDraft {
   const firstUser = messages.find((m) => m.role === 'user')?.content ?? ''
   const lines = [
@@ -83,6 +105,51 @@ export function draftProvider(
   return configured.find((p) => p === latest?.provider) ?? null
 }
 
+/**
+ * The provider of the newest answer in a conversation, asked for on its own:
+ * assistant messages that name a provider, newest first, one row.
+ *
+ * It is a separate read because the transcript read is bounded and oldest
+ * first. Deciding from that list means deciding from whatever the bound
+ * kept, and on a long conversation that is an old answer. A conversation
+ * that changed provider late would then be sent to the earlier provider,
+ * which is the one thing draftProvider exists to prevent. Exported for tests.
+ */
+export async function latestAnswerProvider(
+  client: ScopedClient,
+  conversationId: string,
+): Promise<string | null> {
+  const { data, error } = await client
+    .from('chat_messages')
+    .select('provider')
+    .eq('conversation_id', conversationId)
+    .eq('role', 'assistant')
+    .not('provider', 'is', null)
+    .order('created_at', { ascending: false })
+    .limit(1)
+  if (error) throw error
+  return data?.[0]?.provider ?? null
+}
+
+/**
+ * The start of a conversation, oldest first, at most TRANSCRIPT_MAX_MESSAGES
+ * messages. See that constant for why the bound and why this order.
+ * Exported for tests.
+ */
+export async function transcriptHead(
+  client: ScopedClient,
+  conversationId: string,
+): Promise<Pick<ChatMessage, 'role' | 'content'>[]> {
+  const { data, error } = await client
+    .from('chat_messages')
+    .select('role, content')
+    .eq('conversation_id', conversationId)
+    .order('created_at', { ascending: true })
+    .limit(TRANSCRIPT_MAX_MESSAGES)
+  if (error) throw error
+  return data ?? []
+}
+
 export async function draftEscalation(
   conversationId: string,
 ): Promise<EscalationDraft> {
@@ -101,14 +168,9 @@ export async function draftEscalation(
     throw new Error('That conversation is not available.')
   }
 
-  const { data: messages, error: mErr } = await client
-    .from('chat_messages')
-    .select()
-    .eq('conversation_id', conversationId)
-    .order('created_at', { ascending: true })
-  if (mErr) throw mErr
+  const messages = await transcriptHead(client, conversationId)
 
-  const fallback = fallbackDraft(convo.title, messages ?? [])
+  const fallback = fallbackDraft(convo.title, messages)
 
   // The provider call rides the same limiter as chat sends (audit M2): this
   // was the one unthrottled path to the org's key. Throttled means the
@@ -129,13 +191,19 @@ export async function draftEscalation(
 
     const { data: providerRows } = await client.rpc('org_api_key_providers')
     const providers = (providerRows ?? []).filter(isAiProvider)
-    const provider = draftProvider(messages ?? [], providers)
+    // Decided from the newest answer itself, never from the transcript
+    // above, which is only the start of a long conversation.
+    const latest = await latestAnswerProvider(client, conversationId)
+    const provider = draftProvider(
+      latest ? [{ role: 'assistant', provider: latest }] : [],
+      providers,
+    )
     if (!provider) return fallback
 
     const apiKey = await readProviderKey(org.id, provider)
     if (!apiKey) return fallback
 
-    const transcript = (messages ?? [])
+    const transcript = messages
       .map((m) => `${m.role === 'user' ? 'User' : 'Assistant'}: ${m.content}`)
       .join('\n\n')
       .slice(0, TRANSCRIPT_MAX_CHARS)
