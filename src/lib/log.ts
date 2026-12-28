@@ -50,6 +50,19 @@ export type LogEvent =
   // because the row that held it is deleted in the same request and a person
   // has to finish the cancel by hand. The error's name, never its text.
   | 'clerk.org_deleted.cancel_failed'
+  // The open Checkout session of a deleted organization could not be
+  // expired. Logged only: a session that is then paid is caught and canceled
+  // by the Stripe webhook.
+  | 'clerk.org_deleted.checkout_expire_failed'
+  // A subscription was paid for after its organization was deleted, or an
+  // organization that already had a plan bought a second one. Each is
+  // canceled at once and reported with the subscription id either way:
+  // canceled, because a charge may need refunding, or cancel_failed, because
+  // it is still running and the daily retry now owns it.
+  | 'stripe.orphan_checkout.canceled'
+  | 'stripe.orphan_checkout.cancel_failed'
+  | 'stripe.extra_subscription.canceled'
+  | 'stripe.extra_subscription.cancel_failed'
   // The Stripe webhook that syncs subscription state into org_billing (F13).
   | 'stripe.webhook.applied'
   | 'stripe.webhook.failed'
@@ -100,6 +113,9 @@ export type LogEvent =
   | 'cron.costs.entitlements_failed'
   | 'cron.costs.routing_failed'
   | 'cron.costs.connection_failed'
+  // The daily retry of cancellations still owed to Stripe, which rides the
+  // cost collection job (migration 036). Counts and the error's name only.
+  | 'cron.costs.cancellations_failed'
   // The pull made the moment a cloud connection is saved. The cloud's name
   // and the error's name; never a tenant, a subscription or an account.
   | 'costs.first_pull_failed'
