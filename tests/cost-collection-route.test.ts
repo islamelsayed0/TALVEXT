@@ -131,6 +131,7 @@ const h = vi.hoisted(() => ({
   mintFederationAssertion: vi.fn(),
   assumeRoleWithWebIdentity: vi.fn(),
   pullAwsDailyCostEntries: vi.fn(),
+  recoverBilling: vi.fn(),
 }))
 
 vi.mock('@/lib/db/admin', () => ({ createAdminClient: h.createAdminClient }))
@@ -143,6 +144,14 @@ vi.mock('@/lib/azure/workload-identity', () => ({
 }))
 vi.mock('@/lib/aws/sts', () => ({ assumeRoleWithWebIdentity: h.assumeRoleWithWebIdentity }))
 vi.mock('@/lib/aws/cost-explorer', () => ({ pullAwsDailyCostEntries: h.pullAwsDailyCostEntries }))
+// The step that rides the end of the run (migration 036). Its own behavior
+// is held by tests/billing-recovery.test.ts; here it is a spy, so these
+// tests can say when the route calls it and with how much room. The
+// arithmetic that turns the room into a limit stays the real one.
+vi.mock('@/app/api/cron/collect-costs/billing-recovery', async (importActual) => ({
+  ...(await importActual<typeof import('@/app/api/cron/collect-costs/billing-recovery')>()),
+  recoverBilling: h.recoverBilling,
+}))
 
 /** The stand in for the database, rebuilt for every test. */
 let db: {
@@ -215,9 +224,12 @@ beforeEach(() => {
     h.mintFederationAssertion,
     h.assumeRoleWithWebIdentity,
     h.pullAwsDailyCostEntries,
+    h.recoverBilling,
   ]) {
     fn.mockReset()
   }
+  // Nothing owed, unless a test says otherwise.
+  h.recoverBilling.mockResolvedValue({ owed: 0, done: 0, failed: 0 })
 
   h.createAdminClient.mockReturnValue(ADMIN)
   h.layer.listAzureConnectionsForCollection.mockImplementation(async () => db.azure)
@@ -713,12 +725,118 @@ describe('a run that is out of time', () => {
   })
 })
 
+describe('the subscription cancels still owed to Stripe', () => {
+  it('are asked about on every authorized run, with the service role client', async () => {
+    await run()
+    expect(h.recoverBilling).toHaveBeenCalledTimes(1)
+    expect(h.recoverBilling.mock.calls[0][0]).toBe(ADMIN)
+  })
+
+  it('are asked about AFTER the heartbeat is stamped, so a slow Stripe cannot cost the stamp', async () => {
+    const order: string[] = []
+    h.layer.stampCostCollectionHeartbeat.mockImplementation(async () => {
+      order.push('heartbeat')
+    })
+    h.recoverBilling.mockImplementation(async () => {
+      order.push('cancels')
+      return { owed: 0, done: 0, failed: 0 }
+    })
+    db.azure = [azureRow(ORG_A, SUB_A, YESTERDAY)]
+
+    await run()
+
+    expect(order).toEqual(['heartbeat', 'cancels'])
+  })
+
+  it('are still asked about when the heartbeat could not be stamped', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    h.layer.stampCostCollectionHeartbeat.mockRejectedValue(new Error('connection lost'))
+    const { status } = await run()
+    expect(status).toBe(200)
+    expect(h.recoverBilling).toHaveBeenCalledTimes(1)
+  })
+
+  it('are never asked about without the bearer token', async () => {
+    const route = await import('@/app/api/cron/collect-costs/route')
+    const response = await route.POST(
+      new Request('https://talvext.example/api/cron/collect-costs', { method: 'POST' }),
+    )
+    expect(response.status).toBe(401)
+    expect(h.recoverBilling).not.toHaveBeenCalled()
+  })
+
+  it('get the full allowance on a run with time to spare', async () => {
+    await run()
+    expect(h.recoverBilling.mock.calls[0][1]).toEqual({ limit: 4 })
+  })
+
+  it('get fewer asks, down to none, as the pulls use the run up', async () => {
+    const { cancelLimitFor, CANCEL_RETRY_LIMIT, CANCEL_ATTEMPT_TIMEOUT_MS } = await import(
+      '@/app/api/cron/collect-costs/billing-recovery'
+    )
+    expect(cancelLimitFor(60_000)).toBe(CANCEL_RETRY_LIMIT)
+    expect(cancelLimitFor(CANCEL_ATTEMPT_TIMEOUT_MS * 2 + 1)).toBe(2)
+    expect(cancelLimitFor(CANCEL_ATTEMPT_TIMEOUT_MS - 1)).toBe(0)
+    expect(cancelLimitFor(-5_000)).toBe(0)
+
+    // A run whose pulls took forty five seconds of the sixty: nine left
+    // after the reserve, which is room for two asks of four seconds.
+    db.azure = [azureRow(ORG_A, SUB_A, YESTERDAY)]
+    h.acquireConnectionToken.mockImplementation(async () => {
+      vi.setSystemTime(NOW + 45_000)
+      return 'FAKE-TOKEN'
+    })
+    await run()
+    expect(h.recoverBilling.mock.calls[0][1]).toEqual({ limit: 2 })
+  })
+
+  it('their counts are in the answer and the log, and nothing else about them is', async () => {
+    const lines: string[] = []
+    vi.spyOn(console, 'log').mockImplementation((line: unknown) => void lines.push(String(line)))
+    h.recoverBilling.mockResolvedValue({ owed: 3, done: 2, failed: 1 })
+
+    const { status, body } = await run()
+
+    expect(status).toBe(200)
+    expect(body.cancellations).toEqual({ owed: 3, done: 2, failed: 1 })
+    // A cancel that failed is that step's own report. It is not a failed
+    // step of the cost run.
+    expect(body.failures).toBe(0)
+    const complete = lines.map((l) => JSON.parse(l)).find((l) => l.event === 'cron.costs.complete')
+    expect(complete.outcome).toBe('ok')
+    expect(complete.detail).toMatchObject({ cancels_owed: 3, cancels_done: 2, cancels_failed: 1 })
+  })
+
+  it('a table that could not be read answers null and does not fail the run', async () => {
+    const lines: string[] = []
+    vi.spyOn(console, 'log').mockImplementation((line: unknown) => void lines.push(String(line)))
+    h.recoverBilling.mockResolvedValue(null)
+    db.azure = [azureRow(ORG_A, SUB_A, YESTERDAY)]
+
+    const { status, body } = await run()
+
+    expect(status).toBe(200)
+    expect(body.cancellations).toBeNull()
+    expect(db.azureCostWrites.length).toBeGreaterThan(0)
+    expect(db.heartbeats).toHaveLength(1)
+    const complete = lines.map((l) => JSON.parse(l)).find((l) => l.event === 'cron.costs.complete')
+    expect(Object.keys(complete.detail)).not.toContain('cancels_owed')
+  })
+})
+
 describe('what the run says about itself', () => {
   it('answers with counts only: no organization, subscription or account', async () => {
     db.azure = [azureRow(ORG_A, SUB_A, YESTERDAY)]
     db.aws = [awsRow(ORG_C, '111111111111', YESTERDAY)]
     const { body } = await run()
-    expect(Object.keys(body).sort()).toEqual(['aws', 'azure', 'deferred', 'failures'])
+    expect(Object.keys(body).sort()).toEqual([
+      'aws',
+      'azure',
+      'cancellations',
+      'deferred',
+      'failures',
+    ])
+    expect(body.cancellations).toEqual({ owed: 0, done: 0, failed: 0 })
     const text = JSON.stringify(body)
     for (const identifier of [ORG_A, ORG_C, SUB_A, '111111111111']) {
       expect(text).not.toContain(identifier)

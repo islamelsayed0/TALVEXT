@@ -24,7 +24,9 @@ export class AdminConfigError extends Error {
  *     route.ts  (syncing Clerk orgs and members; webhooks carry no user
  *     session, so there is no token to scope by. When an organization is
  *     deleted it also reads that org's subscription id from org_billing,
- *     so the paid plan can be canceled before the row is gone)
+ *     so the paid plan can be canceled before the row is gone, and writes
+ *     the cancellation down first through src/lib/db/
+ *     subscription-cancellations.ts, migration 036)
  *   - src/app/api/cron/check-monitors/route.ts  (the cron sweep; cron
  *     invocations carry no user session either, and it must write check
  *     results and rollups across every org in one pass)
@@ -41,7 +43,9 @@ export class AdminConfigError extends Error {
  *     it is the create path's only reach into service role territory)
  *   - src/app/api/webhooks/stripe/route.ts  (syncing subscription state into
  *     org_billing; same posture as the Clerk webhook, no user session, the
- *     signature is the authentication, migration 022)
+ *     signature is the authentication, migration 022. A subscription with
+ *     no organization left to belong to, or a second one, is canceled
+ *     through src/lib/db/subscription-cancellations.ts, migration 036)
  *   - src/lib/billing/entitlements.ts, managed-ai.ts, org-access.ts  (READ
  *     ONLY: resolving an org's effective entitlements, the managed AI meter,
  *     and the per user org allowance. The org_billing select grant is the
@@ -52,14 +56,18 @@ export class AdminConfigError extends Error {
  *     plan grant through src/lib/db/plan-grants.ts, migration 033, for the
  *     same reason; the sweep and the cost collection do too)
  *   - src/app/dashboard/settings/billing/actions.ts  (via src/lib/db/
- *     billing.ts: recording clickwrap acceptance on org_billing, where no
+ *     billing.ts: recording clickwrap acceptance on org_billing, and
+ *     claiming the org's one open checkout session, migration 036, where no
  *     user session holds a write verb by design, migration 022. The action
  *     proves the viewer is an org admin before the write)
  *   - src/app/api/cron/collect-costs/route.ts  (the daily cloud cost
  *     collection, through src/lib/db/cost-collection.ts; a scheduled run
  *     carries no user session, and it must read connections and write
  *     costs across every org in one pass. Every query it makes is in that
- *     one module and is scoped by the connection's own row)
+ *     one module and is scoped by the connection's own row. Its last step,
+ *     billing-recovery.ts, asks Stripe again about subscription cancels
+ *     that failed, through src/lib/db/subscription-cancellations.ts, whose
+ *     two tables belong to no organization, migration 036)
  *   - src/app/api/cron/collect-costs/first-pull.ts  (the same pull, once,
  *     for the one connection an admin has just saved, called from the
  *     connect action. It runs inside a signed in request, after the action
