@@ -31,7 +31,7 @@ Two notes before reading.
 
 **How it works.**
 
-1. Row level security is a Postgres feature. When it is on for a table, the database tests every row against a rule, called a policy, before it returns or changes that row. Every one of the 27 tables turns it on in the migration that creates the table.
+1. Row level security is a Postgres feature. When it is on for a table, the database tests every row against a rule, called a policy, before it returns or changes that row. Every one of the 29 tables turns it on in the migration that creates the table.
 2. A signed in request carries the person's Clerk session token to the database. A token is a signed note that says who the person is and which organization is active. Each fact inside it is called a claim.
 3. The function `clerk_active_org_id()` in migration 001 reads the organization claim. Clerk writes that claim in two shapes, so the function reads both.
 4. Each policy compares a row's `org_id` with that claim. The shape is the same on every tenant table:
@@ -51,7 +51,7 @@ Two notes before reading.
 
 | Command | What it proves |
 |---|---|
-| `npm run db:start` then `npx vitest run tests/isolation` | 27 test files. 26 run against a real Postgres built from the migrations, and `cron-route-auth.test.ts` needs no database. Tokens are made in both claim shapes |
+| `npm run db:start` then `npx vitest run tests/isolation` | 28 test files. 27 run against a real Postgres built from the migrations, and `cron-route-auth.test.ts` needs no database. Tokens are made in both claim shapes |
 | Open `tests/isolation/tenant-isolation.test.ts` | Two organizations, real rows written first, then each tries to read the other's |
 | Open `tests/isolation/org-table-grants.test.ts` | An admin who tries to change a role is refused with error `42501` and the row is unchanged |
 
@@ -69,7 +69,7 @@ The suite does not skip when the database is missing. It fails and prints the co
 2. Every session must have an active organization. The organization switcher hides the personal workspace, and a session without an organization is sent to `/select-org`.
 3. Supabase is set up to trust Clerk's tokens directly. This is called third party auth. The app forwards the Clerk token as the database access token, so there is no second sign in and no copied user table.
 4. When an organization or a membership changes in Clerk, Clerk sends a webhook, which is a request it makes to Talvext. `src/app/api/webhooks/clerk/route.ts` checks its signature and rejects anything unsigned.
-5. `src/lib/db/clerk-sync.ts` applies six event types to `organizations` and `org_members` with the service role. Clerk's admin becomes `admin`. Everyone else becomes `member`. When an organization is deleted, the same step first cancels its Stripe subscription, and tells the operator channel if that fails (`src/lib/billing/org-deletion.ts`).
+5. `src/lib/db/clerk-sync.ts` applies six event types to `organizations` and `org_members` with the service role. Clerk's admin becomes `admin`. Everyone else becomes `member`. When an organization is deleted, the same step first writes down that its Stripe subscription must be canceled, then asks Stripe to cancel it, then deletes the organization (`src/lib/billing/org-deletion.ts`). The note is kept in a table that does not go with the organization. If Stripe did not confirm, the operator channel is told and the daily job asks again until it does.
 6. When a policy needs to know whether the caller is an admin, it calls `is_org_admin()` from migration 005. That function reads the `org_members` row. It does not read the role claim in the token.
 
 **Why this way, and what it cost.** The token says what Clerk believed when it issued the token. The `org_members` row is written only by the webhook, and no user session holds a verb that can change a role, so it is the safer authority. The cost is a short gap: a brand new organization exists in Clerk a moment before the webhook lands, and screens show it as empty until then. The schema accepts four roles (owner, admin, technician, member) but the product assigns only two today.
@@ -230,7 +230,7 @@ The suite does not skip when the database is missing. It fails and prints the co
 4. To read costs, `mintFederationAssertion` in `src/lib/azure/workload-identity.ts` asks Vercel for a token. The audience is built by `federationAudience` from the organization's own row id, which comes from the signed in session or the connection row. It never comes from the form.
 5. Azure exchanges the token for an access token. AWS exchanges it for credentials that last 15 minutes (`src/lib/aws/sts.ts`).
 6. Talvext reads the costs: Cost Management for Azure, Cost Explorer for AWS. A failed pull is not retried. One pull can still be several requests: AWS answers in up to five pages, and when Azure answers 429 the pull asks a second Azure API once.
-7. `/api/cron/collect-costs` runs once a day from Vercel Cron. It skips a connection already tried that UTC day, takes the oldest attempt first, and stops starting new ones after 35 seconds. Two runs that overlap could both pull the same connection, because a run reads its list before it stamps. Whatever it did not reach is still due on the next run.
+7. `/api/cron/collect-costs` runs once a day from Vercel Cron. It skips a connection already tried that UTC day, takes the oldest attempt first, and stops starting new ones after 35 seconds. Two runs that overlap could both pull the same connection, because a run reads its list before it stamps. Whatever it did not reach is still due on the next run. After its heartbeat, the same run asks Stripe again about subscription cancels that failed earlier (section 9).
 8. Rows go to `azure_daily_costs` and `aws_daily_costs`. Azure savings tips from Azure Advisor go to `azure_recommendations`. Only admins of the organization can read them.
 9. An answer that is not complete fails the whole pull, and the last complete numbers stay.
 10. Three alerts use the same email, Discord and Slack channels: the month passed its budget, a day cost far more than usual, and an Azure client secret is about to expire.
@@ -326,9 +326,9 @@ On 27 December 2026 all six runs passed on `main` ([run](https://github.com/isla
    | Business | 10 | No limit | 300 | Yes | Yes |
 
 2. An organization with no row in `org_billing` is on the free plan. That is the normal case.
-3. To upgrade, an admin accepts the terms on the billing screen. The acceptance is recorded first, and only then is a Stripe checkout session created.
+3. To upgrade, an admin accepts the terms on the billing screen. The acceptance is recorded first, and only then is a Stripe checkout session created. An organization has one open checkout at a time. The session is recorded on the billing row, a second admin is sent to the same one, and a second subscription that lands anyway is canceled and reported.
 4. Stripe reports the result by webhook to `/api/webhooks/stripe`. The route checks the signature, and refuses everything when its secret is not configured.
-5. `src/lib/db/stripe-sync.ts` writes the plan and its limits to `org_billing` with the service role. Each event id is recorded in `stripe_webhook_events`, so a repeat delivery changes nothing.
+5. `src/lib/db/stripe-sync.ts` writes the plan and its limits to `org_billing` with the service role. It does not write what the event says. It reads the subscription from Stripe as it is at that moment and writes that, so an event delivered late cannot write the past, and an old subscription's event cannot replace the current one. Each event id is recorded in `stripe_webhook_events`, so a repeat delivery changes nothing.
 6. A limit in the app asks `getEntitlements` or `resolveEntitlements`, which turn the billing row into plain answers such as how many systems are allowed.
 7. A nonprofit can be given a plan with the price waived. That is a row in `org_plan_grants`, written only by an operator running `npm run grant-plan`. The same resolver reads it and answers with the better of the two, limit by limit: what the organization pays for, and what it was granted. The Stripe webhook never reads or writes that table, so a canceled subscription cannot take a granted plan away. Each grant and each revocation is written to the organization's audit log by a trigger.
 8. A managed AI answer is one made on Talvext's own provider key, for a plan that includes them. A waived plan does not include them unless the grant says so. The count is the number of `chat_messages` rows marked `platform` this month. At the limit, the assistant points to the request form. Nothing is charged and nothing upgrades by itself. Answers made on the organization's own key are never counted.
@@ -344,9 +344,11 @@ On 27 December 2026 all six runs passed on `main` ([run](https://github.com/isla
 | `npx vitest run tests/stripe-sync.test.ts tests/stripe-webhook-route.test.ts tests/stripe-mode.test.ts` | Events map to the right plan, and bad signatures are refused |
 | `npx vitest run tests/isolation/billing-isolation.test.ts tests/isolation/managed-ai-isolation.test.ts` | Only an organization's own admins read its billing row, and nobody signed in can write it |
 | `npx vitest run tests/isolation/plan-grant-isolation.test.ts` | No signed in user can write a plan grant, one organization cannot read another's, and a grant outlives a canceled subscription |
-| `npx vitest run tests/grant-plan-script.test.ts` | The operator script refuses bad arguments and writes nothing without `--confirm` |
+| `npx vitest run tests/grant-plan-script.test.ts` | The operator script refuses bad arguments, writes nothing without `--confirm`, and writes only when the organization is named by an id that cannot change |
+| `npx vitest run tests/isolation/billing-recovery-isolation.test.ts` | A failed cancel outlives its organization and is asked again until Stripe confirms, a late event changes nothing, and a second subscription is canceled |
+| `npx vitest run tests/billing-actions.test.ts tests/billing-screens.test.ts tests/org-limit-gate.test.tsx` | A waived plan cannot be bought again from a stale form, both cancel screens name the same next plan, and an admin over the organization limit still reaches Billing |
 
-**Not done.** The live site is set up with Stripe test keys. The code would accept live keys, so test mode is a setting and not something the repository enforces. Going live is a manual switch behind recorded conditions, and the landing page does not link to the pricing page until then. A waived plan is granted from a terminal and not from a screen, and none has been granted on the live site. A grant that reaches its end date stops counting but writes no audit entry of its own. Two things write `org_billing`: the Stripe webhook writes the plan and its limits, and checkout writes the latest acceptance of the terms, one per organization.
+**Not done.** The live site is set up with Stripe test keys. The code would accept live keys, so test mode is a setting and not something the repository enforces. Going live is a manual switch behind recorded conditions, and the landing page does not link to the pricing page until then. A waived plan is granted from a terminal and not from a screen, and none has been granted on the live site. A grant that reaches its end date stops counting but writes no audit entry of its own. Two things write `org_billing`: the Stripe webhook writes the plan and its limits, and checkout writes the latest acceptance of the terms and the one open checkout session, one of each per organization. A cancel that failed is asked again once a day and not sooner. A subscription Talvext cancels by itself is never refunded by itself: the operator is told, and decides.
 
 ---
 

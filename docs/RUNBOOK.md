@@ -76,7 +76,9 @@ curl -X POST -H "Authorization: Bearer $CRON_SECRET" \
   https://talvex-chi.vercel.app/api/cron/collect-costs
 ```
 
-The answer is counts only: how many were due, pulled and failed for each cloud, how many were left for the next run, and how many platform steps failed.
+The answer is counts only: how many were due, pulled and failed for each cloud, how many were left for the next run, how many platform steps failed, and how many owed subscription cancels were asked about (`cancellations`, see section 9).
+
+**One step that is not about cloud costs.** After its heartbeat is stamped, the same run asks Stripe again about every subscription cancel that failed earlier. It asks about four at most, the one waiting longest first, and gives each ask four seconds. It asks about fewer when the pulls used most of the run. It cannot hold the heartbeat back, because the heartbeat is already written. Section 9 says what to do with what it reports.
 
 **Its heartbeat.** The job stamps its own row, `costs`, in `platform_heartbeat`. The sweep's row is `sweep`. Neither job can move the other's row.
 
@@ -150,7 +152,18 @@ When it is unset, platform errors are logged once and not posted. That is the in
 
 **What it can and cannot tell you.** It runs inside the same deployment that produced the error, so it reports a failing step inside a running job. It reports nothing if the deployment is down. That case belongs to the workflow in section 1.
 
-**One report asks for action.** `clerk.org_deleted.cancel_failed` means an organization was deleted and its paid plan could not be canceled at Stripe. The report carries the subscription id, because the row that held it is gone. Open that subscription in the Stripe dashboard and cancel it by hand, or the customer keeps being charged.
+**Six reports are about a paid plan, and each carries a Stripe subscription id.** The id is in the report because the organization that held it may be gone. What to do with each is in section 9, under "Subscription cancels Talvext makes on its own".
+
+| Report | It means |
+|---|---|
+| `clerk.org_deleted.cancel_failed` | An organization was deleted and its paid plan could not be canceled at Stripe |
+| `stripe.orphan_checkout.cancel_failed` | A checkout was paid after its organization was deleted, and the cancel failed |
+| `stripe.extra_subscription.cancel_failed` | An organization got a second subscription, and the cancel of the second one failed |
+| `stripe.orphan_checkout.canceled` | A checkout was paid after its organization was deleted. The subscription is canceled. A charge may need a refund |
+| `stripe.extra_subscription.canceled` | A second subscription for one organization is canceled. A charge may need a refund |
+| `cron.costs.cancellations_failed` | The daily retry could not read or write its own table. No cancel was asked about that day |
+
+A failed cancel is no longer lost when this report is missed. It is written to `subscription_cancellations` before Stripe is asked, and the daily job asks again until Stripe confirms. The report repeats every day until then.
 
 ---
 
@@ -403,6 +416,41 @@ The live site is set up with Stripe test keys. The code accepts a live key if on
 
 **Going live is a decision a person makes.** No code path, scheduled job or migration does it. The conditions are recorded in the decision log entry of 7 August 2026. The seed script refuses a live key unless it is run with `--live`, and refuses `--live` unless the key is live. The landing page does not link to `/pricing` until then, and `tests/pricing-page.test.ts` holds that.
 
+### Subscription cancels Talvext makes on its own
+
+Talvext cancels a subscription without being asked in three cases. Each one is written to the table `subscription_cancellations` first and then asked of Stripe, so a failed ask is kept. The reasons are in the decision log entry of 28 December 2026.
+
+| Reason in the table | When |
+|---|---|
+| `org_deleted` | An organization that pays was deleted in Clerk |
+| `orphan_checkout` | A checkout opened before the delete was paid after it |
+| `extra_subscription` | An organization that already has a living subscription got a second one |
+
+**The retry.** The daily cost collection job (section 1) asks Stripe again about every row not yet done, until Stripe confirms the cancel or says the subscription is already gone. A row that fails again is reported again that day. A POST to `/api/cron/collect-costs` runs the retry at once.
+
+**To see what is owed.** Run this in the Supabase SQL editor. No screen shows it, and no user session can read the table.
+
+```sql
+select subscription_id, reason, recorded_at, attempts, last_attempt_at, last_error
+from subscription_cancellations
+where done_at is null
+order by recorded_at;
+```
+
+`last_error` is the class of the last failure, such as `StripeConnectionError`. It is never Stripe's own text.
+
+| If | Then |
+|---|---|
+| A `cancel_failed` report arrives | Wait for the next daily run, or send the POST. If it fails again, open the subscription in the Stripe dashboard and cancel it there. The next run finds it gone and closes the row |
+| `last_error` is `StripeNotConfigured` | The deployment has no `STRIPE_SECRET_KEY` while a subscription is still being charged. Set the key and redeploy, or cancel in the Stripe dashboard |
+| `last_error` is `CancelTimedOut` | Stripe did not answer in four seconds. It is asked again the next day |
+| A `canceled` report arrives | Nothing is owed. Look at the customer in the Stripe dashboard. If the first invoice was paid, decide on a refund and make it there. Talvext never refunds by itself |
+| A row has been owed for days | The report has been repeating daily. Cancel in the Stripe dashboard |
+
+**What is kept, and for how long.** A finished row is removed 30 days after it was done. A row still owed is never removed. The Clerk id of a deleted organization is kept in `deleted_organizations` for 30 days, so a late payment for it can be recognized. The privacy policy says both.
+
+**What this does not catch.** A subscription that names an organization this database never held is left alone. Another environment may share the Stripe account, and its subscriptions are not ours to cancel. A subscription with no organization named on it at all is also left alone.
+
 ### Waiving a plan for one organization
 
 A school, a charity or another nonprofit can be given a paid plan with the price waived. The request arrives as an issue on the repository, and a person approves it. Nothing in the app approves one.
@@ -413,7 +461,7 @@ A waiver is one row in `org_plan_grants`, called a plan grant. No signed in user
 
 **To grant.**
 
-1. Find the organization. Use its status page slug, its Clerk id (it starts with `org_`), or its database id. A name is not accepted, because two organizations can share one.
+1. Find the organization. For the rehearsal, use its status page slug, its Clerk id (it starts with `org_`), or its database id. A name is not accepted, because two organizations can share one.
 2. Run the command with no `--confirm`. This is the rehearsal. It looks the organization up, prints what it would do, changes nothing and exits with code 2.
 
    ```sh
@@ -421,16 +469,18 @@ A waiver is one row in `org_plan_grants`, called a plan grant. No signed in user
    ```
 
 3. Check four lines of the output: the database, the organization, the plan with its end date, and the managed AI line.
-4. Run the same command again with `--confirm` added. It ends with `Done. Grant ... is written and in force.`
+4. The rehearsal ends with the exact command to run. It names the organization by its database id and ends in `--confirm`. Copy that line and run it. It ends with `Done. Grant ... is written and in force.`
+
+**Why the last step is a copied line.** A slug can be changed, and then taken by another organization. A command typed again with the slug could reach a different organization than the one the rehearsal showed. So a run with `--confirm` refuses a slug, changes nothing, and prints the command with the id. The database id and the Clerk id never change, and either is accepted with `--confirm`. The same holds for `revoke`.
 
 | Option | Meaning |
 |---|---|
 | `--plan` | `basic`, `pro` or `business` |
 | `--reason` | Required. The organization's members can read it, so write it for them |
 | `--until` | Optional end date as `YYYY-MM-DD`. The grant runs through the end of that day in UTC. Leave it out for no end date |
-| `--managed-ai` | Optional. See the cost note below. Off unless given |
+| `--managed-ai` | Optional, and refused with `--plan basic`. See the cost note below. Off unless given |
 | `--by` | Optional name recorded as the person who granted. Default `Talvext operator` |
-| `--confirm` | Without it nothing is written |
+| `--confirm` | Without it nothing is written. With it, `--org` must be the database id or the Clerk id |
 
 **What to check after a grant.**
 
@@ -449,7 +499,7 @@ You cannot open another organization's screens. Ask the admin who made the reque
 npm run grant-plan -- revoke --org riverside-school --reason "Asked to stop"
 ```
 
-Rehearse first, then add `--confirm`. The grant stops counting at once. The organization moves to whatever plan it pays for, or to the Free tier. Nothing is deleted: systems past the free limit stay and keep being checked, and the limit only stops new ones. Their audit log gains "Plan waiver ended by Talvext". The row stays in the table with who revoked it and why.
+Rehearse first, then run the line the rehearsal prints. The grant stops counting at once. The organization moves to whatever plan it pays for, or to the Free tier. Nothing is deleted: systems past the free limit stay and keep being checked, and the limit only stops new ones. Their audit log gains "Plan waiver ended by Talvext". The row stays in the table with who revoked it and why.
 
 **To change a grant.** A grant cannot be edited. Revoke it, then grant again. That is two commands and two entries in the organization's audit log, which is the point.
 
@@ -457,15 +507,17 @@ Rehearse first, then add `--confirm`. The grant stops counting at once. The orga
 
 **What a waived organization gets.** The plan's limits: organizations, systems, the daily digest, and cloud costs on Business. It does not get managed AI answers. Its assistant runs on its own provider key, and that provider bills it. A waived organization that also pays keeps whichever is better, limit by limit, and can cancel its subscription without losing the waived plan.
 
-**The cost note for `--managed-ai`.** With this flag the grant also carries the plan's managed AI answers, 300 a month on Pro and Business, made on the platform key in section 8. Talvext pays the provider for every one. Give it only when you mean to carry that cost, and remember the provider spend limit in section 8 is shared by every organization. The Basic plan includes no managed answers, so the flag does nothing there.
+**The cost note for `--managed-ai`.** With this flag the grant also carries the plan's managed AI answers, 300 a month on Pro and Business, made on the platform key in section 8. Talvext pays the provider for every one. Give it only when you mean to carry that cost, and remember the provider spend limit in section 8 is shared by every organization. The Basic plan includes no managed answers, so the script refuses the flag with `--plan basic`, and the table refuses the pair from any other writer.
 
 | If | Then |
 |---|---|
 | The script says the organization already has a grant in force | Revoke it first, then grant again |
 | The script says no organization matches | Check the slug or the id. Nothing was changed |
-| The script exits with code 2 | It was a rehearsal. Add `--confirm` |
+| The script exits with code 2 | It was a rehearsal, or a confirmed run that named a slug. Run the line it printed |
+| The script says the value names two organizations | One organization's slug is spelled like another's database id. Use the Clerk id of the one you mean |
+| The script refuses `--managed-ai` | The plan is Basic. Leave the flag out, or grant Pro or Business |
 | A grant was given to the wrong organization | Revoke it with a reason that says so. Both rows stay, and both are in that organization's audit log |
-| The organization is deleted | Nothing to do. Its grants are deleted with it, and a subscription it still pays for is canceled the same way as for any other organization |
+| The organization is deleted | Nothing to do for the grant. Its grants are deleted with it. A subscription it still pays for is canceled the same way as for any other organization, and a cancel that fails is kept and retried as described above |
 
 ---
 

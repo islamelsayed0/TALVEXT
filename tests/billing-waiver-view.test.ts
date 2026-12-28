@@ -1,5 +1,3 @@
-import { readFileSync } from 'node:fs'
-
 import { describe, expect, it } from 'vitest'
 
 import { PLAN_NAMES } from '@/app/dashboard/settings/billing/ui'
@@ -8,13 +6,25 @@ import {
   type OrgBillingRow,
   type PlanGrantRow,
 } from '@/lib/billing/entitlements'
-import { formatWaiverDate, planLabel, waiverView } from '@/lib/billing/waiver-view'
+import {
+  coveredByWaiver,
+  formatWaiverDate,
+  planLabel,
+  waiverView,
+} from '@/lib/billing/waiver-view'
 
 // What the billing screen says about a waived plan (migration 033,
-// docs/DECISIONS.md 2026-12-27). The page needs a signed in session to
-// render, so its sentences live in a pure module and are pinned here. Two
-// promises are under test: a waived organization is never asked to pay, and
-// the screen never says something about a plan that is not true of it.
+// docs/DECISIONS.md 2026-12-27). The sentences live in a pure module and are
+// pinned here. Two promises are under test: a waived organization is never
+// asked to pay, and the screen never says something about a plan that is not
+// true of it.
+//
+// What the pages and the actions DO with these sentences is held elsewhere,
+// by running them: tests/billing-screens.test.ts renders the three screens,
+// and tests/billing-actions.test.ts runs the actions against a mocked Stripe
+// and counts the requests. This file used to hold that by matching strings
+// in their source, which passes while an action accepts a purchase a waiver
+// already covers.
 
 const NOW = new Date('2027-01-15T12:00:00Z')
 
@@ -48,7 +58,7 @@ function grant(overrides: Partial<PlanGrantRow> = {}): PlanGrantRow {
 }
 
 const view = (row: OrgBillingRow | null, g: PlanGrantRow | null) =>
-  waiverView(resolveEntitlements(row, g, NOW))
+  waiverView(resolveEntitlements(row, g, NOW), NOW)
 
 /** Every sentence a view can put on screen. */
 const sentences = (v: ReturnType<typeof waiverView>) => (v ? [v.term, ...v.notes] : [])
@@ -157,6 +167,38 @@ describe('a waiver beside a subscription the organization still pays for', () =>
     expect(v?.notes.join(' ')).not.toContain('You still have a paid subscription.')
   })
 
+  it('does not name the paid plan as what remains when the subscription ends first', () => {
+    // Scheduled to end on February 7, and the waiver runs to June 30. After
+    // June 30 nothing is left: the subscription went months earlier.
+    const v = view(
+      billing({ cancel_at_period_end: true }),
+      grant({ plan: 'pro', ends_at: '2027-06-30T23:59:59.999Z' }),
+    )
+    expect(v?.notes).toContain(
+      'After June 30, 2027 this organization moves to the Free tier. Nothing is deleted.',
+    )
+    expect(v?.notes.join(' ')).not.toContain('stays on the Basic plan it pays for')
+  })
+
+  it('still names the paid plan when the waiver ends before the scheduled cancellation', () => {
+    // The waiver ends January 31. The subscription runs to February 7, so
+    // for that week the organization is on what it pays for.
+    const v = view(
+      billing({ cancel_at_period_end: true }),
+      grant({ plan: 'pro', ends_at: '2027-01-31T23:59:59.999Z' }),
+    )
+    expect(v?.notes).toContain(
+      'After January 31, 2027 this organization stays on the Basic plan it pays for.',
+    )
+  })
+
+  it('promises the plan after a cancel only for as long as the waiver runs', () => {
+    const v = view(billing(), grant({ plan: 'pro', ends_at: '2027-06-30T23:59:59.999Z' }))
+    expect(v?.notes.join(' ')).toContain(
+      'The waiver covers the plan until June 30, 2027, so you can cancel the subscription under Manage billing and keep the plan until then.',
+    )
+  })
+
   it('a paid plan above the waiver: the waiver only stands behind it', () => {
     const paidBusiness = billing({
       plan: 'business',
@@ -197,38 +239,33 @@ describe('the copy rules hold for every sentence', () => {
   })
 })
 
-describe('the billing screens read the right plan', () => {
-  // `plan` is the plan in force; `paidPlan` is what Stripe alone gives. Every
-  // surface that edits, cancels or prices a SUBSCRIPTION must read paidPlan,
-  // or a waived organization with no subscription is sent to a portal that
-  // does not exist for it. These read the source, the cost-collection
-  // separation test's way, because the pages need a session to render.
-  const read = (file: string) => readFileSync(`src/app/dashboard/settings/billing/${file}`, 'utf8')
+describe('coveredByWaiver, the one answer the screen and the actions share', () => {
+  const covered = (row: OrgBillingRow | null, g: PlanGrantRow | null) =>
+    coveredByWaiver(resolveEntitlements(row, g, NOW))
 
-  it('no billing action decides anything from the effective plan', () => {
-    const actions = read('actions.ts')
-    expect(actions).not.toMatch(/entitlements\.plan\b/)
-    expect(actions.match(/entitlements\.paidPlan/g)?.length).toBe(3)
+  it('is true exactly when the view says the waiver covers', () => {
+    const cases: Array<[OrgBillingRow | null, PlanGrantRow | null]> = [
+      [null, null],
+      [billing(), null],
+      [null, grant()],
+      [billing(), grant({ plan: 'pro' })],
+      [billing({ plan: 'pro', monitor_limit: null, ai_answers_included: 300 }), grant({ plan: 'pro' })],
+      [billing({ plan: 'business', org_limit: 10, monitor_limit: null }), grant({ plan: 'pro' })],
+      [null, grant({ revoked_at: '2027-01-01T00:00:00Z' })],
+      [null, grant({ ends_at: '2027-01-01T00:00:00Z' })],
+    ]
+    for (const [row, g] of cases) {
+      expect(covered(row, g)).toBe(view(row, g)?.covers === true)
+    }
   })
 
-  it('the cancel and add on pages gate on the subscription, not the effective plan', () => {
-    expect(read('cancel/page.tsx')).toContain("entitlements.paidPlan === 'free'")
-    expect(read('cancel/page.tsx')).not.toMatch(/entitlements\.plan\b/)
-    expect(read('addon/page.tsx')).toContain("entitlements.paidPlan !== 'basic'")
-    expect(read('addon/page.tsx')).not.toMatch(/entitlements\.plan\b/)
-  })
-
-  it('the billing page does not offer an upgrade while a waiver gives the plan', () => {
-    const page = read('page.tsx')
-    expect(page).toContain('{!onPaidPlan && !awaitingWebhook && !waived ? (')
-    // And "on a paid plan" means a subscription, not a waiver.
-    expect(page).toContain("const onPaidPlan = entitlements.paidPlan !== 'free'")
-  })
-
-  it('the plan list does not claim managed AI answers the organization does not have', () => {
-    const page = read('page.tsx')
-    expect(page).toContain(
-      '.filter((line) => line !== MANAGED_AI_LINE || entitlements.aiAnswersIncluded > 0)',
-    )
+  it('is false with no waiver in force, and when the paid plan is the higher one', () => {
+    expect(covered(null, null)).toBe(false)
+    expect(covered(null, grant({ ends_at: '2027-01-01T00:00:00Z' }))).toBe(false)
+    expect(
+      covered(billing({ plan: 'business', org_limit: 10, monitor_limit: null }), grant({ plan: 'pro' })),
+    ).toBe(false)
+    expect(covered(null, grant())).toBe(true)
+    expect(covered(billing(), grant({ plan: 'pro' }))).toBe(true)
   })
 })

@@ -13,6 +13,7 @@ import { countOpenTickets } from "@/lib/db/tickets";
 import { sweepBannerCopy } from "@/lib/monitoring/heartbeat";
 
 import { DashboardShell } from "./_shell/dashboard-shell";
+import { OrgLimitGate } from "./_shell/org-limit-gate";
 import { OrgLimitScreen } from "./_shell/org-limit-screen";
 import { toProviderOptions } from "./chat/ui";
 import { navFor, type NavCounts } from "./nav-items";
@@ -41,6 +42,10 @@ export default async function DashboardLayout({
   // page's own server render may still execute alongside this layout; RLS
   // remains the boundary for what any session can read. The screen gates
   // use of the product, which is what a plan limit is.
+  //
+  // One page stays open to an ADMIN of an organization over the limit:
+  // Billing (docs/DECISIONS.md 2026-12-28). Without it a subscription that
+  // organization pays for could not be canceled by the one person able to.
   const orgAccess = await checkOrgAccess(userId, orgId);
 
   // Role drives which nav a person sees. isAdmin reads org_members.role (the
@@ -90,6 +95,22 @@ export default async function DashboardLayout({
     >
       {orgAccess.allowed ? (
         children
+      ) : isAdmin ? (
+        // An admin keeps Billing, and only Billing: the subscription this
+        // organization pays for has to stay reachable to manage or cancel.
+        // The gate shows the limit screen on every other page.
+        <OrgLimitGate
+          limitScreen={
+            <OrgLimitScreen
+              allowance={orgAccess.allowance}
+              position={orgAccess.position}
+              total={orgAccess.total}
+              isAdmin
+            />
+          }
+        >
+          {children}
+        </OrgLimitGate>
       ) : (
         <OrgLimitScreen
           allowance={orgAccess.allowance}

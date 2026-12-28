@@ -5,8 +5,9 @@ import type { createAdminClient } from './admin'
 /**
  * Typed data layer for the billing rows the checkout path writes (F13 PR 2).
  *
- * One write lives here: the clickwrap acceptance record. It runs on the
- * service role because no user session holds a write verb on org_billing
+ * Two writes live here: the clickwrap acceptance record, and the claim on
+ * the organization's one open checkout session (migration 036). They run on
+ * the service role because no user session holds a write verb on org_billing
  * (migration 022); the checkout server action is the only caller, it has
  * already proven the viewer is an admin of the org, and it records the
  * acceptance BEFORE any Stripe session exists, so there is never a
@@ -52,4 +53,43 @@ export async function recordClickwrapAcceptance(
     { onConflict: 'org_id' },
   )
   if (error) throw error
+}
+
+/** The Stripe Checkout session this organization has open, or null. */
+export async function readCheckoutSessionId(db: Db, orgId: string): Promise<string | null> {
+  const { data, error } = await db
+    .from('org_billing')
+    .select('checkout_session_id')
+    .eq('org_id', orgId)
+    .maybeSingle()
+  if (error) throw error
+  return data?.checkout_session_id ?? null
+}
+
+/**
+ * Claims the organization's one checkout slot for a session, as a compare
+ * and set: the write only happens if the slot still holds what the caller
+ * read (`expected`, null for empty). True when this call won.
+ *
+ * This is what stops two admins who click at the same moment from each being
+ * sent to a session of their own. Both create a session, one claim wins, and
+ * the loser's session is expired before its address ever reaches a browser.
+ * One statement, so Postgres settles the tie, not this code.
+ */
+export async function claimCheckoutSession(
+  db: Db,
+  orgId: string,
+  expected: string | null,
+  sessionId: string,
+): Promise<boolean> {
+  const update = db
+    .from('org_billing')
+    .update({ checkout_session_id: sessionId })
+    .eq('org_id', orgId)
+  const { data, error } = await (expected === null
+    ? update.is('checkout_session_id', null)
+    : update.eq('checkout_session_id', expected)
+  ).select('org_id')
+  if (error) throw error
+  return data.length === 1
 }

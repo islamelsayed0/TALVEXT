@@ -32,6 +32,7 @@ import { AWS_PULL_NETWORK, pullAwsCosts } from './aws-pull'
 import { syncAzureAdvice } from './azure-advice'
 import { evaluateAzureAlerts } from './azure-alerts'
 import { AZURE_PULL_NETWORK, pullAzureCosts } from './azure-pull'
+import { cancelLimitFor, recoverBilling } from './billing-recovery'
 
 /**
  * Cloud cost collection: the daily Azure and AWS cost pulls, the savings
@@ -73,9 +74,17 @@ import { AZURE_PULL_NETWORK, pullAzureCosts } from './azure-pull'
  * checked before anything else (the same isAuthorizedCronRequest), 401 and
  * no database client without it, the route excluded from Clerk middleware
  * under /api/cron (src/proxy.ts), and the service role client, because a
- * scheduled run carries no user session. Every query that client makes is in
- * src/lib/db/cost-collection.ts and is scoped by the connection's own row.
- * No tenant data is logged, only counts and error names.
+ * scheduled run carries no user session. Every query the collection makes
+ * with that client is in src/lib/db/cost-collection.ts and is scoped by the
+ * connection's own row. No tenant data is logged, only counts and error
+ * names.
+ *
+ * One step that is not about cloud costs rides the end of the run
+ * (./billing-recovery.ts, migration 036): Stripe is asked again about every
+ * subscription cancel that failed earlier. It is here because this is the
+ * project's one scheduled job on Vercel Cron, and it runs after the
+ * heartbeat is stamped so that it can never be why the heartbeat is missing.
+ * Its queries are in src/lib/db/subscription-cancellations.ts.
  */
 
 // Never static, never cached: every invocation must do the work.
@@ -92,6 +101,9 @@ export const maxDuration = 60
  * way to finish and for the heartbeat to be written.
  */
 const RUN_BUDGET_MS = 35_000
+/** Kept back from the cancel retries for their own database writes and the
+ * response, so the platform never stops the function mid ask. */
+const RECOVERY_RESERVE_MS = 6_000
 
 type Db = ReturnType<typeof createAdminClient>
 
@@ -413,6 +425,12 @@ async function runCollection(request: Request) {
     )
   }
 
+  // Subscription cancels still owed to Stripe, asked again (migration 036).
+  // After the heartbeat on purpose, and it never throws. It is given only
+  // the time the pulls left, less a reserve for its own writes.
+  const roomMs = maxDuration * 1000 - RECOVERY_RESERVE_MS - (Date.now() - startedMs)
+  const cancellations = await recoverBilling(db, { limit: cancelLimitFor(roomMs) })
+
   logInfo('cron.costs.complete', stepFailures.length > 0 ? 'failed' : 'ok', {
     azure_due: azure.due,
     azure_pulled: azure.pulled,
@@ -424,9 +442,24 @@ async function runCollection(request: Request) {
     aws_failed: aws.failed,
     aws_alerts: aws.alerts,
     deferred,
+    ...(cancellations
+      ? {
+          cancels_owed: cancellations.owed,
+          cancels_done: cancellations.done,
+          cancels_failed: cancellations.failed,
+        }
+      : {}),
   })
 
-  return NextResponse.json({ azure, aws, deferred, failures: stepFailures.length })
+  return NextResponse.json({
+    azure,
+    aws,
+    deferred,
+    failures: stepFailures.length,
+    // Counts only, like everything above: how many owed cancels this run
+    // asked about and how they ended. null when the table could not be read.
+    cancellations,
+  })
 }
 
 // Vercel Cron calls with GET. POST is the contract an external scheduler

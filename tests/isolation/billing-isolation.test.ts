@@ -19,6 +19,7 @@ import {
   preflight,
   type TestClient,
 } from './local-stack'
+import { STRIPE_UNTOUCHED, stripeStandIn } from './stripe-stand-in'
 
 // Isolation proof for billing entitlements (migration 022, F13 PR 1).
 // Extends the suite per CLAUDE.md rules 2 and 8 (never skip, weaken, or
@@ -102,11 +103,9 @@ function event(type: string, object: unknown): Stripe.Event {
   } as unknown as Stripe.Event
 }
 
-const noRetrieve = {
-  retrieveSubscription: () => {
-    throw new Error('this test path must not call Stripe')
-  },
-}
+// What Stripe holds, as apart from what an event says (migration 036): the
+// sync reads the subscription from here before it writes anything.
+const stripe = stripeStandIn()
 
 beforeAll(async () => {
   await preflight()
@@ -314,18 +313,18 @@ describe('the webhook sync writes what the resolver reads', () => {
       subscription: subId,
       metadata: { clerk_org_id: seed.orgC.clerk_org_id },
     }
+    stripe.holds(
+      subscription({
+        id: subId,
+        customer: custId,
+        clerkOrgId: seed.orgC.clerk_org_id,
+        lookupKeys: ['talvext_basic_monthly', 'talvext_ai_addon_monthly'],
+      }),
+    )
     const result = await applyStripeEvent(
       service,
       event('checkout.session.completed', session),
-      {
-        retrieveSubscription: async () =>
-          subscription({
-            id: subId,
-            customer: custId,
-            clerkOrgId: seed.orgC.clerk_org_id,
-            lookupKeys: ['talvext_basic_monthly', 'talvext_ai_addon_monthly'],
-          }),
-      },
+      stripe.deps,
     )
     expect(result.action).toBe('checkout applied')
 
@@ -354,18 +353,17 @@ describe('the webhook sync writes what the resolver reads', () => {
   })
 
   it('a subscription update moves the plan', async () => {
+    const onBusiness = subscription({
+      id: `sub_c_${runId}`,
+      customer: `cus_c_${runId}`,
+      clerkOrgId: seed.orgC.clerk_org_id,
+      lookupKeys: ['talvext_business_monthly'],
+    })
+    stripe.holds(onBusiness)
     const result = await applyStripeEvent(
       service,
-      event(
-        'customer.subscription.updated',
-        subscription({
-          id: `sub_c_${runId}`,
-          customer: `cus_c_${runId}`,
-          clerkOrgId: seed.orgC.clerk_org_id,
-          lookupKeys: ['talvext_business_monthly'],
-        }),
-      ),
-      noRetrieve,
+      event('customer.subscription.updated', onBusiness),
+      stripe.deps,
     )
     expect(result.action).toBe('subscription applied')
 
@@ -384,6 +382,17 @@ describe('the webhook sync writes what the resolver reads', () => {
   })
 
   it('a payment failure marks past_due and the resolver keeps entitlements', async () => {
+    // The invoice event names a customer. The state written is the
+    // subscription's own, read from Stripe, which by now says past due.
+    stripe.holds(
+      subscription({
+        id: `sub_c_${runId}`,
+        customer: `cus_c_${runId}`,
+        clerkOrgId: seed.orgC.clerk_org_id,
+        lookupKeys: ['talvext_business_monthly'],
+        status: 'past_due',
+      }),
+    )
     const result = await applyStripeEvent(
       service,
       event('invoice.payment_failed', {
@@ -391,7 +400,7 @@ describe('the webhook sync writes what the resolver reads', () => {
         object: 'invoice',
         customer: `cus_c_${runId}`,
       }),
-      noRetrieve,
+      stripe.deps,
     )
     expect(result.action).toBe('payment failure recorded')
 
@@ -416,7 +425,8 @@ describe('the webhook sync writes what the resolver reads', () => {
           status: 'canceled',
         }),
       ),
-      noRetrieve,
+      // Final at Stripe, or not ours: nothing is read and nothing is asked.
+      STRIPE_UNTOUCHED,
     )
     expect(result.action).toBe('subscription canceled')
 
@@ -453,7 +463,8 @@ describe('the webhook sync writes what the resolver reads', () => {
           lookupKeys: ['talvext_pro_monthly'],
         }),
       ),
-      noRetrieve,
+      // Final at Stripe, or not ours: nothing is read and nothing is asked.
+      STRIPE_UNTOUCHED,
     )
     expect(result.action).toBe('subscription ignored, no owning org')
   })
@@ -469,7 +480,8 @@ describe('the webhook sync writes what the resolver reads', () => {
           lookupKeys: ['someone_elses_price'],
         }),
       ),
-      noRetrieve,
+      // Final at Stripe, or not ours: nothing is read and nothing is asked.
+      STRIPE_UNTOUCHED,
     )
     expect(result.action).toBe('subscription ignored, no talvext price')
 

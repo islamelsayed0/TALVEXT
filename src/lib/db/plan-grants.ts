@@ -41,29 +41,78 @@ export type OrgForGrant = Pick<
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
+export type OrgRefKind = 'id' | 'clerk_org_id' | 'status_page_slug'
+
 /**
- * Which column an organization reference names. An organization has three
- * handles an operator might hold: the internal uuid, the Clerk organization
- * id (always starts `org_`), and the status page slug it chose for itself.
+ * Which column an organization reference names FIRST. An organization has
+ * three handles an operator might hold: the internal uuid, the Clerk
+ * organization id (always starts `org_`), and the status page slug it chose
+ * for itself.
+ *
  * A slug is lowercase letters, digits and dashes (migration 011), so it can
- * never start `org_` and the three never overlap.
+ * never start `org_`. It CAN be spelled exactly like a uuid, which is why a
+ * uuid shaped reference is looked up twice by findOrganization below, and
+ * why this answer alone does not settle what such a reference names.
  */
-export function orgRefKind(ref: string): 'id' | 'clerk_org_id' | 'status_page_slug' {
+export function orgRefKind(ref: string): OrgRefKind {
   if (UUID.test(ref)) return 'id'
   if (ref.startsWith('org_')) return 'clerk_org_id'
   return 'status_page_slug'
 }
 
-/** The one organization a reference names, or null. All three columns are
- * unique, so a match is never more than one row. */
-export async function findOrganization(db: Db, ref: string): Promise<OrgForGrant | null> {
+/**
+ * What a reference turned out to name.
+ *
+ *   one        exactly one organization, and by which handle. The handle
+ *              matters: the id and the Clerk id never change, while a slug
+ *              is the organization's own choice and can be changed or
+ *              released at any time, after which another organization can
+ *              take it (docs/DECISIONS.md 2026-12-28).
+ *   none       nothing by that reference.
+ *   ambiguous  a uuid shaped reference that is one organization's id and a
+ *              DIFFERENT organization's slug. Nothing picks between them.
+ */
+export type OrgMatch =
+  | { kind: 'one'; org: OrgForGrant; matchedBy: OrgRefKind }
+  | { kind: 'none' }
+  | { kind: 'ambiguous'; byId: OrgForGrant; bySlug: OrgForGrant }
+
+async function findOrganizationBy(
+  db: Db,
+  column: OrgRefKind,
+  ref: string,
+): Promise<OrgForGrant | null> {
   const { data, error } = await db
     .from('organizations')
     .select('id, name, clerk_org_id, status_page_slug')
-    .eq(orgRefKind(ref), ref)
+    .eq(column, ref)
     .maybeSingle()
   if (error) throw new Error(error.message)
   return data
+}
+
+/**
+ * The organization a reference names. Each of the three columns is unique,
+ * so one column never matches more than one row. A uuid shaped reference is
+ * the only kind that can match in two columns, so it is looked up in both
+ * and the answer says so when they disagree.
+ */
+export async function findOrganization(db: Db, ref: string): Promise<OrgMatch> {
+  const kind = orgRefKind(ref)
+  if (kind !== 'id') {
+    const org = await findOrganizationBy(db, kind, ref)
+    return org ? { kind: 'one', org, matchedBy: kind } : { kind: 'none' }
+  }
+  // Slugs are stored lowercase, so a slug spelled like this uuid is this
+  // uuid in lowercase.
+  const [byId, bySlug] = await Promise.all([
+    findOrganizationBy(db, 'id', ref),
+    findOrganizationBy(db, 'status_page_slug', ref.toLowerCase()),
+  ])
+  if (byId && bySlug && byId.id !== bySlug.id) return { kind: 'ambiguous', byId, bySlug }
+  if (byId) return { kind: 'one', org: byId, matchedBy: 'id' }
+  if (bySlug) return { kind: 'one', org: bySlug, matchedBy: 'status_page_slug' }
+  return { kind: 'none' }
 }
 
 /**

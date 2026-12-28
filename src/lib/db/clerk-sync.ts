@@ -2,7 +2,15 @@ import 'server-only'
 
 import type { WebhookEvent } from '@clerk/nextjs/webhooks'
 
+import { logError } from '@/lib/log'
+
 import { createAdminClient } from './admin'
+import {
+  cancelRecorded,
+  failureClass,
+  markOrganizationDeleted,
+  type CancelDeps,
+} from './subscription-cancellations'
 import type { OrgMemberRole } from './types'
 
 /**
@@ -38,40 +46,46 @@ export type SyncResult = { action: string; clerkOrgId?: string }
 
 type Db = ReturnType<typeof createAdminClient>
 
-/** How an attempt to cancel a subscription ended, short of throwing. */
-export type SubscriptionCancelOutcome = 'canceled' | 'already_ended' | 'not_configured'
+export type { SubscriptionCancelOutcome } from './subscription-cancellations'
 
-export type ClerkSyncDeps = {
+export type ClerkSyncDeps = CancelDeps & {
   /**
-   * Cancels a Stripe subscription now. Resolves 'not_configured' when the
-   * deployment has no Stripe key, and throws when Stripe refuses or cannot
-   * be reached. Injected so this module stays database only and the tests
-   * exercise the handler without a Stripe network call; the route passes
-   * the real one from src/lib/billing/org-deletion.ts.
+   * Expires a Stripe Checkout session that may still be open, so it cannot
+   * be paid after its organization is gone. Throws when Stripe cannot be
+   * reached; the handler logs that and carries on.
    */
-  cancelSubscription: (subscriptionId: string) => Promise<SubscriptionCancelOutcome>
-  /** Told when the cancel threw, so a person can cancel by hand. Never throws. */
-  reportCancelFailure: (subscriptionId: string, err: unknown) => Promise<void>
+  expireCheckoutSession: (sessionId: string) => Promise<void>
 }
 
 /**
- * Deletes an organization that Clerk has already deleted, and first cancels
- * the paid subscription it may still hold.
+ * Deletes an organization that Clerk has already deleted, and first settles
+ * what it may still owe or be owed at Stripe.
  *
- * The order matters. org_billing cascades with the organization row, so the
- * subscription id has to be read, and the subscription canceled, before the
- * delete: afterward nothing in the database remembers that Stripe is still
- * charging someone.
+ * The order matters, because org_billing cascades with the organization row
+ * and afterward nothing in the database would remember any of it:
+ *
+ *   1. The organization's Clerk id is written to deleted_organizations. A
+ *      checkout opened before this moment can still be paid after it, and
+ *      this is how the Stripe webhook knows the subscription that follows
+ *      belongs to an organization that is gone (migration 036).
+ *   2. An open Checkout session is expired, so that it cannot be paid. Best
+ *      effort: step 1 is what catches one that is paid anyway.
+ *   3. A subscription is canceled through cancelRecorded, which WRITES THE
+ *      CANCELLATION DOWN, outside the cascade, before it asks Stripe.
+ *   4. The organization row is deleted.
  *
  * A failed cancel is reported and the delete still happens. Clerk has
  * already deleted the organization, so refusing here would leave a tenant's
  * rows with no organization that could ever sign in to them, and Clerk would
- * retry into the same failure. The operator gets the subscription id to
- * finish the cancel by hand.
+ * retry into the same failure. What changed with migration 036 is that the
+ * failure is no longer lost: the cancellation stays in
+ * subscription_cancellations and the daily job asks Stripe again until it is
+ * done. A deployment with no Stripe key counts as a failure too, because a
+ * subscription id means somebody is being charged.
  *
  * Safe to receive twice: a repeat finds no organization row and stops, and a
- * repeat that lands between the cancel and the delete finds a subscription
- * Stripe has already ended, which is not a failure.
+ * repeat that lands between the cancel and the delete finds the cancellation
+ * already written down and leaves it to its first attempt or to the retry.
  *
  * Exported for tests, with the client as a parameter for the same reason
  * stripe-sync.ts takes one.
@@ -89,26 +103,36 @@ export async function deleteOrganization(
   if (orgError) throw orgError
   if (!org) return { action: 'org delete ignored, org unknown', clerkOrgId }
 
+  await markOrganizationDeleted(db, clerkOrgId)
+
   const { data: billing, error: billingError } = await db
     .from('org_billing')
-    .select('stripe_subscription_id')
+    .select('stripe_subscription_id, checkout_session_id')
     .eq('org_id', org.id)
     .maybeSingle()
   if (billingError) throw billingError
 
+  const sessionId = billing?.checkout_session_id ?? null
+  if (sessionId) {
+    try {
+      await deps.expireCheckoutSession(sessionId)
+    } catch (err) {
+      logError('clerk.org_deleted.checkout_expire_failed', 'failed', {
+        error: failureClass(err),
+      })
+    }
+  }
+
   let billingNote = ''
   const subscriptionId = billing?.stripe_subscription_id ?? null
   if (subscriptionId) {
-    try {
-      const outcome = await deps.cancelSubscription(subscriptionId)
-      billingNote =
-        outcome === 'not_configured'
-          ? ', subscription left, stripe not configured'
+    const outcome = await cancelRecorded(db, subscriptionId, 'org_deleted', deps)
+    billingNote =
+      outcome === 'failed'
+        ? ', subscription cancel failed, recorded for retry and reported'
+        : outcome === 'already_recorded'
+          ? ', subscription cancel already recorded'
           : ', subscription canceled'
-    } catch (err) {
-      await deps.reportCancelFailure(subscriptionId, err)
-      billingNote = ', subscription cancel failed and reported'
-    }
   }
 
   // Cascades to org_members, org_billing and every other org table via the FKs.

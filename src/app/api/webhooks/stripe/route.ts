@@ -1,6 +1,10 @@
 import { NextResponse, type NextRequest } from 'next/server'
 import type Stripe from 'stripe'
 
+import {
+  reportCanceledSubscription,
+  SUBSCRIPTION_CANCEL,
+} from '@/lib/billing/org-deletion'
 import { createStripeClient, StripeConfigError } from '@/lib/billing/stripe'
 import { createAdminClient } from '@/lib/db/admin'
 import {
@@ -29,6 +33,13 @@ import { logError, logInfo } from '@/lib/log'
  * stripe_webhook_events plus idempotent handlers make retries safe, see
  * stripe-sync.ts). Payload contents are never logged; event type and action
  * only (CLAUDE.md: no tenant data in logs).
+ *
+ * Two things reach back out to Stripe. Every handler that writes a
+ * subscription's state first reads that subscription from Stripe as it is
+ * now, so an event delivered late cannot write the past. And a subscription
+ * that turns up for a deleted organization, or as a second one for an
+ * organization that already has a plan, is canceled through
+ * src/lib/billing/org-deletion.ts.
  */
 export async function POST(request: NextRequest) {
   const webhookSecret = process.env.STRIPE_WEBHOOK_SECRET
@@ -75,6 +86,8 @@ export async function POST(request: NextRequest) {
     }
 
     const result = await applyStripeEvent(db, event, {
+      ...SUBSCRIPTION_CANCEL,
+      reportCanceledSubscription,
       retrieveSubscription: (id) => stripe.subscriptions.retrieve(id),
     })
     await markEventProcessed(db, event.id)

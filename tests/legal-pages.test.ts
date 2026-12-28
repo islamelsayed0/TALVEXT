@@ -16,6 +16,7 @@ import {
   findPlaceholders,
   type LegalDocument,
 } from '@/lib/legal/documents'
+import { RECOVERY_RETENTION_DAYS } from '@/lib/db/subscription-cancellations'
 import { RETENTION_DAYS } from '@/lib/monitoring/retention'
 import { SLACK_HOST } from '@/lib/notifications/slack'
 import { DocumentPage } from '@/app/(legal)/ui'
@@ -344,6 +345,33 @@ describe('what the terms and the privacy policy must say', () => {
     expect(fees).toContain('You keep the plan until the end of the month you have already paid for')
   })
 
+  it('says what a waived organization is on when its paid plan ends', () => {
+    // Sections 9.4 and 9.8 said a canceled or unpaid organization "returns to
+    // the free plan", with no exception. An organization whose plan is
+    // waived does not: the resolver gives it the better of what it pays for
+    // and what it was granted (docs/DECISIONS.md 2026-12-27 and 2026-12-28).
+    const fees = section(TERMS, /^9\. Fees/)
+    expect(fees).toContain(
+      'After that the organization returns to the free plan. The one exception is an organization whose plan we have waived: while that waiver is in force, it stays on the waived plan.',
+    )
+    expect(fees).toContain(
+      'If payment still fails and the subscription is canceled, the organization returns to the free plan, unless we have waived a plan for it and that waiver is still in force.',
+    )
+    // Every "returns to the free plan" in the section carries its exception.
+    expect(fees.match(/returns to the free plan/g)).toHaveLength(2)
+  })
+
+  it('says deleting an organization cancels its paid plan, and what happens when that fails', () => {
+    // True because the cancellation is written down before Stripe is asked
+    // and asked again daily until it is done (migration 036). "Cancels" on
+    // its own was a promise one failed call could break.
+    const ending = section(TERMS, /^20\. Suspension and Termination$/)
+    expect(ending).toContain(
+      'Deleting an organization cancels its paid plan. We ask Stripe to cancel it at once, and if that does not go through we keep asking until it does.',
+    )
+    expect(ending).toContain('no refund is given for the month already paid for')
+  })
+
   it('keeps the disclaimer and the liability limit conspicuous', () => {
     // Capitals and bold are what set these apart from the surrounding text.
     // Every paragraph of both sections, after the plain summary, is bold.
@@ -505,6 +533,17 @@ describe('the numbers on the privacy page are the numbers in the code', () => {
     const retention = section(PRIVACY, /^7\. Data Retention and Deletion$/)
     expect(retention).toContain(
       `Raw results of monitor checks are deleted by a scheduled job once they are ${RETENTION_DAYS} days old.`,
+    )
+  })
+
+  it('states the two identifiers that outlive a deleted organization, and for how long', () => {
+    // "Its records in our database are deleted with it" stopped being the
+    // whole truth with migration 036: two identifiers are kept so that
+    // billing stops cleanly. The page says which and for how long, and the
+    // number is the one the scheduled job uses.
+    const retention = section(PRIVACY, /^7\. Data Retention and Deletion$/)
+    expect(retention).toContain(
+      `Two identifiers are kept a little longer so that billing stops cleanly: the organization's account identifier, for ${RECOVERY_RETENTION_DAYS} days, and Stripe's identifier for a paid plan we still have to cancel, until ${RECOVERY_RETENTION_DAYS} days after it is canceled.`,
     )
   })
 })

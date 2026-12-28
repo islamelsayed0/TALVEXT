@@ -1,18 +1,28 @@
+import Link from 'next/link'
+
+import { BILLING_PATH } from '@/lib/billing/org-limit-paths'
+
 /**
  * The clear screen the org count gate shows in place of a page (F13 PR 3,
  * docs/DECISIONS.md 2026-08-07). Rendered inside the shell on purpose: the
  * organization switcher in the header stays reachable, which is the way
  * back. Nothing about the org is deleted or locked for anyone else; this is
  * one person being over their own plan's allowance.
+ *
+ * An admin is also shown the way to this organization's Billing page, which
+ * stays open to them (docs/DECISIONS.md 2026-12-28): a subscription this
+ * organization pays for must stay reachable, to manage or to cancel.
  */
 export function OrgLimitScreen({
   allowance,
   position,
   total,
+  isAdmin = false,
 }: {
   allowance: number
   position: number
   total: number
+  isAdmin?: boolean
 }) {
   return (
     <main
@@ -35,6 +45,16 @@ export function OrgLimitScreen({
         organizations, in Settings, then Billing) or leave an organization you
         no longer need.
       </p>
+      {isAdmin ? (
+        <p className="mt-3 text-[14.5px] leading-relaxed text-muted-foreground">
+          Billing for this organization stays open to you as an admin. If it
+          pays for a plan, you can manage or cancel that subscription on its{' '}
+          <Link href={BILLING_PATH} className="text-link underline hover:text-foreground">
+            Billing page
+          </Link>
+          .
+        </p>
+      ) : null}
       <p className="mt-6 text-[12px] text-quiet">
         Incident alerts for every organization keep running regardless. Limits
         never touch alerting.

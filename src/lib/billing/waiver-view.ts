@@ -1,4 +1,5 @@
 import type { Entitlements } from './entitlements'
+import { projectPlan } from './plan-projection'
 
 /**
  * What the billing screen says about a waived plan (migration 033,
@@ -54,18 +55,36 @@ export type WaiverView = {
 
 type WaiverFacts = Pick<
   Entitlements,
-  'plan' | 'paidPlan' | 'waiver' | 'aiAnswersIncluded' | 'cancelAtPeriodEnd'
+  | 'plan'
+  | 'paidPlan'
+  | 'waiver'
+  | 'aiAnswersIncluded'
+  | 'cancelAtPeriodEnd'
+  | 'currentPeriodEnd'
 >
 
-/** The waiver as the billing screen words it, or null with no waiver in force. */
-export function waiverView(entitlements: WaiverFacts): WaiverView | null {
+/**
+ * True when a waiver in force gives the plan the organization is on, so
+ * there is nothing for it to buy. The billing screen hides its offers on
+ * this, and the checkout and add on actions refuse on the same answer, so a
+ * form opened before the waiver was granted cannot buy what the waiver
+ * already covers (docs/DECISIONS.md 2026-12-28).
+ */
+export function coveredByWaiver(entitlements: Pick<Entitlements, 'plan' | 'waiver'>): boolean {
+  return entitlements.waiver !== null && entitlements.waiver.plan === entitlements.plan
+}
+
+/** The waiver as the billing screen words it, or null with no waiver in
+ * force. `now` is a parameter so what happens after an end date can be
+ * tested without a clock. */
+export function waiverView(entitlements: WaiverFacts, now: Date = new Date()): WaiverView | null {
   const { waiver } = entitlements
   if (!waiver) return null
 
   const until = waiver.endsAt ? formatWaiverDate(waiver.endsAt) : ''
   const paying = entitlements.paidPlan !== 'free'
 
-  if (waiver.plan !== entitlements.plan) {
+  if (!coveredByWaiver(entitlements)) {
     // The organization pays for more than the waiver gives. Nothing about its
     // plan comes from the waiver today, so the screen stays the paid screen
     // and says in one line that the waiver is there.
@@ -82,9 +101,13 @@ export function waiverView(entitlements: WaiverFacts): WaiverView | null {
   const notes: string[] = []
 
   if (until) {
+    // What is left once the waiver ends: the paid plan, but only if the
+    // subscription is still running then. One already scheduled to end
+    // first leaves nothing behind it.
+    const { afterWaiver } = projectPlan(entitlements, now)
     notes.push(
-      paying
-        ? `After ${until} this organization stays on the ${planLabel(entitlements.paidPlan)} plan it pays for.`
+      afterWaiver !== null && afterWaiver !== 'free'
+        ? `After ${until} this organization stays on the ${planLabel(afterWaiver)} plan it pays for.`
         : `After ${until} this organization moves to the Free tier. Nothing is deleted.`,
     )
   }
@@ -96,10 +119,15 @@ export function waiverView(entitlements: WaiverFacts): WaiverView | null {
   }
 
   if (paying && !entitlements.cancelAtPeriodEnd) {
+    // "Keep the plan" is only true for as long as the waiver runs, so a
+    // waiver with an end date says so.
+    const keep = until
+      ? `You still have a paid subscription. The waiver covers the plan until ${until}, so you can cancel the subscription under Manage billing and keep the plan until then.`
+      : 'You still have a paid subscription. The waiver covers the plan, so you can cancel the subscription under Manage billing and keep the plan.'
     notes.push(
       !waiver.managedAi && entitlements.aiAnswersIncluded > 0
-        ? 'You still have a paid subscription. The waiver covers the plan, so you can cancel the subscription under Manage billing and keep the plan. Your managed AI answers come from the subscription and would stop with it.'
-        : 'You still have a paid subscription. The waiver covers the plan, so you can cancel the subscription under Manage billing and keep the plan.',
+        ? `${keep} Your managed AI answers come from the subscription and would stop with it.`
+        : keep,
     )
   }
 

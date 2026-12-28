@@ -6,6 +6,206 @@ future work; do not log routine implementation details.
 
 ---
 
+## 2026-12-28 — Billing recovery: a cancel that failed is kept and asked again, and the webhook writes what Stripe holds now
+
+A review of the waiver and deletion work of 27 December found eleven faults
+in how billing meets deletion, waivers and late events. All eleven were
+checked against the code and all eleven were real. This entry records what
+was decided for each, and what was decided against. The schema half is
+migration 036.
+
+**Decided: a cancel Talvext owes Stripe is written down before Stripe is
+asked, in a table that does not go with the organization.** Deleting an
+organization already canceled its subscription first. A cancel that failed
+was reported once to the operator channel and then forgotten, because the
+billing row that held the subscription id went with the organization a moment
+later. If that one report was missed, Stripe kept charging and nothing in the
+database knew.
+
+- **`subscription_cancellations`.** One row per subscription, keyed by the
+  Stripe subscription id, with why it is owed, how many times Stripe was
+  asked, the class of the last failure and when it was done. It has no
+  organization column, on purpose. Row level security is on with no policies,
+  and only the service role holds any verb.
+- **The order is record, ask, stamp.** `cancelRecorded` in
+  `src/lib/db/subscription-cancellations.ts` is the one path every cancel
+  Talvext makes by itself goes through. A process that dies between the
+  record and the ask leaves a row that is still owed.
+- **A missing Stripe key is a failure.** The old code skipped the cancel when
+  the deployment had no key. A subscription id means somebody is being
+  charged, so that case is now recorded and reported like any other failure.
+- **The retry rides the daily cost job.** `/api/cron/collect-costs` asks
+  Stripe again about every row still owed, after it has stamped its own
+  heartbeat. It asks about four at most, the one waiting longest first, gives
+  each ask four seconds, and asks about fewer when the pulls left little
+  time. A row is closed when Stripe confirms, or says the subscription is
+  already gone, which is also what it finds after the operator canceled by
+  hand. A row that fails again is reported again that day.
+- **The organization is still deleted when the cancel fails.** Clerk has
+  already deleted it. Refusing would leave rows nobody can sign in to, and
+  Clerk would retry into the same refusal.
+
+**Decided: a checkout paid after its organization is gone is canceled, and
+only then.** A checkout opened before a delete could be paid after it. The
+webhook then threw on every delivery, Stripe retried for days, and the
+customer was charged for an organization that did not exist.
+
+- **`deleted_organizations`.** The Clerk id of each organization this
+  database held and deleted, and when. It is what lets the webhook tell
+  "deleted here" from "never here".
+- **Deleted here: canceled through the recorded path, and the operator is
+  told**, because the first invoice may need a refund. Whichever event
+  arrives first does it, and the others find it done.
+- **Never here: left alone.** A subscription that names an organization this
+  database never held may belong to another environment on the same Stripe
+  account. The checkout event for one still throws, as before, so Stripe
+  retries while a Clerk sync may be in flight.
+- **An open checkout session is expired when its organization is deleted.**
+  This is best effort. The record above is what catches one that is paid
+  anyway.
+
+**Decided: the Stripe sync writes what Stripe holds now, never what an event
+says.** Stripe does not promise the order of its events. The sync wrote each
+payload as it came, so an update delivered after a delete brought a canceled
+subscription back, and an old subscription's event replaced the current one.
+
+- Every handler that writes a subscription's state now reads that
+  subscription from Stripe first and writes the answer. The event is used
+  for whose subscription it is, which does not change.
+- A delete is the one event that needs no second read. It is final, and it
+  only ever changes the row that holds that subscription id.
+- A subscription that is not alive is never written to a row that does not
+  hold it. That is what stops a late update from bringing one back.
+- A living subscription that is not the one the row holds is a second
+  subscription. If the held one is still alive at Stripe, the newcomer is
+  canceled through the recorded path and reported. If the held one has ended
+  and its own delete never arrived, the newcomer takes its place.
+- A payment failure delivered after the card was fixed writes active, because
+  that is what Stripe holds.
+
+**Decided: one open checkout for an organization.** Two admins could each
+start a checkout and each pay. `org_billing.checkout_session_id` records the
+open session. A second request for the same choice is sent to the same
+session. A request for a different choice expires the old session first, so
+the latest choice is the one that can be paid. The slot is claimed with a
+compare and set in one statement, so Postgres settles two requests that
+arrive together, and the loser expires its own session before its address
+reaches a browser. A paid session that the webhook has not landed yet stops
+a new one. If two subscriptions land anyway, the rule above cancels the
+second.
+
+**Decided: a plan grant is read by current members, checked in the
+database.** The read policy trusted the organization claim in the token
+alone. A person removed from an organization could go on reading its grant,
+with the operator's reason, until their token ended. The policy now also
+asks `org_members`, through a new helper `is_org_member`, the way
+`is_org_admin` already does for billing and the audit log.
+
+**Decided: an admin of an organization over the allowance still reaches
+Billing.** The dashboard layout replaced every page of such an organization
+with the limit screen. That included the page that cancels its subscription,
+while the terms promise cancellation from that page at any time. Billing and
+the two confirmation pages under it now stay open to an admin. Every other
+page still shows the limit screen, which now links to Billing. A member sees
+the limit screen everywhere, as before.
+
+**Decided: both cancel screens name the next plan from one function.** The
+billing screen and the cancel confirmation each worked out what an
+organization would be on after a cancellation, and disagreed when a waiver
+ended before or after the paid period. `projectPlan` in
+`src/lib/billing/plan-projection.ts` is now the only place that works it
+out. The cancel screen also said systems past the free limit would pause.
+They do not, so the sentence is gone.
+
+**Decided: what a waiver covers cannot be bought from a stale form.** The
+billing screen hides the upgrade and the add on while a waiver gives the
+plan. A form opened before the waiver was granted could still be submitted.
+The checkout action, the add on action and the add on confirmation page now
+ask again at the moment of the write and refuse. Removing an add on and
+canceling are never refused.
+
+**Decided: the operator script writes only when the organization is named
+by an id that cannot change.** A rehearsal by status page slug, then the
+same command with `--confirm`, could reach a different organization if the
+slug changed hands in between. A confirmed run now refuses a slug and
+changes nothing. The rehearsal prints the exact command to run, with the
+database id and the arguments quoted for a shell. A value that is one
+organization's database id and another's slug is refused in both modes, and
+the script asks for the Clerk id.
+
+**Decided: a Basic grant cannot carry managed AI answers.** Basic includes
+none, so the flag gave nothing while the audit log read "managed AI answers
+included". The script refuses the pair, a check constraint refuses it for
+any other writer, and the audit screen no longer shows the phrase for an
+old Basic entry. The migration clears the flag on any Basic grant that
+already has it. That changes nothing an organization had.
+
+**Decided: the terms say what the code does.** Sections 9.4 and 9.8 said an
+organization returns to the free plan when a subscription ends. A waived
+organization does not, and both now say so. Section 20 says a failed cancel
+is asked again until it goes through. The privacy policy says the two new
+identifiers are kept, why, and for 30 days. The effective date of the terms
+did not change.
+
+**What was decided against.**
+
+- **Putting the retry on the five minute sweep.** It would be asked sooner.
+  It would also put a call to Stripe inside the job whose only promise is
+  that monitoring is alive, which is the fault the entry of 26 December took
+  out of it. A failed cancel waits up to a day. The operator is told at once
+  and can cancel by hand.
+- **Refusing to delete an organization until Stripe confirms.** See above.
+- **Refunding by itself.** A cancel Talvext makes for a late or second
+  checkout may follow a paid first invoice. The operator is told to look.
+  Moving money stays a person's decision.
+- **Canceling every subscription that has no organization here.** Only an
+  organization this database deleted counts. Anything else may be someone
+  else's.
+- **Making grants readable by admins only.** The entry of 27 December chose
+  to let every member read the reason for the plan they are bound by. That
+  stands. What changed is that a member must still be one.
+- **Blocking Billing in the layout by reading the address on the server.** A
+  layout is not run again when a person moves between pages inside it, so
+  the answer would go stale in both directions. The gate reads the address
+  in the browser instead.
+- **Editing migration 033.** The policy and the constraint are changed by a
+  new migration, as always.
+
+**What this cost.**
+
+- A failed cancel is retried once a day, not sooner, and only on the
+  deployment Vercel Cron calls.
+- Every subscription event and every checkout now costs one read from
+  Stripe, and two when a second subscription has to be compared. If Stripe
+  cannot be read, the webhook answers 500 and Stripe delivers again.
+- For an admin of an organization over the allowance, pages other than
+  Billing are still built on the server and then not shown by the browser.
+  It is that admin's own organization, and row level security is unchanged.
+  The limit screen is a plan rule and was never the security boundary.
+- Two identifiers outlive a deleted organization for 30 days: its Clerk id,
+  and the Stripe id of a subscription that had to be canceled.
+- The sync now trusts Stripe's answer over the event. A wrong answer from
+  Stripe would be written as it is.
+
+**Affects.**
+`supabase/migrations/20261228100000_036_billing_recovery.sql`,
+`src/lib/db/subscription-cancellations.ts`, `src/lib/db/stripe-sync.ts`,
+`src/lib/db/clerk-sync.ts`, `src/lib/db/billing.ts`,
+`src/lib/db/plan-grants.ts`, `src/lib/db/audit.ts`,
+`src/lib/billing/org-deletion.ts`, `src/lib/billing/plan-projection.ts`,
+`src/lib/billing/waiver-view.ts`, `src/lib/billing/org-limit-paths.ts`,
+`src/app/api/cron/collect-costs/`, `src/app/api/webhooks/stripe/route.ts`,
+`src/app/dashboard/layout.tsx`, `src/app/dashboard/_shell/`,
+`src/app/dashboard/settings/billing/`, `src/app/(legal)/_content/`,
+`scripts/grant-plan.ts`, `tests/isolation/billing-recovery-isolation.test.ts`,
+`tests/isolation/plan-grant-isolation.test.ts`,
+`tests/isolation/billing-isolation.test.ts`, `tests/billing-actions.test.ts`,
+`tests/billing-screens.test.ts`, `tests/billing-recovery.test.ts`,
+`tests/plan-projection.test.ts`, `tests/org-limit-gate.test.tsx`,
+`tests/grant-plan-script.test.ts`, `docs/RUNBOOK.md`.
+
+---
+
 ## 2026-12-27 — A nonprofit waiver is a plan grant: its own table, written only by an operator script
 
 **Decided: a waived plan is a row in a new table, `org_plan_grants`, and an
