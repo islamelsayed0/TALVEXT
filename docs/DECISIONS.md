@@ -168,10 +168,13 @@ or the schema. Where the BRD says otherwise, this entry supersedes it.
   alone carries the whole alert.
 
 **Decided: a Slack address is checked strictly, in three places.** Only
-`https://hooks.slack.com/services/` followed by letters, digits and slashes
-is accepted. Plain http is refused. So is any other host, a host that only
-looks like Slack, an address carrying a user name or password, a port, and
-any other path. A query string is dropped.
+`https://hooks.slack.com/services/` followed by one or more parts separated
+by single slashes is accepted. A part is made of letters, digits, underscores
+and dashes. Plain http is refused. So is any other host, a host that only
+looks like Slack, an address carrying a user name or password, a port other
+than the default, and any other path. An address that spells out `:443` is
+accepted, because that is the default port and the same destination, and it
+is saved without the port. A query string is dropped.
 
 Why so narrow: a webhook address is not only a setting. Talvext's server
 makes a request to whatever is stored there. A loose check would let an admin
@@ -186,8 +189,11 @@ the column carries a check constraint with the same rule, because an admin
 session can reach the database API directly and skip the application. The
 Discord column has only the first of the three. Slack does not copy that gap.
 
-The sender also refuses redirects and gives up after five seconds, so a slow
-Slack cannot use up the sweep's time.
+The sender also refuses redirects and gives up on one post after five
+seconds. That limit is per post. It did not keep a run of slow posts from
+using up the sweep, which waited for each alert in turn. What does that now
+is the queue and the budget in the entry above, "The sweep does not wait on a
+channel".
 
 **Decided: the landing page lists Slack as live, inside the alerts row.** The
 "not yet" row for Slack is gone, and nothing replaced it, so that list is

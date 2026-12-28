@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs'
+
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import {
@@ -153,8 +155,65 @@ describe('normalizeSlackWebhookUrl', () => {
     }
   })
 
-  it('refuses a port, even on the right host', () => {
-    expect(normalizeSlackWebhookUrl('https://hooks.slack.com:8443/services/T000/B000/fake')).toBeNull()
+  it('refuses a port other than the default, even on the right host', () => {
+    for (const address of [
+      'https://hooks.slack.com:8443/services/T000/B000/fake',
+      'https://hooks.slack.com:80/services/T000/B000/fake',
+      'https://hooks.slack.com:444/services/T000/B000/fake',
+      'https://hooks.slack.com:0/services/T000/B000/fake',
+    ]) {
+      expect(normalizeSlackWebhookUrl(address), address).toBeNull()
+    }
+  })
+
+  it('reads an explicit :443 as the default port and returns the address without it', () => {
+    // 443 is where https goes anyway, so this is the same destination. The
+    // URL parser drops the default port before the port check sees it. What
+    // is saved and posted to is the form without a port, which is also the
+    // only form the column's check constraint admits.
+    const normalized = normalizeSlackWebhookUrl('https://hooks.slack.com:443/services/T000/B000/fake')
+    expect(normalized).toBe(SLACK)
+    expect(normalized).not.toContain(':443')
+    expect(new URL(normalized!).port).toBe('')
+  })
+
+  it('accepts letters, digits, underscores and dashes in the path, and nothing else', () => {
+    expect(
+      normalizeSlackWebhookUrl('https://hooks.slack.com/services/T0_AB-1/B0-EF_2/abc_DEF-123'),
+    ).toBe('https://hooks.slack.com/services/T0_AB-1/B0-EF_2/abc_DEF-123')
+    for (const address of [
+      'https://hooks.slack.com/services/T000/B000/fa.ke',
+      'https://hooks.slack.com/services/T000/B000/fa%20ke',
+      'https://hooks.slack.com/services/T000/B000/fa+ke',
+      'https://hooks.slack.com/services/T000/B000/fa~ke',
+      'https://hooks.slack.com/services/T000/B000/fa:ke',
+      'https://hooks.slack.com/services/T000/B000/fa;ke',
+    ]) {
+      expect(normalizeSlackWebhookUrl(address), address).toBeNull()
+    }
+  })
+
+  it('applies the same path rule as the column constraint in migration 034', () => {
+    const migration = readFileSync(
+      'supabase/migrations/20261227230000_034_slack_webhook.sql',
+      'utf8',
+    )
+    const inSql = migration.match(/slack_webhook ~ '\^https:\/\/hooks\\\.slack\\\.com(\/services\/[^']+)\$'/)
+    expect(inSql, 'the constraint was not found in the migration').not.toBeNull()
+    // The same alphabet and the same shape, read from the SQL itself.
+    expect(inSql![1]).toBe('/services/[A-Za-z0-9_-]+(/[A-Za-z0-9_-]+)*')
+    const fromSql = new RegExp(`^${inSql![1]}$`)
+    for (const path of [
+      '/services/T000/B000/fake',
+      '/services/T0_AB-1/B0-EF_2/abc_DEF-123',
+      '/services/',
+      '/services/T000//fake',
+      '/services/T000/B000/fake/',
+      '/services/T000/B000/fa.ke',
+    ]) {
+      const viaCode = normalizeSlackWebhookUrl(`https://hooks.slack.com${path}`) !== null
+      expect(viaCode, path).toBe(fromSql.test(path))
+    }
   })
 
   it('refuses every path that is not under /services/', () => {

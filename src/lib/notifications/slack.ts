@@ -22,8 +22,10 @@ import type { DiscordEmbed } from './discord'
  * "Sending messages using incoming webhooks" on docs.slack.dev.
  */
 
-/** How long one post may take. The sweep that sends alerts has sixty seconds
- * for everything, so a slow Slack is given up on rather than waited for. */
+/** How long one post may take, so a slow Slack is given up on rather than
+ * waited for. This bounds one post and nothing more. What keeps a run of slow
+ * posts from using up the monitoring sweep is the queue and the budget in the
+ * sweep route, not this number. */
 const SLACK_TIMEOUT_MS = 5_000
 
 /** Slack's limits for a section block: its text, each field, and how many. */
@@ -34,8 +36,11 @@ const FIELDS_MAX = 10
 /** The one host a Slack address may be on. The privacy page names it as the
  * place alert text goes, and tests/legal-pages.test.ts holds the two together. */
 export const SLACK_HOST = 'hooks.slack.com'
-/** The part after the host: /services/ and then the identifiers Slack issues,
- * which are letters and digits separated by slashes. */
+/** The part after the host: /services/ and then one or more parts separated
+ * by single slashes. A part is letters, digits, underscores and dashes, which
+ * covers the identifiers Slack issues. Nothing else: no dot, no percent sign,
+ * no empty part, no trailing slash. The column's check constraint in
+ * migration 034 is the same expression. */
 const SLACK_PATH = /^\/services\/[A-Za-z0-9_-]+(\/[A-Za-z0-9_-]+)*$/
 
 /**
@@ -44,8 +49,11 @@ const SLACK_PATH = /^\/services\/[A-Za-z0-9_-]+(\/[A-Za-z0-9_-]+)*$/
  * null, and the sender refuses to post to one.
  *
  * The rule is deliberately narrow: https only, the host exactly
- * hooks.slack.com, no user name or password, no port, and a path under
- * /services/. This server makes the request, so the same rule is what stops
+ * hooks.slack.com, no user name or password, no port other than the default,
+ * and a path under /services/. An address that spells out :443 is the same
+ * address: the URL parser reads the default port as no port, and the result
+ * below is written without one. Every other port is refused.
+ * This server makes the request, so the same rule is what stops
  * the field being used to point the server at an internal address or at a
  * host that only looks like Slack. The result is rebuilt from the parts that
  * were checked, so a query string or fragment never survives.
