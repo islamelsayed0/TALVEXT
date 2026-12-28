@@ -124,10 +124,13 @@ export const SCREENS: Screen[] = [
     id: 'costs',
     name: 'Cloud costs',
     says: '$412 this month. That is $31.50 more than at this point in November. That is 68% of your $600 budget.',
-    // Each plan fact here is the code's: PLAN_LIMITS gives cloud costs to
-    // Business only, and the README records that no pull has yet run against
-    // a live Azure subscription or AWS account.
-    body: 'Connect an Azure subscription, an AWS account or both, and set a budget for each. Talvext reads the costs once a day and shows what each day cost and where the money went, and for Azure it lists ways to spend less. Either cloud can be connected without a password, with a small Terraform module you apply in your own account. Cloud costs are part of the Business plan, and so far they are tested with recorded answers, not against a live account.',
+    // The plan fact is the code's: PLAN_LIMITS gives cloud costs to Business
+    // only. The last three sentences are the README's, under "What is not
+    // done yet", and docs/WRITEUP.md section 7 says the same: the Azure cost
+    // API was called against a real subscription once, and the federated
+    // connection, the daily job and everything on AWS have not met a real
+    // cloud. tests/landing-copy.test.ts reads all three.
+    body: 'Connect an Azure subscription, an AWS account or both, and set a budget for each. Talvext reads the costs once a day and shows what each day cost and where the money went, and for Azure it lists ways to spend less. Either cloud can be connected without a password, with a small Terraform module you apply in your own account. Cloud costs are part of the Business plan. Reading costs from Azure was checked once against a real subscription. Connecting without a password, the daily run and everything on AWS have not been run against a real cloud yet. Their tests use answers written by hand.',
     alt: 'The Cloud costs screen: a bar chart of what each day of December has cost so far, lower on weekends, with the highest day marked at $23.20.',
     caption: 'One Azure subscription of the sample office. Each subscription or account gets its own view.',
   },
@@ -231,12 +234,21 @@ export const BUILT = {
       body: 'The roles that let Talvext read Azure and AWS costs are Terraform modules, formatted, validated and tested in CI with no cloud credential.',
     },
     {
+      // Migration 011, and no more than it grants. The role is given a list
+      // of columns, which includes identifiers and a daily check count the
+      // page reads and does not print, so this does not say "only what the
+      // page shows".
       term: 'Status pages',
-      body: 'They read the database as an anonymous role that is granted only the columns the page shows.',
+      body: 'They read the database as an anonymous role. For status pages that role is granted read access to a fixed list of columns on four tables, not to every column, and only for organizations that turned their page on.',
     },
     {
+      // Migration 013, and no more than it enforces. Its trigger is a row
+      // trigger: it stops an update or a delete of a row whoever asks, and
+      // lets the rows go with their organization. It does not fire on a
+      // table truncation, and nothing stops the owner of the database, so
+      // this does not say "every role".
       term: 'Audit log',
-      body: 'Append only at the database. A trigger refuses edits and deletions for every role, including ours.',
+      body: 'Append only at the database. A trigger refuses edits and deletions of its rows by any signed in user and by Talvext’s own server code. The one exception is deleting an organization, which removes its log with it.',
     },
     {
       term: 'AI keys',
