@@ -7,14 +7,17 @@ import { describe, expect, it } from 'vitest'
 import { NAV } from '@/app/_landing/copy'
 import { WIDE_HEADER_PX } from '@/app/_landing/frame'
 import { LandingHeader } from '@/app/_landing/landing-header'
+import { isObscured, isOutside, watchFocusLeaving } from '@/app/_landing/menu-focus'
 
 /**
- * Two glitches in the landing page's header, held shut:
+ * Three glitches in the landing page's header, held shut:
  *
  *  1. The sticky header had no ground of its own, so section text ran
  *     through the links while scrolling.
  *  2. Below the width where the links fit, they vanished with nothing in
  *     their place: a phone had no menu at all.
+ *  3. The open phone menu stayed open when keyboard focus moved on into the
+ *     page, and on a short screen it covered the control that had focus.
  *
  * The header is rendered as the server sends it, which is what a phone has
  * before any script runs. The scroll and open states need a browser; those
@@ -99,6 +102,20 @@ describe('landing header: the phone menu', () => {
     expect(handler).toContain('buttonRef.current?.focus()')
   })
 
+  it('closes when focus lands outside the header, through the one watcher', () => {
+    const source = read('src/app/_landing/landing-header.tsx')
+    const effect = source.slice(source.indexOf('if (!open) return'), source.indexOf('}, [open])'))
+    // Wired to the document and to this header, only while the menu is open.
+    expect(effect).toMatch(/watchFocusLeaving\(\s*document,\s*\(\) => headerRef\.current,/)
+    const onLeave = effect.slice(effect.indexOf('(focused) => {'))
+    expect(onLeave).toContain('setOpen(false)')
+    // And the watcher is taken off again with the other listeners.
+    expect(effect).toMatch(/return \(\) => \{\s*stopWatchingFocus\(\)/)
+    // The control that took focus is brought into view only if it needs it.
+    expect(onLeave).toContain('isObscured(')
+    expect(onLeave).toContain("focused.scrollIntoView({ block: 'center' })")
+  })
+
   it('keeps the account link the page hands in, beside the links and in the list', () => {
     expect(html.split('<a href="/sign-in">Sign in</a>')).toHaveLength(3)
     const inMenu = html.slice(html.indexOf('id="landing-menu"'))
@@ -140,5 +157,127 @@ describe('landing header: solid ground on scroll', () => {
     // at 92% bright text still ghosted through behind the links.
     expect(rule).toMatch(/background-color:\s*var\(--background\);/)
     expect(rule).not.toMatch(/transparent|rgba|color-mix/)
+  })
+})
+
+/**
+ * The focus watcher, driven by a stand in for the document. A node here is
+ * anything with a nodeType; the header contains exactly the nodes it is
+ * given. There is no browser in this suite, so what a browser does with Tab
+ * is in tests/e2e/landing.spec.mjs.
+ */
+describe('landing header: focus that leaves an open menu', () => {
+  const node = (name: string) => ({ nodeType: 1, name }) as unknown as Node
+  const menuLink = node('menu link')
+  const menuButton = node('Menu button')
+  const heroButton = node('Start free, in the page')
+  const header = {
+    contains: (other: Node | null) => other === menuLink || other === menuButton,
+  }
+
+  /** A document that keeps its listeners, so the test can fire them. */
+  function fakeDocument() {
+    const listeners = new Map<string, Set<(e: Event) => void>>()
+    return {
+      addEventListener: (type: string, fn: (e: Event) => void) => {
+        if (!listeners.has(type)) listeners.set(type, new Set())
+        listeners.get(type)!.add(fn)
+      },
+      removeEventListener: (type: string, fn: (e: Event) => void) => {
+        listeners.get(type)?.delete(fn)
+      },
+      focusLandsOn: (target: unknown) => {
+        for (const fn of listeners.get('focusin') ?? []) fn({ target } as Event)
+      },
+      listening: () => [...listeners].filter(([, fns]) => fns.size > 0).map(([type]) => type),
+    }
+  }
+  const asDocument = (d: ReturnType<typeof fakeDocument>) =>
+    d as unknown as Pick<Document, 'addEventListener' | 'removeEventListener'>
+
+  it('tells the header when focus lands on a control in the page', () => {
+    const doc = fakeDocument()
+    const left: Node[] = []
+    watchFocusLeaving(asDocument(doc), () => header, (focused) => left.push(focused))
+
+    doc.focusLandsOn(heroButton)
+
+    expect(left).toEqual([heroButton])
+  })
+
+  it('says nothing while focus moves about inside the header', () => {
+    const doc = fakeDocument()
+    const left: Node[] = []
+    watchFocusLeaving(asDocument(doc), () => header, (focused) => left.push(focused))
+
+    doc.focusLandsOn(menuLink)
+    doc.focusLandsOn(menuButton)
+    doc.focusLandsOn(menuLink)
+
+    expect(left).toEqual([])
+  })
+
+  it('listens for focus arriving, never for focus leaving', () => {
+    // A blur also fires when a tap lands on something that takes no focus.
+    // In Safari that includes the Menu button, and closing on it would let
+    // the same tap open the menu straight back.
+    const doc = fakeDocument()
+    watchFocusLeaving(asDocument(doc), () => header, () => {})
+    expect(doc.listening()).toEqual(['focusin'])
+  })
+
+  it('ignores focus that lands on nothing, or on something that is not an element', () => {
+    const doc = fakeDocument()
+    const left: Node[] = []
+    watchFocusLeaving(asDocument(doc), () => header, (focused) => left.push(focused))
+
+    doc.focusLandsOn(null)
+    doc.focusLandsOn({ not: 'a node' })
+
+    expect(left).toEqual([])
+    expect(isOutside(header, null)).toBe(false)
+    expect(isOutside(null, heroButton)).toBe(false)
+    expect(isOutside(header, heroButton)).toBe(true)
+    expect(isOutside(header, menuLink)).toBe(false)
+  })
+
+  it('stops when it is told to, and leaves no listener behind', () => {
+    const doc = fakeDocument()
+    const left: Node[] = []
+    const stop = watchFocusLeaving(asDocument(doc), () => header, (focused) => left.push(focused))
+
+    stop()
+    doc.focusLandsOn(heroButton)
+
+    expect(left).toEqual([])
+    expect(doc.listening()).toEqual([])
+  })
+
+  it('reads the header at the moment focus moves, not when it began to watch', () => {
+    const doc = fakeDocument()
+    const left: Node[] = []
+    let current: typeof header | null = null
+    watchFocusLeaving(asDocument(doc), () => current, (focused) => left.push(focused))
+
+    doc.focusLandsOn(heroButton) // no header yet: nothing to have left
+    current = header
+    doc.focusLandsOn(heroButton)
+
+    expect(left).toEqual([heroButton])
+  })
+
+  it('knows a control under the pinned header, or off the window, from one in view', () => {
+    const HEADER_BOTTOM = 64
+    const WINDOW = 360
+    // In view, clear of the header.
+    expect(isObscured({ top: 64, bottom: 108 }, HEADER_BOTTOM, WINDOW)).toBe(false)
+    expect(isObscured({ top: 200, bottom: 244 }, HEADER_BOTTOM, WINDOW)).toBe(false)
+    expect(isObscured({ top: 316, bottom: 360 }, HEADER_BOTTOM, WINDOW)).toBe(false)
+    // Partly or wholly under the header.
+    expect(isObscured({ top: 40, bottom: 84 }, HEADER_BOTTOM, WINDOW)).toBe(true)
+    expect(isObscured({ top: 0, bottom: 44 }, HEADER_BOTTOM, WINDOW)).toBe(true)
+    // Above the window, and below it.
+    expect(isObscured({ top: -200, bottom: -156 }, HEADER_BOTTOM, WINDOW)).toBe(true)
+    expect(isObscured({ top: 340, bottom: 384 }, HEADER_BOTTOM, WINDOW)).toBe(true)
   })
 })
