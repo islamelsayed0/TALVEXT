@@ -120,7 +120,7 @@ Route and table names in the diagram are the real ones. The screens say Systems 
 
 The comment at the top of `src/lib/db/admin.ts` lists every file allowed to use the service role. Any use outside that list is treated as a tenant isolation bug.
 
-Not every caller on that list runs with no person present. Six kinds of step use the service role inside a signed in request: reading plan limits and the managed AI count, saving chat messages, recording acceptance of the terms at checkout, decrypting a stored key or secret for one call, the first check after a system is added, and the first cost pull after a cloud is connected. Each one is a table no user session may write, or a read that has to see past one organization.
+Not every caller on that list runs with no person present. Six kinds of step use the service role inside a signed in request: reading plan limits and the managed AI count, saving chat messages, recording acceptance of the terms and the one open checkout session at checkout, decrypting a stored key or secret for one call, the first check after a system is added, and the first cost pull after a cloud is connected. Each one is a table no user session may write, or a read that has to see past one organization.
 
 One tool outside the app also uses the service role: `scripts/grant-plan.ts`, which the operator runs from a terminal to waive a plan for one organization. It builds its own client, and it is the only writer of `org_plan_grants`.
 
@@ -133,6 +133,8 @@ One tool outside the app also uses the service role: `scripts/grant-plan.ts`, wh
 | Outside watcher | `/api/ops/heartbeat` | `.github/workflows/heartbeat.yml` | Scheduled every 30 minutes. GitHub runs schedules on a best effort basis, and in practice the runs have been hours apart | Reads `sweep` |
 
 The sweep also sends the daily digest and the certificate expiry warnings, and removes raw check rows older than 30 days. Each route sets itself a limit of 60 seconds.
+
+The cost job carries one step that is not about cloud costs. After it stamps its heartbeat, it asks Stripe again about every subscription cancel that failed earlier, a few each run (`src/app/api/cron/collect-costs/billing-recovery.ts`). It is there because that job is the one schedule Vercel runs for this project. It runs after the heartbeat so that a slow Stripe cannot make the job look dead.
 
 ## The cloud side
 
@@ -248,7 +250,7 @@ The public status page, the pricing page and the legal pages need no sign in.
 
 ## The tables
 
-All 27 tables have row level security turned on in the migration that creates them.
+All 29 tables have row level security turned on in the migration that creates them.
 
 | Area | Tables |
 |---|---|
@@ -260,7 +262,10 @@ All 27 tables have row level security turned on in the migration that creates th
 | Record of actions | `audit_log` |
 | Cloud costs | `azure_connections`, `azure_daily_costs`, `azure_recommendations`, `aws_connections`, `aws_daily_costs` |
 | Billing | `org_billing`, `stripe_webhook_events`, `org_plan_grants` |
+| Billing recovery | `subscription_cancellations`, `deleted_organizations` |
 | Platform | `platform_heartbeat` |
+
+The two billing recovery tables belong to no organization, on purpose. One holds a subscription cancel Talvext still owes Stripe. The other holds the Clerk id of an organization that was deleted. Both must outlive the organization they are about, so neither follows it by cascade. No user session holds any verb on either, and rows are removed 30 days after they stop being needed.
 
 ## Where the code lives
 
@@ -280,7 +285,7 @@ All 27 tables have row level security turned on in the migration that creates th
 | `src/lib/azure/`, `src/lib/aws/` | The cloud clients and the federation rules |
 | `src/lib/billing/` | Plans, limits, Stripe and the managed AI allowance |
 | `src/proxy.ts` | Sign in protection for `/dashboard` and the status page rate limit |
-| `supabase/migrations/` | 35 migrations, applied in order |
+| `supabase/migrations/` | 36 migrations, applied in order |
 | `infra/` | The two Terraform modules |
 | `tests/` | Unit tests. `tests/isolation/` needs the local database. `tests/e2e/` needs a running app |
 | `.github/workflows/` | `ci.yml` with five jobs, and `heartbeat.yml`, the outside watcher |
